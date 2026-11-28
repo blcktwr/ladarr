@@ -2,6 +2,7 @@ import { db } from '../../../../../../core/db.ts';
 import type { RequestHandler } from 'express';
 import { REJECTION_TEXT } from '../../../../../../library/grab/decide.ts';
 import { catalogTargets, findRejected, manualStopsOf, shown, titleOf } from '../../../../../../helpers/queue.ts';
+import { turnSeason } from '../../../../../../library/downloads/queue.ts';
 import type { Finder, Queue, QueueEntry, RawRelease } from '../../../../../../types.ts';
 
 // A manual selection uses a rejection ID from the queue item. The source stays on the server.
@@ -42,14 +43,16 @@ export function queueEntryReleaseGrabPost(queue: Queue, finder: Finder): Request
       if (want.kind !== 'season' || want.season !== entry.season) {
         return void res.status(409).json({ error: 'release_rejected', rejections: [{ code: 'wrong_season', message: REJECTION_TEXT.wrong_season }] });
       }
-      entries = finder.pendingPackEntries(want);
+      // A pack that names no season takes the episodes of the queue item of the target only.
+      entries = finder.pendingPackEntries(want).filter((target) => want.releaseSeason !== undefined ||
+        turnSeason(target.titleKey, target.season, target.number) === turnSeason(entry.titleKey, entry.season, entry.number));
     } else {
       const catalog = catalogTargets(title);
       const item = queue.itemFor(entry);
       const selected = ids ?? [entry.id];
       if (!Array.isArray(selected) || !selected.length || selected.length > 1000 || !selected.every((id) =>
         typeof id === 'string' && (!item || item.entryIds.includes(id))
-        && (title.mediaType === 'movie' ? id === entry.id : catalog.some((target) => target.id === id && target.season === entry.season))
+        && (title.mediaType === 'movie' ? id === entry.id : catalog.some((target) => target.id === id && (item !== undefined || target.season === entry.season)))
       )) return void res.status(400).json({ error: 'invalid_request' });
       entries = [...new Set(selected)].map((id) => {
         if (title.mediaType === 'movie') return entry;

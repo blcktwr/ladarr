@@ -10,7 +10,7 @@ import { redact } from '../core/log.ts';
 import { reasonInfo, type ReasonScope } from '../core/reasons.ts';
 import { availability } from '../library/library.ts';
 import { acceptedPath } from '../library/downloads/file-evidence.ts';
-import { findItem, getItem, isActive, itemFor, phaseOfEntry, reasonOfEntry } from '../library/downloads/queue.ts';
+import { findItem, getItem, isActive, itemFor, phaseOfEntry, queueSeason, reasonOfEntry } from '../library/downloads/queue.ts';
 import type { Filters, Finder, ImportStatus, Job, Poller, QueueEntry, QueueTurn, ReasonInfo, RejectedRelease, ReleaseRef, RowGroup, SearchState, Title, Transfer } from '../types.ts';
 
 export const DAY_MS = 24 * 60 * 60_000;
@@ -251,7 +251,7 @@ export function jobLabel(job: Job): string | null {
   const entry = jobEntry(job);
   const title = jobTitle(job);
   if (title && (job.type.startsWith('item.') || ['queue.search', 'queue.grab', 'queue.send'].includes(job.type))) {
-    const season = jobItem(job)?.season ?? entry?.season ?? null;
+    const season = jobItem(job)?.season ?? (entry ? queueSeason(entry) : null);
     return season === null ? titleName(title) : `${titleName(title)} S${pad(season)}`;
   }
   if (entry && titleOf(entry)) return label(entry);
@@ -349,7 +349,8 @@ export const rejectedId = (release: Pick<RejectedRelease, 'indexerId' | 'guid'>)
 function publicRejectionId(entry: QueueEntry, release: RejectedRelease) {
   return release.guid === release.title && /^[\p{L}\p{N}][\p{L}\p{N} ._'()-]*$/u.test(release.guid)
     ? release.guid
-    : digest([itemId(entry.titleKey, entry.season), release.indexerId, release.guid]);
+    // The ID does not change when a target goes to the item of another season.
+    : digest([entry.titleKey, release.indexerId, release.guid]);
 }
 
 export function manualStopsOf(release: RejectedRelease) {
@@ -460,6 +461,7 @@ export function view(poller: Poller, importStatus: ImportStatus | undefined, ent
     posterPath: title.meta.posterPath,
     season: entry.season,
     number: entry.number,
+    queueSeason: queueSeason(entry),
     releaseEpisode: queueEpisode(entry),
     episodeName: episode?.name ?? null,
     label: label(entry),
@@ -550,7 +552,7 @@ function groupsOf(f: Filters, poller?: Poller): RowGroup[] {
   for (const entry of Object.values(db.data.queue)) {
     if (!shown(entry) || (!f.cleared && entry.clearedAt)) continue;
     const title = titleOf(entry)!;
-    const season = entry.season;
+    const season = queueSeason(entry);
     const key = itemId(entry.titleKey, season);
     const group = groups.get(key) ?? {
       key,
@@ -650,7 +652,7 @@ function groupsOf(f: Filters, poller?: Poller): RowGroup[] {
 // of the season stops them, and the search of the other seasons is the way out.
 export const otherSeasonsTargets = (titleKey: string, season: number | null) =>
   Object.values(db.data.queue).filter(
-    (entry) => entry.titleKey === titleKey && (season === null || entry.season === season) && shown(entry) &&
+    (entry) => entry.titleKey === titleKey && (season === null || queueSeason(entry) === season) && shown(entry) &&
       needsOtherSeasons(entry.state) && problemOf(entry)?.code !== 'file_not_found',
   );
 
@@ -666,7 +668,7 @@ export function aggregateEntries(entries: QueueEntry[]) {
 // The status belongs to the queue item. The counts describe its episodes.
 export function groupAggregate(entries: QueueEntry[], item?: QueueTurn) {
   const first = entries[0];
-  if (!item && first && entries.every((entry) => entry.season === first.season)) item = itemFor(first);
+  if (!item && first && entries.every((entry) => queueSeason(entry) === queueSeason(first))) item = itemFor(first);
   const states = aggregate(entries.map((entry) => entry.state));
   const result = item ? states : aggregateEntries(entries);
   const description = item ? describe(item.state) : null;
@@ -731,7 +733,8 @@ function groupRow(group: RowGroup, poller: Poller): QueueGroupRow {
     year: group.title.meta.year,
     posterPath: group.title.meta.posterPath,
     season: group.season,
-    numberingRevision: seasonRevision(group.title.numbering, group.season),
+    // A removal by the map takes the episodes that show as the season. A row that holds another one has no revision.
+    numberingRevision: group.entries.every((entry) => queueEpisode(entry)?.season === group.season) ? seasonRevision(group.title.numbering, group.season) : undefined,
     reached: reachedOf(group.entries, poller),
     download: group.download < 0 ? null : group.download,
     matching: group.matching,
@@ -772,7 +775,7 @@ export function queueDescriptions() {
   for (const entry of Object.values(db.data.queue)) {
     if (!shown(entry) || entry.clearedAt) continue;
     targets++;
-    const key = itemId(entry.titleKey, entry.season);
+    const key = itemId(entry.titleKey, queueSeason(entry));
     const item = itemFor(entry);
     if (item) states.set(key, [item.state]);
     else {

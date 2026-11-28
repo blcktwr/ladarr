@@ -296,8 +296,6 @@ describe('Lupin', () => {
     // TMDB season 2 has 7 episodes, and it has a season 3 of its own.
     const item = addTitle([...range(1, 7).map((number) => ({ season: 2, number })), ...range(1, 8).map((number) => ({ season: 3, number }))]);
     inLibrary(item, 2, range(1, 5));
-    // The last episodes of TMDB season 2 are release season 3, from its sixth episode.
-    mapReleases(item, [{ season: 2, from: 6, to: 7, releaseSeason: 3, releaseFrom: 6 }]);
     // The pack of season 2 held episodes 1 to 5, and the app wrote the record of what it holds.
     const heldBySeason2 = filesOf(2, 5);
     pipe.db.data.releaseCoverage[`1:${SECOND}`] = { titleKey: item.key, season: 2, numbers: range(1, 5), numberingRevision: 1 };
@@ -305,6 +303,9 @@ describe('Lupin', () => {
       stuck(item, 2, 6, { code: 'too_many_attempts', detail: 'pack_partial' }, 3),
       stuck(item, 2, 7, { code: 'too_many_attempts', detail: 'pack_partial' }, 3),
     ];
+    // The last episodes of TMDB season 2 are release season 3, from its sixth episode. The user saved this map after the
+    // targets entered the queue.
+    mapReleases(item, [{ season: 2, from: 6, to: 7, releaseSeason: 3, releaseFrom: 6 }]);
     const files = filesOf(3, 7);
     pipe.tracker.state.items = [
       { title: SECOND, size: heldBySeason2.length * MIB_PER_EPISODE, files: heldBySeason2 },
@@ -347,9 +348,10 @@ describe('Jujutsu Kaisen', () => {
   function jujutsu(ranges: NumberingRange[]) {
     const item = addTitle(range(1, 59).map((number) => ({ season: 1, number })));
     inLibrary(item, 1, range(1, 47));
-    if (ranges.length) mapReleases(item, ranges);
     const files = filesOf(2, 12);
     const targets = range(48, 59).map((number) => stuck(item, 1, number, { code: 'pack_partial', detail: 'pack_partial' }, number <= 52 ? 4 : 5));
+    // The map is newer than the targets, so the item of season 1 holds them.
+    if (ranges.length) mapReleases(item, ranges);
     pipe!.tracker.state.items = [{ title: SECOND, size: files.length * MIB_PER_EPISODE, files }];
     return { item, targets, files };
   }

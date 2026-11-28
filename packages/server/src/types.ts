@@ -572,6 +572,9 @@ export type QueueEntry = {
   titleKey: string;
   season: number | null;
   number: number | null;
+  // The season of the queue item that holds the target, when it differs from `season`: the season that the app numbers
+  // the episode in. A target from before this field stays in the item of its season of TMDB.
+  queueSeason?: number;
   // The progress of this target. The queue item controls the search turn.
   state: QueueState;
   // Rises with each change. A message with an older number is stale.

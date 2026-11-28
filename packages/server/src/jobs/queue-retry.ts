@@ -4,7 +4,7 @@ import { withTitleLock } from '../core/title-lock.ts';
 import { inspectCoverage } from '../library/coverage.ts';
 import { acceptedPath, matchPath } from '../library/downloads/file-evidence.ts';
 import { ClientError } from '../library/downloads/qbittorrent.ts';
-import { forgetSource, isActive, phaseOfEntry } from '../library/downloads/queue.ts';
+import { forgetSource, isActive, phaseOfEntry, queueSeason } from '../library/downloads/queue.ts';
 import { enqueueUpload, findUpload, uploadHash, uploadOwner } from '../library/downloads/upload.ts';
 import { readTitleFolder, scanTitle } from '../library/scan.ts';
 import type { ClientHandle, Handler, QueueEntry, QueueRetryDeps, Title, Torrent } from '../types.ts';
@@ -174,7 +174,7 @@ export function queueRetryHandler({ queue, finder, clients, enqueue, events }: Q
     queue.enter(entry, 'queued', 'retry');
     const item = queue.itemFor(entry);
     if (item?.state.kind === 'blocked') queue.transitionItem(item, { kind: 'queued' });
-    finder.enqueueSearch({ titleKey: entry.titleKey, season: entry.season, entryIds: [entry.id], fresh: true, ...(entry.season === null ? {} : { manual: true }) });
+    finder.enqueueSearch({ titleKey: entry.titleKey, season: queueSeason(entry), entryIds: [entry.id], fresh: true, ...(entry.season === null ? {} : { manual: true }) });
   }
 
   return {

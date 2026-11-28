@@ -1,3 +1,4 @@
+import { normalizeNumbering, releasePoint } from '@ladarr/shared/numbering';
 import { describe, isActiveState, itemId, phaseOf, type Phase, type Problem, type QueueState, type SearchOutcome, type WorkPhase } from '@ladarr/shared/queue';
 import { db, rememberTorrent } from '../../core/db.ts';
 import { catalog, deleteItemLog, itemFields } from '../../core/log.ts';
@@ -31,12 +32,36 @@ export function newTurn(titleKey: string, season: number | null, position: numbe
 
 export const getItem = (id: string) => db.data.queueItems[id];
 export const findItem = (titleKey: string, season: number | null) => getItem(itemId(titleKey, season));
-export const itemFor = (entry: Pick<QueueEntry, 'titleKey' | 'season'>) => findItem(entry.titleKey, entry.season);
+// The season of the queue item of a target.
+export const queueSeason = (entry: Pick<QueueEntry, 'season' | 'queueSeason'>) => entry.queueSeason ?? entry.season;
+export const itemFor = (entry: Pick<QueueEntry, 'titleKey' | 'season' | 'queueSeason'>) => findItem(entry.titleKey, queueSeason(entry));
+
+// The season that the app numbers an episode in.
+const shownSeason = (data: Data, titleKey: string, season: number, number: number) =>
+  releasePoint(normalizeNumbering(data.titles[titleKey]?.numbering), { season, number })?.season ?? season;
+
+// The season that the queue lists an episode in: the one of its target, or the one that the app numbers it in.
+export function episodeSeason(titleKey: string, season: number, number: number, data: Data = db.data) {
+  const entry = data.queue[entryId(titleKey, season, number)];
+  return entry ? queueSeason(entry) : shownSeason(data, titleKey, season, number);
+}
+
+// The season of the item that takes a target. A target that no item holds goes to the season that the app numbers it in.
+export function turnSeason(titleKey: string, season: number | null, number: number | null) {
+  if (season === null || number === null) return season;
+  const entry = db.data.queue[entryId(titleKey, season, number)];
+  return entry && itemFor(entry)?.entryIds.includes(entry.id) ? queueSeason(entry) : shownSeason(db.data, titleKey, season, number);
+}
+
+function setSeason(entry: QueueEntry, season: number | null) {
+  if (season === null || season === entry.season) delete entry.queueSeason;
+  else entry.queueSeason = season;
+}
 
 export function seasonHasCoverage(data: Data, item: QueueTurn) {
   return Object.values(item.selected).some((torrent) => torrent.status !== 'verify' && Object.keys(torrent.matches).length > 0)
     || (data.titles[item.titleKey]?.episodes ?? []).some((episode) =>
-      episode.season === item.season && episode.fileId && data.files[episode.fileId]?.missing === false);
+      episode.fileId && data.files[episode.fileId]?.missing === false && episodeSeason(item.titleKey, episode.season, episode.number, data) === item.season);
 }
 
 // An entry is active until it is available, or cancelled by the user.
@@ -167,10 +192,83 @@ export function createQueue(events: Events, persist: () => void, onState?: State
   }
 
   function ensureItem(entry: QueueEntry) {
-    const id = itemId(entry.titleKey, entry.season);
-    const item = db.data.queueItems[id] ??= newTurn(entry.titleKey, entry.season, db.data.queueItemSeq++, entry.createdAt);
+    setSeason(entry, turnSeason(entry.titleKey, entry.season, entry.number));
+    const season = queueSeason(entry);
+    const id = itemId(entry.titleKey, season);
+    const item = db.data.queueItems[id] ??= newTurn(entry.titleKey, season, db.data.queueItemSeq++, entry.createdAt);
     if (!item.entryIds.includes(entry.id)) item.entryIds.push(entry.id);
     return item;
+  }
+
+  // The state of an item after targets left it or joined it. A new item that takes a transfer shows it.
+  function settle(item: QueueTurn, made: boolean) {
+    const states = item.entryIds.flatMap((id) => db.data.queue[id]?.state ?? []);
+    const transfer = states.find(({ kind }) => kind === 'downloading') ?? states.find(({ kind }) => kind === 'importing');
+    const { kind } = item.state;
+    const stale = kind === 'available' || (kind === 'cancelled' && states.some(isActiveState)) ||
+      ((kind === 'downloading' || kind === 'importing') && !states.some((state) => state.kind === kind));
+    const next: QueueState | undefined = states.every((state) => state.kind === 'available') ? { kind: 'available' }
+      : made && transfer ? transfer
+        : stale ? transfer ?? states.find((state) => state.kind === 'blocked') ?? { kind: 'queued' } : undefined;
+    if (next && !sameState(item.state, next)) Object.assign(item, { state: clone(next), stateSince: Date.now(), nextAt: null });
+    const priorities = item.entryIds.flatMap((id) => db.data.queue[id]?.priority ?? []);
+    item.priority = priorities.length ? Math.min(...priorities) : null;
+    if (item.state.kind === 'blocked') item.candidate = Object.values(item.selected).find(({ status }) => status === 'verify')?.release ?? null;
+  }
+
+  // A change of the season map gives targets another season. Each target that an item holds goes to the item of its new
+  // season, with its part of the torrents. A new item starts with the state and the releases of the item that the target
+  // leaves. Returns the targets that moved.
+  function move(seasons: ReadonlyMap<QueueEntry, number>) {
+    const moved = new Set<string>();
+    const changed = new Set<QueueTurn>();
+    const made = new Set<QueueTurn>();
+    for (const [entry, season] of seasons) {
+      const from = itemFor(entry);
+      if (!from?.entryIds.includes(entry.id) || from.season === season) continue;
+      const id = itemId(entry.titleKey, season);
+      let to = db.data.queueItems[id];
+      if (!to) {
+        to = db.data.queueItems[id] = {
+          ...newTurn(entry.titleKey, season, db.data.queueItemSeq++, from.createdAt),
+          state: clone(from.state), stateSince: from.stateSince, nextAt: from.nextAt, search: structuredClone(from.search),
+        };
+        made.add(to);
+      } else if (from.search) {
+        // The user can map a rejected release of the old season to a target that moved.
+        const search = to.search ?? structuredClone(from.search);
+        const rejected = new Map([...search.rejected, ...from.search.rejected].map((release) => [`${release.indexerId}:${release.guid}`, release]));
+        to.search = { ...search, rejected: [...rejected.values()] };
+      }
+      setSeason(entry, season);
+      from.entryIds = from.entryIds.filter((other) => other !== entry.id);
+      to.entryIds.push(entry.id);
+      for (const source of Object.values(from.selected)) {
+        if (!Object.hasOwn(source.matches, entry.id)) continue;
+        const { [entry.id]: file, ...rest } = source.matches;
+        const held = to.selected[source.hash];
+        const base = held && source.status !== 'accepted' ? held : structuredClone(source);
+        to.selected[source.hash] = { ...base, matches: { ...held?.matches, [entry.id]: file! } };
+        if (Object.keys(rest).length) from.selected[source.hash] = { ...source, matches: rest };
+        else delete from.selected[source.hash];
+      }
+      const empty = from.emptySearches[entry.id];
+      if (empty !== undefined) {
+        to.emptySearches[entry.id] = empty;
+        delete from.emptySearches[entry.id];
+      }
+      moved.add(entry.id);
+      changed.add(from).add(to);
+      touch(entry);
+    }
+    for (const item of changed) {
+      if (!item.entryIds.length) delete db.data.queueItems[item.id];
+      else {
+        settle(item, made.has(item));
+        touchItem(item);
+      }
+    }
+    return moved;
   }
 
   function changeItem(item: QueueTurn, state: QueueState, accepted = false) {
@@ -566,6 +664,7 @@ export function createQueue(events: Events, persist: () => void, onState?: State
     holdClient,
     requeueItem,
     emptySearch,
+    move,
     get: (id: string) => db.data.queue[id],
   };
 }

@@ -543,6 +543,8 @@ export type QueueEntryView = {
   posterPath: string | null;
   season: number | null;
   number: number | null;
+  // The season of the queue item that holds the target. `season` and `number` are the numbers of TMDB.
+  queueSeason: number | null;
   releaseEpisode: EpisodeRef | null;
   episodeName: string | null;
   label: string;

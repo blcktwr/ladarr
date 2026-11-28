@@ -653,7 +653,7 @@ function SeasonEpisodes({ season, entries, missing }: { season: number; entries:
               key="detail"
               entry={entry}
               inline
-              missing={missing.find((episode) => episode.season === season && episode.number === entry.number)}
+              missing={missing.find((episode) => episode.season === entry.season && episode.number === entry.number)}
             />,
           ],
         }))}
@@ -666,7 +666,7 @@ function SeasonEpisodes({ season, entries, missing }: { season: number; entries:
 // The seasons of a series, with the part of each one that is in the library. A click on a row or on its button opens the
 // episodes of the season under its row, and a second click closes them.
 function SeasonTable({ titleKey, entries, opened, onSeason, detail }: { titleKey: string; entries: QueueEntryView[]; opened: number | null; onSeason: (season: number) => void; detail: (season: number) => ReactNode }) {
-  const seasons = [...new Set(entries.flatMap((entry) => entry.season ?? []))].sort((a, b) => a - b);
+  const seasons = [...new Set(entries.flatMap((entry) => entry.queueSeason ?? []))].sort((a, b) => a - b);
   if (seasons.length === 0) return <EmptyState>{t('No target fits these filters.')}</EmptyState>;
   return (
     <Table
@@ -674,7 +674,7 @@ function SeasonTable({ titleKey, entries, opened, onSeason, detail }: { titleKey
       columns={seasonColumns.map((column) => ({ ...column, label: t(column.label) }))}
       rows={seasons.map((season) => {
         const name = seasonName(season);
-        const episodes = entries.filter((entry) => entry.season === season).length;
+        const episodes = entries.filter((entry) => entry.queueSeason === season).length;
         return {
           key: `season:${titleKey}|${season}`,
           onClick: () => onSeason(season),
@@ -771,7 +771,7 @@ function GroupDetail({ group, filters, run }: { group: QueueGroupRow; filters: F
         entries={entries}
         opened={season}
         onSeason={toggle}
-        detail={(number) => <SeasonEpisodes season={number} entries={entries.filter((entry) => entry.season === number)} missing={missing} />}
+        detail={(number) => <SeasonEpisodes season={number} entries={entries.filter((entry) => entry.queueSeason === number)} missing={missing} />}
       />
     </div>
   );
@@ -804,7 +804,7 @@ function Inspector({ row, filters, run, openLogs, openGroupLogs, onDelete, onBac
     row.kind === 'entry' && row.mediaType === 'movie'
       ? { request: { action: 'remove', keys: [row.titleKey] }, subject: row.title }
       : row.kind === 'group' && row.season !== null
-        ? { request: { action: 'remove', keys: [row.titleKey], season: row.season }, subject: seasonName(row.season) }
+        ? { request: { action: 'remove', keys: [row.titleKey], season: row.season, numberingRevision: row.numberingRevision }, subject: seasonName(row.season) }
         : null;
   const items: { label: string; onClick: () => void; danger?: boolean }[] =
     row.kind === 'pending'

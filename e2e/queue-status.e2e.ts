@@ -368,6 +368,71 @@ test('searches the episodes that the user moves to another season, and maps the 
     );
     // The save searches the moved episodes only.
     expect(stack.tracker.state.searches.slice(searched).map((url) => url.searchParams.get('season'))).toEqual(['2']);
+
+    // The moved episodes have a row of their own, and the row of season 1 keeps the episode that stays.
+    const stays = page.locator('[data-row="group:tv:1:1"]');
+    const moved = page.locator('[data-row="group:tv:1:2"]');
+    await expect(moved).toContainText('Season 2');
+    const seasons = page.getByRole('table', { name: 'Seasons', exact: true });
+    const expectEpisodes = async (season: number, labels: string[]) => {
+      await expect(seasons.locator('[data-row^="season:"]')).toHaveCount(1);
+      await seasons.getByRole('button', { name: `Show episodes of Season ${season}`, exact: true }).click();
+      const rows = page.getByRole('table', { name: `Episodes of season ${season}`, exact: true }).locator('[data-row^="entry:"]');
+      await expect(rows).toHaveText(labels.map((label) => new RegExp(label)));
+    };
+    await moved.click();
+    await expectEpisodes(2, ['S02E01', 'S02E02']);
+    await stays.click();
+    await expectEpisodes(1, ['S01E01']);
+
+    // The Delete of the new row names the map, so it removes the episodes that show as that season.
+    await moved.click();
+    await page.getByRole('button', { name: 'Actions for Show Name (2020) Season 2', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    const question = page.getByRole('alertdialog', { name: 'Delete Season 2?', exact: true });
+    const [plan] = await Promise.all([
+      page.waitForRequest((request) => new URL(request.url()).pathname === '/api/library/plans'),
+      question.getByRole('button', { name: 'Delete', exact: true }).click(),
+    ]);
+    expect(plan.postDataJSON()).toMatchObject({ action: 'remove', keys: ['tv:1'], season: 2, numberingRevision: 1 });
+    await expect(moved).toHaveCount(0);
+    await expect(stays).toBeVisible();
+  } finally {
+    await stack.stop();
+  }
+});
+
+test('sends one mapping request for each queue item of the rejected releases', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const { stack, torrent } = await stoppedShow(context);
+  try {
+    // E02 and E03 move to an item of their own, which stays stuck with the same rejected releases.
+    const edits = [2, 3].map((number) => ({ season: 1, number, releaseSeason: 2, search: false }));
+    expect((await stack.call('PATCH', '/library/tv:1', { episodeSeasons: { revision: 0, edits } })).status).toBe(200);
+    const writes = writesOf(page);
+    const mapping = await openMapping(page);
+    const seasonTwo = mapping.dialog.getByRole('button', { name: 'Season 2', exact: true });
+    if (await seasonTwo.getAttribute('aria-expanded') === 'false') await seasonTwo.click();
+    await mapping.torrent(1).click();
+    await page.getByRole('option', { name: ONE.title, exact: true }).click();
+    await mapping.matches(1).click();
+    await page.getByRole('option').filter({ hasText: 'Show.Name.S01E01.mkv' }).click();
+    // S02E01 is E02 of TMDB, which this release holds.
+    await expect(mapping.torrent(1, 2)).toHaveValue(BOTH.title);
+    await expect(mapping.matches(1, 2)).toHaveValue(/Show\.Name\.S01E02\.mkv/);
+
+    await apply(page, mapping, 'Apply this episode mapping?');
+
+    // The anchor of each request is an episode of that request.
+    const sent = writes.map((request) => ({ path: new URL(request.url()).pathname, body: request.postDataJSON() }));
+    expect(sent.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual([
+      { path: '/api/queue/entries/tv:1:1x1/releases/map', body: { torrents: [torrent(ONE.title, [1])] } },
+      { path: '/api/queue/entries/tv:1:1x2/releases/map', body: { torrents: [torrent(BOTH.title, [2])] } },
+    ]);
+    for (const request of writes) expect((await request.response())?.status()).toBe(202);
+    await expect.poll(() => [...stack.qbit.torrents.keys()].sort(), { timeout: 45_000 }).toEqual(
+      [ONE, BOTH].map(({ title, files }) => hashOf(title, files)).sort(),
+    );
   } finally {
     await stack.stop();
   }

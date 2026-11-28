@@ -4,7 +4,7 @@ import { withTitleLock } from '../../../../../../core/title-lock.ts';
 import { manualStopsOf, shown } from '../../../../../../helpers/queue.ts';
 import { mappingFile, rejectedSource, seasonRejection } from '../../../../../../helpers/queue-releases.ts';
 import { ClientError } from '../../../../../../library/downloads/qbittorrent.ts';
-import { entryId, isActive, itemFor } from '../../../../../../library/downloads/queue.ts';
+import { entryId, episodeSeason, isActive, itemFor, queueSeason } from '../../../../../../library/downloads/queue.ts';
 import { uploadInUse } from '../../../../../../library/downloads/upload.ts';
 import { REJECTION_TEXT } from '../../../../../../library/grab/decide.ts';
 import type { RejectedMapping } from '../../../../../../library/grab/finder.ts';
@@ -64,12 +64,12 @@ export function queueEntryReleaseMapPost(finder: Finder, indexers: IndexerServic
     const targets = ids.map((id) => ({ id, target: db.data.queue[id], revision: db.data.queue[id]?.revision }));
     const eligible = () => {
       if (item && (item.state.kind === 'paused' || item.state.kind === 'cancelled' || item.state.kind === 'available')) return false;
-      const episodes = new Set(title.episodes.filter((episode) => episode.season === entry.season && !episode.removedFromTmdb && finder.wantedEpisode(title, episode))
+      const episodes = new Set(title.episodes.filter((episode) => episodeSeason(title.key, episode.season, episode.number) === queueSeason(entry) && !episode.removedFromTmdb && finder.wantedEpisode(title, episode))
         .map(({ season, number }) => entryId(title.key, season, number)));
       const claimed = new Set(Object.values(item?.selected ?? {}).filter(({ status }) => status !== 'verify').flatMap(({ matches }) => Object.keys(matches)));
       return targets.every(({ id, target }) => {
         if (!episodes.has(id) || claimed.has(id) || !target || !shown(target) || (item && !item.entryIds.includes(id))) return false;
-        if (target.clearedAt || target.titleKey !== title.key || target.season !== entry.season || target.clientId || target.release?.uploadPath) return false;
+        if (target.clearedAt || target.titleKey !== title.key || queueSeason(target) !== queueSeason(entry) || target.clientId || target.release?.uploadPath) return false;
         if (target.transferHash) return target.state.kind === 'blocked' && target.state.at === 'fetching' && target.state.problem.code === 'file_unmapped' &&
           (!item || item.selected[target.transferHash]?.status === 'verify');
         if (target.state.kind === 'blocked') return ['queued', 'searching', 'fetching'].includes(target.state.at);

@@ -60,7 +60,10 @@ export function libraryTitleUpdate({ events, enqueue, finder }: PatchDeps): Requ
         } else return void res.status(400).json({ error: 'invalid_title_change', field });
       }
       const wasPaused = title.paused;
+      const previous = normalizeNumbering(title.numbering);
       Object.assign(title, next);
+      // The queue items follow the map before the search of the moved episodes starts.
+      if (next.numbering) finder?.regroup(title, previous);
       if (search?.size) finder?.requestSearch(title.key, { fresh: true, manual: true, remapped: true, only: search });
       // A resume checks the folder, the client, and the queue, and starts the search for the old missing targets. The
       // search of a title that the user paused has never run for them.

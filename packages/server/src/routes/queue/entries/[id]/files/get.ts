@@ -9,6 +9,7 @@ import { catalogPoint, normalizeNumbering } from '@ladarr/shared/numbering';
 import { probeFile } from '../../../../../library/probe.ts';
 import { HASH, matchEntry, matchSource, matchSourceKind, preparedFiles, preparedMapping } from '../../../../../helpers/queue-attach.ts';
 import { catalogTargets, label } from '../../../../../helpers/queue.ts';
+import { episodeSeason, queueSeason } from '../../../../../library/downloads/queue.ts';
 import type { Clients } from '../../../../../types.ts';
 
 export function queueEntryFilesGet(clients: Clients): RequestHandler<{ id: string }> {
@@ -31,7 +32,7 @@ export function queueEntryFilesGet(clients: Clients): RequestHandler<{ id: strin
         sources: ['download'],
         files: files.map((file) => ({ ...file, current: matches?.[file.rel] ?? [] })),
         entries: entry.season === null ? [{ id: entry.id, label: label(entry), season: null, number: null }]
-          : catalogTargets(title).filter((target) => target.season === entry.season),
+          : catalogTargets(title).filter((target) => episodeSeason(title.key, target.season!, target.number!) === queueSeason(entry)),
       } satisfies QueuePackFiles);
       return;
     }

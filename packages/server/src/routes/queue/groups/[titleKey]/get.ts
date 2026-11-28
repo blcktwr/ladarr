@@ -5,7 +5,7 @@ import type { QueueGroupPage, QueueMappingEpisode } from '@ladarr/shared/types';
 import type { RequestHandler } from 'express';
 import { preparedMapping } from '../../../../helpers/queue-attach.ts';
 import { bySeasonNumber, filtersOf, groupAggregate, lanePositions, reachedOf, shown, view } from '../../../../helpers/queue.ts';
-import { findItem } from '../../../../library/downloads/queue.ts';
+import { episodeSeason, findItem, queueSeason } from '../../../../library/downloads/queue.ts';
 import { inside, torrentVideos } from '../../../../library/imports/importer.ts';
 import { normalizeNumbering, releasePoint } from '@ladarr/shared/numbering';
 import { recoverMappingSources } from '../../../../library/scan.ts';
@@ -21,7 +21,7 @@ async function mappingOf(title: Title, clients: Clients, fixedSeason: number | n
   const regularSeasons = new Set(title.meta.seasons.filter((season) => season.seasonNumber > 0 && season.episodeCount > 0).map((season) => season.seasonNumber));
   const episodes = fixedSeason === null
     ? title.episodes.filter((episode) => regularSeasons.has(episode.season) && episode.tmdbId > 0 && episode.number > 0 && !episode.removedFromTmdb)
-    : title.episodes.filter((episode) => episode.season === fixedSeason);
+    : title.episodes.filter((episode) => episodeSeason(title.key, episode.season, episode.number) === fixedSeason);
   const rows = episodes.map(({ season, number, fileId }) => {
     const id = `${title.key}:${season}x${number}`;
     const entry = db.data.queue[id];
@@ -95,7 +95,7 @@ export function queueGroupGet(poller: Poller, importStatus: ImportStatus | undef
     const rejected = req.query.mapping === 'rejected';
     const mappingRequested = rejected || req.query.mapping === 'true';
     const all = Object.values(db.data.queue).filter(
-      (entry) => entry.titleKey === req.params.titleKey && entry.season !== null && (season === null || entry.season === season) && shown(entry) && (f.cleared || !entry.clearedAt),
+      (entry) => entry.titleKey === req.params.titleKey && entry.season !== null && (season === null || queueSeason(entry) === season) && shown(entry) && (f.cleared || !entry.clearedAt),
     );
     const items = [...all].sort(bySeasonNumber);
     // The download of the group is the part of the least advanced torrent that the client reports.

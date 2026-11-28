@@ -4,6 +4,7 @@ import type { RequestHandler } from 'express';
 import { ClientError } from '../../../../../library/downloads/qbittorrent.ts';
 import { attachCandidates, attachRefusal, downloadsOf } from '../../../../../helpers/queue-attach.ts';
 import { label, shown } from '../../../../../helpers/queue.ts';
+import { queueSeason } from '../../../../../library/downloads/queue.ts';
 import type { Clients } from '../../../../../types.ts';
 
 // The torrents of the client that the user can attach to the target, and the targets that can share the download.
@@ -21,7 +22,7 @@ export function queueEntryExternalGet(clients: Clients): RequestHandler<{ id: st
       const candidates = await attachCandidates(handles, entry.titleKey, mapping, q, mapping ? downloadsOf(entry.titleKey) : undefined);
       const siblings = mapping || entry.season === null
         ? []
-        : Object.values(db.data.queue).filter((other) => other.id !== entry.id && other.titleKey === entry.titleKey && other.season === entry.season && shown(other) && attachRefusal(other) === null);
+        : Object.values(db.data.queue).filter((other) => other.id !== entry.id && other.titleKey === entry.titleKey && queueSeason(other) === queueSeason(entry) && shown(other) && attachRefusal(other) === null);
       const body: AttachCandidates = {
         ...candidates,
         siblings: siblings.sort((a, b) => (a.number ?? 0) - (b.number ?? 0)).map((other) => ({ id: other.id, label: label(other) })),

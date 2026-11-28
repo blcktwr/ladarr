@@ -527,16 +527,19 @@ test('maps selected episodes from a completed torrent with different season numb
     id: selected.map(({ id }) => id), source: 'download', hash, file: files[index]!,
     covers: [{ season: 1, number: target.number! }], ids: [target.id],
   })));
-  const catalogSeason = page.locator(`[data-row="group:${title.key}:1"]`);
-  await expect(catalogSeason).toContainText('Season 1');
-  await expect(page.locator(`[data-row="group:${title.key}:2"]`)).toHaveCount(0);
-  await catalogSeason.click();
-  await page.getByRole('button', { name: 'Show episodes of Season 1', exact: true }).click();
-  const seasonEpisodes = page.getByRole('table', { name: 'Episodes of season 1', exact: true });
+  // The moved episodes have a row of their own. The row of season 1 keeps the others.
+  const newSeasonRow = page.locator(`[data-row="group:${title.key}:2"]`);
+  await expect(newSeasonRow).toContainText('Season 2');
+  await newSeasonRow.click();
+  await page.getByRole('button', { name: 'Show episodes of Season 2', exact: true }).click();
+  const seasonEpisodes = page.getByRole('table', { name: 'Episodes of season 2', exact: true });
   for (const [index, target] of selected.entries()) {
     await expect(seasonEpisodes.locator(`[data-row="entry:${target.id}"]`)).toContainText(`Show Name S02E0${index + 1}`);
   }
-  await expect(seasonEpisodes.getByRole('row')).toHaveCount(available.length + missing.length + 1);
+  await expect(seasonEpisodes.getByRole('row')).toHaveCount(selected.length + 1);
+  await page.locator(`[data-row="group:${title.key}:1"]`).click();
+  await page.getByRole('button', { name: 'Show episodes of Season 1', exact: true }).click();
+  await expect(page.getByRole('table', { name: 'Episodes of season 1', exact: true }).getByRole('row')).toHaveCount(available.length + 2);
   expect((await stack.call('POST', '/queue/pause', { paused: false })).status).toBe(200);
   for (const target of selected) {
     await expect.poll(async () => (await entry(target.id)).status, { timeout: 60_000 }).toBe('available');

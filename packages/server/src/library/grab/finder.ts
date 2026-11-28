@@ -8,7 +8,7 @@ import { explainProfile } from './quality.ts';
 import { enqueue as enqueueJob, JobError, prioritize } from '../../core/jobs.ts';
 import { isMonitored, movieEligibleAt } from '../library.ts';
 import { catalog, itemFields, titleFields } from '../../core/log.ts';
-import { entryId, forgetSource, forgetUnusedSource, isActive, newTurn, phaseOfEntry, seasonHasCoverage } from '../downloads/queue.ts';
+import { entryId, forgetSource, forgetUnusedSource, isActive, newTurn, phaseOfEntry, queueSeason, seasonHasCoverage, turnSeason } from '../downloads/queue.ts';
 import { createClients } from '../downloads/client-api.ts';
 import { importLocal } from '../imports/local.ts';
 import { normalizeTitle, parseRelease } from './release.ts';
@@ -296,7 +296,8 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         const entry = open(episode.season, episode.number);
         if (!entry) continue;
         started.push(entry);
-        bySeason.set(episode.season, [...(bySeason.get(episode.season) ?? []), entry]);
+        const turn = queueSeason(entry)!;
+        bySeason.set(turn, [...(bySeason.get(turn) ?? []), entry]);
       }
     }
 
@@ -317,6 +318,26 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       }
     }
     return started;
+  }
+
+  // After a change of the season map, each target that shows as another season goes to the queue item of that season.
+  function regroup(title: Title, previous: Numbering) {
+    const numbering = numberingOf(title);
+    const seasons = new Map<QueueEntry, number>();
+    for (const episode of title.episodes) {
+      const season = releasePoint(numbering, episode)?.season ?? episode.season;
+      const entry = queue.get(entryId(title.key, episode.season, episode.number));
+      if (entry && season !== (releasePoint(previous, episode)?.season ?? episode.season)) seasons.set(entry, season);
+    }
+    const moved = queue.move(seasons);
+    // A search that waits no longer holds the targets that left its season.
+    for (const job of Object.values(db.data.jobs)) {
+      if (job.type !== 'queue.search' || job.state !== 'waiting') continue;
+      const payload = job.payload as Acquisition;
+      const entryIds = payload.entryIds.filter((id) => !moved.has(id) || queueSeason(queue.get(id)!) === payload.season);
+      if (!entryIds.length) delete db.data.jobs[job.id];
+      else if (entryIds.length < payload.entryIds.length) job.payload = { ...payload, entryIds, resume: undefined };
+    }
   }
 
   // --- Queries ----------------------------------------------------------------------------
@@ -936,7 +957,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
           continue;
         }
         if (manifest && pack && !manifest.unknown.length && manifest.episodes.length) {
-          const season = item.season!;
+          const season = candidates[0]!.season!;
           const numbers = manifest.episodes.filter((target) => target.season === season).map(({ number }) => number).sort((a, b) => a - b);
           db.data.releaseCoverage[key] = { titleKey: title.key, season, numberingRevision: revision, numbers,
             files: Object.fromEntries(numbers.flatMap((number) => {
@@ -1011,7 +1032,8 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         const result = await ask({ kind: 'movie' }, group);
         if (!incomplete) await inspect(candidates(result, group), group);
       } else if (item.season !== null) {
-        for (const season of releaseSeasons(numbering, item.season)) {
+        const seasons = new Set(targets().flatMap((entry) => releaseTarget(numbering, entry)?.season ?? []));
+        for (const season of [...seasons].sort((a, b) => a - b)) {
           const group = targets().filter((entry) => releaseTarget(numbering, entry)?.season === season);
           if (!group.some((entry) => !prepared(item, entry.id)) || !alive()) continue;
           const result = await ask({ kind: 'season', season }, group);
@@ -1249,7 +1271,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       if (best) {
         const entry = queue.ensure(title.key, season, number);
         if (queue.request(entry, 'upgrade search')) enqueueSearch({
-          titleKey: title.key, season, entryIds: [entry.id], supplied: [best.release], upgrade: quality,
+          titleKey: title.key, season: queueSeason(entry), entryIds: [entry.id], supplied: [best.release], upgrade: quality,
         });
       }
       // A name that returns releases is the name of the search. The aliases after it do not run.
@@ -1336,20 +1358,28 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       }
     }
     for (const { title, season, releases } of offers.values()) {
-      const existing = queue.findItem(title.key, season);
-      if (existing && !['waiting', 'queued'].includes(existing.state.kind)) continue;
       const wanted = title.mediaType === 'movie' ? [[null, null] as const] : title.episodes
         .filter((episode) => episode.season === season && wantedEpisode(title, episode)).map(({ season, number }) => [season, number] as const);
-      const entries: QueueEntry[] = [];
+      // The episodes of a season can be in more than one queue item.
+      const turns = new Map<number | null, (readonly [number | null, number | null])[]>();
       for (const [entrySeason, number] of wanted) {
-        const target = queue.ensure(title.key, entrySeason, number);
-        if (target.state.kind === 'cancelled') continue;
-        if (target.state.kind === 'waiting' || target.state.kind === 'queued' && target.attempt || queue.request(target, 'found by RSS')) entries.push(target);
+        const turn = turnSeason(title.key, entrySeason, number);
+        turns.set(turn, [...(turns.get(turn) ?? []), [entrySeason, number]]);
       }
-      const item = queue.findItem(title.key, season);
-      if (!entries.length || !item) continue;
-      if (item.state.kind === 'waiting') queue.updateItem(item, { nextAt: now() });
-      enqueueSearch({ titleKey: title.key, season, entryIds: entries.map(({ id }) => id), supplied: [...releases.values()] });
+      for (const [turn, targets] of turns) {
+        const existing = queue.findItem(title.key, turn);
+        if (existing && !['waiting', 'queued'].includes(existing.state.kind)) continue;
+        const entries: QueueEntry[] = [];
+        for (const [entrySeason, number] of targets) {
+          const target = queue.ensure(title.key, entrySeason, number);
+          if (target.state.kind === 'cancelled') continue;
+          if (target.state.kind === 'waiting' || target.state.kind === 'queued' && target.attempt || queue.request(target, 'found by RSS')) entries.push(target);
+        }
+        const item = queue.findItem(title.key, turn);
+        if (!entries.length || !item) continue;
+        if (item.state.kind === 'waiting') queue.updateItem(item, { nextAt: now() });
+        enqueueSearch({ titleKey: title.key, season: turn, entryIds: entries.map(({ id }) => id), supplied: [...releases.values()] });
+      }
     }
   }
 
@@ -1406,10 +1436,11 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
   function seasonItem(anchor: QueueEntry) {
     const current = queue.itemFor(anchor);
     if (current) return current;
+    const season = queueSeason(anchor);
     const entries = Object.values(db.data.queue).filter((entry) => entry.titleKey === anchor.titleKey &&
-      entry.season === anchor.season && entry.attempt > 0 && !entry.clearedAt);
+      queueSeason(entry) === season && entry.attempt > 0 && !entry.clearedAt);
     const searches = entries.flatMap(({ search }) => search ?? []).sort((a, b) => b.at - a.at);
-    const item = newTurn(anchor.titleKey, anchor.season, db.data.queueItemSeq++, Math.min(...entries.map(({ createdAt }) => createdAt)));
+    const item = newTurn(anchor.titleKey, season, db.data.queueItemSeq++, Math.min(...entries.map(({ createdAt }) => createdAt)));
     item.entryIds = entries.map(({ id }) => id);
     const priorities = entries.flatMap(({ priority }) => priority ?? []);
     if (priorities.length) item.priority = Math.min(...priorities);
@@ -1529,14 +1560,14 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
 
   function pendingPackEntries(want: Extract<Want, { kind: 'season' }>) {
     const { title, season, releaseSeason } = want;
-    const item = queue.findItem(title.key, season);
-    if (item && item.state.kind !== 'blocked') return [];
     const numbering = numberingOf(title);
     return title.episodes.flatMap((episode) => {
       if (episode.season !== season || episode.removedFromTmdb || !wantedEpisode(title, episode)) return [];
       if (releaseSeason !== undefined && releasePoint(numbering, episode)?.season !== releaseSeason) return [];
       const entry = queue.get(entryId(title.key, season, episode.number));
       if (!entry || entry.clearedAt || entry.clientId || entry.transferHash || entry.release?.uploadPath) return [];
+      const item = queue.itemFor(entry);
+      if (item && item.state.kind !== 'blocked') return [];
       if (item ? !item.entryIds.includes(entry.id) || prepared(item, entry.id) : !entry.attempt) return [];
       const { state } = entry;
       const pending = state.kind === 'blocked' ? ['queued', 'searching', 'fetching'].includes(state.at)
@@ -1558,7 +1589,8 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       !['blocked', 'waiting', 'queued', 'searching', 'available', 'cancelled'].includes(entry.state.kind) ||
       (['queued', 'searching', 'waiting'].includes(entry.state.kind) && entry.release !== null),
     )) return { rejections: ['already_downloading'] };
-    if (entries.some((entry) => entry.season !== entries[0]!.season)) return { rejections: ['wrong_season'] };
+    const turnOf = (entry: QueueEntry) => turnSeason(entry.titleKey, entry.season, entry.number);
+    if (entries.some((entry) => turnOf(entry) !== turnOf(entries[0]!))) return { rejections: ['wrong_season'] };
     const title = db.data.titles[want.title.key];
     if (!title || (title.mediaType !== 'movie' && decision.numbering && numberingOf(title).revision !== decision.numbering.revision)) return { rejections: ['wrong_episode'] };
     if (want.kind === 'season') seasonItem(entries[0]!);
@@ -1646,17 +1678,17 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       queue.retryAttempt(entry, OTHER_SEASONS_REASON);
       Object.assign(entry, { release: null, transferHash: null, clientId: null, source: null, manualMatch: null, importResult: null, importTries: 0, numbering: normalizeNumbering(db.data.titles[entry.titleKey]?.numbering) });
       queue.resolve(entry, 'queued', OTHER_SEASONS_REASON);
-      const key = `${entry.titleKey}|${entry.season ?? ''}`;
+      const key = `${entry.titleKey}|${queueSeason(entry) ?? ''}`;
       bySeason.set(key, [...(bySeason.get(key) ?? []), entry]);
     }
     for (const group of bySeason.values()) {
       const first = group[0]!;
       const item = queue.itemFor(first);
       if (item?.state.kind === 'blocked') queue.transitionItem(item, { kind: 'queued' });
-      enqueueSearch({ titleKey: first.titleKey, season: first.season, entryIds: group.map((entry) => entry.id), fresh: true, otherSeasons: true });
+      enqueueSearch({ titleKey: first.titleKey, season: queueSeason(first), entryIds: group.map((entry) => entry.id), fresh: true, otherSeasons: true });
     }
     return [...bySeason.values()].flat();
   }
 
-  return { requestSearch, restartSearch, partial, startOtherSeasons, enqueueSearch, grabManual, pendingPackEntries, applyRejectedMapping, wantForRelease, decideContext, usableIndexers, queryAll, wantedEpisode, wantedMovie, repairBlocked, rescheduleReleaseDay, sweep, rss, search, canStartSearch, upgradeTitle, upgradeCount: (title: Title, quality: string) => upgradeFiles(title, quality).length, clearCache: () => cache.clear() };
+  return { regroup, requestSearch, restartSearch, partial, startOtherSeasons, enqueueSearch, grabManual, pendingPackEntries, applyRejectedMapping, wantForRelease, decideContext, usableIndexers, queryAll, wantedEpisode, wantedMovie, repairBlocked, rescheduleReleaseDay, sweep, rss, search, canStartSearch, upgradeTitle, upgradeCount: (title: Title, quality: string) => upgradeFiles(title, quality).length, clearCache: () => cache.clear() };
 }

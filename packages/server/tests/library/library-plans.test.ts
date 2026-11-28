@@ -465,12 +465,13 @@ describe('removal of one season', () => {
   it('removes only the episodes assigned to a release season in Activity', async () => {
     await seedTwoSeasons();
     const show = app.db.data.titles['tv:1']!;
-    show.numbering = { revision: 1, ranges: [{ season: 1, from: 2, to: 2, releaseSeason: 3, releaseFrom: 1 }] };
     const queue = createQueue(createEvents(), () => {});
     const first = queue.ensure(show.key, 1, 1);
     const second = queue.ensure(show.key, 1, 2);
     queue.request(first, 'test');
     queue.request(second, 'test');
+    // Both episodes entered the queue before the map, so one item of an older version still holds them.
+    show.numbering = { revision: 1, ranges: [{ season: 1, from: 2, to: 2, releaseSeason: 3, releaseFrom: 1 }] };
     const turn = itemFor(first)!;
     expect(turn.entryIds).toEqual([first.id, second.id]);
     const position = turn.position;
@@ -487,6 +488,29 @@ describe('removal of one season', () => {
     expect(readFileSync(join(tv, 'Show', 'Season 01', 'Show.S01E01.mkv'), 'utf8')).toBe('one');
     expect(app.db.data.queueItems[turn.id]).toMatchObject({ entryIds: [first.id], position });
     expect(app.db.data.queueItems[turn.id]?.emptySearches).toEqual({ [first.id]: 1 });
+  });
+
+  it('keeps the search of a queue season when the removed TMDB season holds none of its episodes', async () => {
+    await seedTwoSeasons();
+    const show = app.db.data.titles['tv:1']!;
+    show.numbering = { revision: 1, ranges: [{ season: 1, from: 2, to: 2, releaseSeason: 2, releaseFrom: 2 }] };
+    const queue = createQueue(createEvents(), () => {});
+    const moved = queue.ensure(show.key, 1, 2);
+    queue.request(moved, 'test');
+    const job = enqueue({ type: 'queue.search', payload: { titleKey: show.key, season: 2, entryIds: [moved.id] } });
+
+    // A removal with no numbering revision takes season 2 of TMDB.
+    await apply((await preview({ action: 'remove', keys: [show.key], season: 2 })).planId);
+
+    expect(app.db.data.jobs[job.id]?.payload).toMatchObject({ season: 2, entryIds: [moved.id] });
+    expect(app.db.data.queueItems['tv:1:2']?.entryIds).toEqual([moved.id]);
+
+    // The removal of a row of the queue names the map, so it takes the episodes that show as that season.
+    await apply((await preview({ action: 'remove', keys: [show.key], season: 2, numberingRevision: 1 })).planId);
+
+    expect(app.db.data.queue[moved.id]).toBeUndefined();
+    expect(app.db.data.queueItems['tv:1:2']).toBeUndefined();
+    expect(app.db.data.jobs[job.id]).toBeUndefined();
   });
 
   it('deletes the files of the season, keeps the title, and keeps the other seasons', async () => {

@@ -273,14 +273,15 @@ describe('series journey', () => {
     expect((await api.patch(`/library/${series.key}`, { episodeSeasons: {
       revision: 0, edits: entries.slice(13).map(({ number }) => ({ season: 1, number, releaseSeason: 2, search: false })),
     } })).status).toBe(200);
-    expect((await api.post('/queue/actions', { action: 'retry', group: { titleKey: series.key, season: 1 } })).status).toBe(200);
+    // The episodes of each release season have their own item, so the user retries both.
+    for (const season of [1, 2]) expect((await api.post('/queue/actions', { action: 'retry', group: { titleKey: series.key, season } })).status).toBe(200);
     await expect.poll(() => ({
-      turn: turn.state.kind,
+      turns: [1, 2].map((season) => pipe!.queue.findItem(series.key, season)?.state.kind),
       stages: entries.map(stageOf),
       metadata: pipe!.tracker.state.downloads,
       added: pipe!.acquisition.flatMap((event) => event.type === 'add' ? [event.hash] : []).sort(),
     }), { timeout: 10_000 }).toMatchObject({
-      turn: 'downloading',
+      turns: ['downloading', 'downloading'],
       stages: entries.map(() => 'downloading'),
       metadata: expect.arrayContaining([first, second]),
       added: [hashOf(first, firstFiles), hashOf(second, secondFiles)].sort(),
@@ -304,8 +305,6 @@ describe('series journey', () => {
   function seasonSplit({ available = 12, alsoAvailable = [] as number[], regular = [] as number[] } = {}) {
     const episodes = Array.from({ length: 23 }, (_, index) => episode(1, index + 1, '2020-01-01'));
     const series = title({ rootId: 'tv', episodes });
-    // The releases count the last eleven episodes of the season as their season 2.
-    series.numbering = { revision: 1, ranges: [{ season: 1, from: 13, to: 23, releaseSeason: 2, releaseFrom: 1 }] };
     pipe!.db.data.titles[series.key] = series;
     const hasFile = (number: number) => number <= available || alsoAvailable.includes(number);
     for (const item of episodes.filter((item) => hasFile(item.number))) {
@@ -326,6 +325,9 @@ describe('series journey', () => {
         move(pipe!.queue, entry, { stage: 'fetching', reason: { code: 'pack_partial' } }, 'pack does not hold every episode');
         return entry;
       });
+    // The releases count the last eleven episodes of the season as their season 2. The entries are older than this map,
+    // so the item of season 1 holds all of them.
+    series.numbering = { revision: 1, ranges: [{ season: 1, from: 13, to: 23, releaseSeason: 2, releaseFrom: 1 }] };
     return { series, entries, named, first, second };
   }
 
@@ -458,23 +460,24 @@ describe('series journey', () => {
     expect((await api.patch(`/library/${series.key}`, { episodeSeasons: {
       revision: 0, edits: entries.slice(12).map(({ number }) => ({ season: 1, number, releaseSeason: 2, search: true })),
     } })).status).toBe(200);
-    // The other episodes still have no release, so the season stops again and lists the pack that it found.
+    // The moved episodes search in an item of their own, and they take the pack of their season there.
     await expect.poll(() => ({
       searched: pipe!.tracker.state.searches.slice(before).map((url) => url.searchParams.get('season')),
-      turn: turn.state.kind,
-      listed: turn.search?.rejected.some(({ title }) => title === second),
-    }), { timeout: 10_000 }).toEqual({ searched: ['2'], turn: 'blocked', listed: true });
-    expect(turn.selected).toEqual({});
-    expect(entries.every((entry) => entry.state.kind === 'blocked' && entry.release === null)).toBe(true);
-    expect(pipe.qbit.calls.filter((call) => call.path === 'torrents/add')).toHaveLength(0);
+      turn: pipe!.queue.findItem(series.key, 2)?.state.kind,
+    }), { timeout: 10_000 }).toEqual({ searched: ['2'], turn: 'downloading' });
+    expect(Object.keys(pipe.queue.findItem(series.key, 2)!.selected)).toEqual([hashOf(second, secondFiles)]);
+    // The episodes that stay are still stuck.
+    expect(pipe.queue.findItem(series.key, 1)!.state).toMatchObject({ kind: 'blocked', problem: { code: 'pack_partial' } });
+    expect(pipe.queue.findItem(series.key, 1)!.selected).toEqual({});
+    expect(entries.slice(0, 12).every((entry) => entry.state.kind === 'blocked' && entry.release === null)).toBe(true);
     expect((await api.post('/queue/actions', { action: 'retry', group: { titleKey: series.key, season: 1 } })).status).toBe(200);
     await expect.poll(() => ({
-      turn: turn.state.kind,
+      turns: [1, 2].map((season) => pipe!.queue.findItem(series.key, season)?.state.kind),
       stages: entries.map(stageOf),
       metadata: pipe!.tracker.state.downloads,
       added: pipe!.acquisition.flatMap((event) => event.type === 'add' ? [event.hash] : []).sort(),
     }), { timeout: 10_000 }).toMatchObject({
-      turn: 'downloading',
+      turns: ['downloading', 'downloading'],
       stages: entries.map(() => 'downloading'),
       metadata: expect.arrayContaining([first, second]),
       added: [hashOf(first, firstFiles), hashOf(second, secondFiles)].sort(),

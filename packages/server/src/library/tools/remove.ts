@@ -3,7 +3,7 @@ import { basename, dirname, join } from 'node:path';
 import { db } from '../../core/db.ts';
 import { deleteItemLog } from '../../core/log.ts';
 import { inside } from '../imports/folder-files.ts';
-import { forgetUnusedSource, isActive, itemFor, itemId, ownsUpload, phaseOfEntry } from '../downloads/queue.ts';
+import { forgetUnusedSource, isActive, itemFor, itemId, ownsUpload, phaseOfEntry, queueSeason } from '../downloads/queue.ts';
 import type { Data, Job, MediaFile, Queue, QueueEntry, Retired, Seen, Title } from '../../types.ts';
 
 // Keep a torrent if an entry or a file outside the removal still uses it.
@@ -23,7 +23,7 @@ export function torrentsForRemoval(removed: QueueEntry[], remaining: QueueEntry[
     refs.push({ clientId, hash });
   };
   for (const entry of removed) {
-    const selection = entry.transferHash && items[itemId(entry.titleKey, entry.season)]?.selected[entry.transferHash];
+    const selection = entry.transferHash && items[itemId(entry.titleKey, queueSeason(entry))]?.selected[entry.transferHash];
     if (selection && selection.status !== 'accepted') continue;
     // An upload has a hash and a client even before the client has the torrent.
     if (entry.release?.uploadPath && !ownsUpload(entry) && !['downloading', 'importing', 'available'].includes(phaseOfEntry(entry))) continue;
@@ -113,7 +113,10 @@ export function dropSeason(key: string, season: number, queue?: Queue, cancelJob
   // A search of a season holds the title key and the season. The jobs of one target hold its ID.
   const own = (job: Job) => {
     const payload = job.payload as { titleKey?: unknown; season?: unknown; entryIds?: unknown } | null;
-    if (!points && job.type === 'queue.search' && payload?.titleKey === key && payload.season === season) return true;
+    // A queue season can hold episodes of another season of TMDB. Its search stays for the targets that stay.
+    const stays = (id: unknown) => typeof id === 'string' && Object.hasOwn(db.data.queue, id) && !ids.has(id);
+    if (!points && job.type === 'queue.search' && payload?.titleKey === key && payload.season === season &&
+      !(Array.isArray(payload.entryIds) && payload.entryIds.some(stays))) return true;
     if (Array.isArray(payload?.entryIds) && payload.entryIds.some((id) => ids.has(id))) {
       const remaining = payload.entryIds.filter((id) => !ids.has(id));
       if (!remaining.length) return true;

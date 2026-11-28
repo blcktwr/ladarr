@@ -31,19 +31,20 @@ type PackFile = QueuePackFiles['files'][number];
 type Draft = { hash?: string; file?: PackFile | null; path?: string };
 type Change = { id: string; source: FileSource; hash?: string; file: string; ids: string[]; covers?: EpisodeRef[] };
 type Rejected = QueueGroupPage['group']['rejected'][number];
-type ReleaseDraft = { season: number; candidate: Rejected; file: string };
+type ReleaseDraft = { candidate: Rejected; file: string };
 type ReleaseSelection = { indexerId: number; guid: string; files: { file: string; ids: string[] }[] };
 export type MatchRequest = { entry: QueueEntryView; ids: string[]; entries: QueueEntryView[]; fileSource?: FileSource; fixedSource: boolean; rejected?: Rejected[] };
 
 const manifestPath = ({ entryId, release }: Rejected) =>
   `/queue/entries/${entryId}/releases/torrent?indexerId=${release.indexerId}&guid=${encodeURIComponent(release.guid)}&mapping=true`;
 
-function releaseBatches(assignments: (ReleaseDraft & { id: string })[]) {
+// One request for each queue item. `season` is the season of the item of the episode, and an episode of the request names it.
+function releaseBatches(assignments: (ReleaseDraft & { id: string; season: number })[]) {
   const batches = new Map<number, { id: string; torrents: ReleaseSelection[] }>();
-  for (const { id, season, candidate: { entryId, release }, file } of assignments) {
+  for (const { id, season, candidate: { release }, file } of assignments) {
     let batch = batches.get(season);
     if (!batch) {
-      batch = { id: entryId, torrents: [] };
+      batch = { id, torrents: [] };
       batches.set(season, batch);
     }
     let torrent = batch.torrents.find(({ indexerId, guid }) => indexerId === release.indexerId && guid === release.guid);
@@ -105,7 +106,7 @@ export function MatchDialog({ entry, ids, entries, fileSource, fixedSource, reje
   const submitting = useRef(false);
   const client = useQueryClient();
   const group = useQuery<QueueGroupPage>({
-    queryKey: [`/queue/groups/${entry.titleKey}?mapping=${rejected ? 'rejected' : 'true'}${mapSeries ? '' : `&season=${entry.season}`}`],
+    queryKey: [`/queue/groups/${entry.titleKey}?mapping=${rejected ? 'rejected' : 'true'}${mapSeries ? '' : `&season=${entry.queueSeason}`}`],
     enabled: series,
     gcTime: 0,
   });
@@ -118,7 +119,9 @@ export function MatchDialog({ entry, ids, entries, fileSource, fixedSource, reje
   const items = new Map(group.data?.items.map((item) => [item.id, item]));
   const editable = new Set(mapSeries ? group.data?.group.actions.filter((action) => action.action === 'match').flatMap((action) => action.ids) : ids);
   const episodes = group.data?.mapping ?? [];
-  const rows = mapSeries ? episodes : episodes.filter((point) => point.season === entry.season);
+  // The season of the queue item of an episode. Without a series mapping, the server sends the episodes of one item.
+  const turnOf = (point: QueueMappingEpisode) => items.get(point.id)?.queueSeason ?? point.season;
+  const rows = episodes;
   const pendingRows = rejected ? rows.filter((point) => {
     const item = items.get(point.id);
     if (!item || item.hasTorrent || point.match?.path) return false;
@@ -139,7 +142,7 @@ export function MatchDialog({ entry, ids, entries, fileSource, fixedSource, reje
   const releaseOf = (point: QueueMappingEpisode) => releasePoint(preview, point) ?? { season: point.releaseSeason, number: point.number };
   const open = expanded ?? [...new Set(rows.filter((point) => point.season === entry.season).map((point) => releaseOf(point).season))];
   const visible = (point: QueueMappingEpisode) => open.includes(releaseOf(point).season);
-  const otherSeasons = [...new Set(pendingRows.filter(visible).map((point) => point.season))].filter((season) => season !== entry.season);
+  const otherSeasons = [...new Set(pendingRows.filter(visible).map(turnOf))].filter((season) => season !== entry.queueSeason);
   const seasonGroups = useQueries({
     queries: otherSeasons.map((season) => ({
       queryKey: [`/queue/groups/${entry.titleKey}?season=${season}`],
@@ -147,13 +150,13 @@ export function MatchDialog({ entry, ids, entries, fileSource, fixedSource, reje
     })),
   });
   const rejectedBySeason = new Map(otherSeasons.map((season, index) => [season, seasonGroups[index]!.data?.group.rejected ?? []]));
-  if (rejected && entry.season !== null) rejectedBySeason.set(entry.season, rejected);
+  if (rejected && entry.queueSeason !== null) rejectedBySeason.set(entry.queueSeason, rejected);
   // An episode that a rejected release holds starts with that release and its file, until the user changes them.
   const selectionOf = (point: QueueMappingEpisode): ReleaseDraft | undefined => {
     if (Object.hasOwn(releases, point.id)) return releases[point.id];
-    if (!eligible.has(point.id) || seasonChanged(point) || (point.season !== entry.season && !visible(point))) return undefined;
-    const candidate = rejectedBySeason.get(point.season)?.find(({ release }) => release.matches?.[point.id]);
-    return candidate && { season: point.season, candidate, file: candidate.release.matches![point.id]! };
+    if (!eligible.has(point.id) || seasonChanged(point) || (turnOf(point) !== entry.queueSeason && !visible(point))) return undefined;
+    const candidate = rejectedBySeason.get(turnOf(point))?.find(({ release }) => release.matches?.[point.id]);
+    return candidate && { candidate, file: candidate.release.matches![point.id]! };
   };
   const selections = Object.fromEntries(rows.map((point) => [point.id, selectionOf(point)]));
   const paths = [...new Set(Object.values(selections).flatMap((draft) => draft ? [manifestPath(draft.candidate)] : []))];
@@ -289,7 +292,12 @@ export function MatchDialog({ entry, ids, entries, fileSource, fixedSource, reje
       corrected.set(path, [...coverage(path).filter((ep) => !sameEpisode(ep, point)), point]);
     }
     const posts = rejected ? [] : changes(corrected);
-    const assignments = Object.entries(selections).flatMap(([id, draft]) => eligible.has(id) && draft?.file ? [{ id, ...draft }] : []);
+    // The save of the seasons moves an episode to the queue item of its new season before its release goes to it.
+    const assignments = rows.flatMap((point) => {
+      const draft = selections[point.id];
+      if (!eligible.has(point.id) || !draft?.file) return [];
+      return [{ id: point.id, season: seasonChanged(point) ? Number(seasons[point.id]) : turnOf(point), ...draft }];
+    });
     if (!mapSeries && !posts.length && !corrected.size) return;
     submitting.current = true;
     setBusy(true);
@@ -311,9 +319,10 @@ export function MatchDialog({ entry, ids, entries, fileSource, fixedSource, reje
         await api('/mapping/apply', { method: 'POST', body: { ...body, version: preview.version } });
       }
       for (const post of posts) await apply(post);
-      for (const [season, { id, torrents }] of releaseBatches(assignments)) {
+      for (const { id, torrents } of releaseBatches(assignments).values()) {
         await api(`/queue/entries/${id}/releases/map`, { method: 'POST', body: { torrents } });
-        setReleases((current) => Object.fromEntries(Object.entries(current).filter(([, draft]) => draft?.season !== season)));
+        const sent = new Set(torrents.flatMap(({ files }) => files.flatMap(({ ids }) => ids)));
+        setReleases((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !sent.has(id))));
       }
       onDone();
     } catch (err) {
@@ -337,7 +346,7 @@ export function MatchDialog({ entry, ids, entries, fileSource, fixedSource, reje
     if (rejected) {
       const draft = pending ? selections[point.id] : undefined;
       const manifest = draft ? manifestPath(draft.candidate) : '';
-      const choices = rejectedBySeason.get(point.season) ?? [];
+      const choices = rejectedBySeason.get(turnOf(point)) ?? [];
       const saved = point.match?.file ?? '';
       return {
         key: point.id,
@@ -350,7 +359,7 @@ export function MatchDialog({ entry, ids, entries, fileSource, fixedSource, reje
             onValueChange={(value) => {
               if (manifest === value) return;
               const candidate = choices.find((candidate) => manifestPath(candidate) === value);
-              setReleases((current) => ({ ...current, [point.id]: candidate ? { season: point.season, candidate, file: '' } : undefined }));
+              setReleases((current) => ({ ...current, [point.id]: candidate ? { candidate, file: '' } : undefined }));
               setError('');
             }}
           />,
@@ -447,7 +456,7 @@ export function MatchDialog({ entry, ids, entries, fileSource, fixedSource, reje
     <Modal
       open
       onOpenChange={(next) => { if (!next && !busy) onClose(); }}
-      title={mapSeries ? title : series && entry.season !== null ? `${title} / ${seasonName(entry.season)}` : entry.label}
+      title={mapSeries ? title : series && entry.queueSeason !== null ? `${title} / ${seasonName(entry.queueSeason)}` : entry.label}
       width={mapSeries ? 'xl' : 'lg'}
       actions={mapSeries ? (
         <Confirm label={t('Apply')} title={confirmTitle}

@@ -5,7 +5,7 @@ import type { WorkPhase } from '@ladarr/shared/queue';
 import type { RequestHandler } from 'express';
 import { deprioritize, prioritize } from '../../../core/jobs.ts';
 import { ClientError } from '../../../library/downloads/qbittorrent.ts';
-import { addedByApp, forgetSource, isActive, ownsUpload, phaseOfEntry } from '../../../library/downloads/queue.ts';
+import { addedByApp, forgetSource, isActive, ownsUpload, phaseOfEntry, queueSeason } from '../../../library/downloads/queue.ts';
 import { createRetry, sharingOf } from '../../../library/downloads/queue-api.ts';
 import { enqueueUpload, uploadHash } from '../../../library/downloads/upload.ts';
 import { actionsOf, associationState, bySeasonNumber, label, lanePositions, otherSeasonsTargets, resolutionCurrent, resolutionVersion, shown, statusOf } from '../../../helpers/queue.ts';
@@ -120,7 +120,7 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
           } else {
             queue.resume(entry, 'resumed by the user');
             if (uploadHash(entry)) retry(entry);
-            else finder.enqueueSearch({ titleKey: entry.titleKey, season: entry.season, entryIds: [entry.id] });
+            else finder.enqueueSearch({ titleKey: entry.titleKey, season: queueSeason(entry), entryIds: [entry.id] });
           }
           break;
         }
@@ -168,7 +168,7 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
 
   // The entries of a group in the order that they have now, for an action on a group. A null season takes every season.
   function groupEntries(titleKey: string, season: number | null) {
-    return Object.values(db.data.queue).filter((entry) => entry.titleKey === titleKey && (season === null || entry.season === season) && shown(entry)).sort((a, b) => a.createdAt - b.createdAt || bySeasonNumber(a, b));
+    return Object.values(db.data.queue).filter((entry) => entry.titleKey === titleKey && (season === null || queueSeason(entry) === season) && shown(entry)).sort((a, b) => a.createdAt - b.createdAt || bySeasonNumber(a, b));
   }
 
   return async (req, res) => {
@@ -282,7 +282,7 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
             enqueue({ type: 'queue.grab', payload: { entryIds: [entry.id] }, dedupeKey: `grab:${entry.id}`, priority: entry.priority !== null });
           }
         }
-        else if (item.phase === 'queued') finder.enqueueSearch({ titleKey: entry.titleKey, season: entry.season, entryIds: [entry.id] });
+        else if (item.phase === 'queued') finder.enqueueSearch({ titleKey: entry.titleKey, season: queueSeason(entry), entryIds: [entry.id] });
       }
       for (const [item, { hashes, entryIds }] of recheck) {
         const revision = normalizeNumbering(db.data.titles[item.titleKey]?.numbering).revision;
@@ -300,8 +300,10 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
     if (action === 'search_other_seasons' && group && typeof group.titleKey === 'string') {
       const title = db.data.titles[group.titleKey];
       const season = group.season ?? null;
-      const mapped = title && season !== null ? releaseSeasons(normalizeNumbering(title.numbering), season).filter((releaseSeason) => releaseSeason !== season) : [];
-      if (!mapped.length) return void res.status(409).json({ error: 'numbering_required' });
+      // The map names the seasons of TMDB. A queue item can hold episodes of a season of TMDB with another number.
+      const mapped = title && season !== null && [season, ...picked.map((entry) => entry.season!)].some((catalog) =>
+        releaseSeasons(normalizeNumbering(title.numbering), catalog).some((releaseSeason) => releaseSeason !== catalog));
+      if (!mapped) return void res.status(409).json({ error: 'numbering_required' });
     }
 
     // Before a removal, read the torrents in the client. The queue decides if ladarr added a torrent.

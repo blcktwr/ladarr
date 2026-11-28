@@ -150,10 +150,10 @@ describe('the acquisition of a mapped episode', () => {
     expect(saved.status).toBe(200);
     await until(() => stageOf(entry!) === 'downloading');
     const page = await api.get('/queue?stage=downloading');
-    expect(page.body.items).toMatchObject([{ key: `${item.key}:1`, season: 1 }]);
-    const group = await api.get(`/queue/groups/${item.key}?season=1`);
-    expect(group.body.items).toMatchObject([{ id: earlier.id, status: 'available' }, { id: entry!.id, season: 1, number: 13, label: 'Show Name S02E01' }]);
-    expect((await api.get(`/queue/groups/${item.key}?season=2`)).body.items).toEqual([]);
+    expect(page.body.items).toMatchObject([{ key: `${item.key}:2`, season: 2 }]);
+    const group = await api.get(`/queue/groups/${item.key}?season=2`);
+    expect(group.body.items).toMatchObject([{ id: entry!.id, season: 1, number: 13, queueSeason: 2, label: 'Show Name S02E01' }]);
+    expect((await api.get(`/queue/groups/${item.key}?season=1`)).body.items).toMatchObject([{ id: earlier.id, status: 'available' }]);
 
     // The indexers get the release coordinates of the target. The catalog coordinates are never asked for.
     const asked = pipe.tracker.state.searches.slice(before);
