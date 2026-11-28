@@ -101,6 +101,20 @@ test('a search with no people leaves no room for them above the titles', async (
   expect((await poster.boundingBox())!.y).toBe(start);
 });
 
+test('adds the next page of a search at the end of the list', async ({ page, context }) => {
+  await context.addCookies([{ ...cookie, url: URL_BASE }]);
+  // Each page has one title, and the sort puts the title of the second page first.
+  await page.route(/\/api\/discovery\?/, async (route) => {
+    const number = Number(new URL(route.request().url()).searchParams.get('page'));
+    const response = await route.fetch();
+    const [movie] = (await response.json()).rows[0].results;
+    const result = { ...movie, tmdbId: number, title: `Result ${number}`, sortKey: -number };
+    await route.fulfill({ response, json: { page: number, totalPages: 2, rows: [{ id: 'movies', results: [result] }] } });
+  });
+  await page.goto(`${URL_BASE}/discovery?q=Movie`);
+  await expect(page.getByRole('main').getByRole('link')).toHaveText([/Result 1/, /Result 2/]);
+});
+
 test('shows the people of a search in one row, as many as fit in the column of the heading', async ({ page, context }) => {
   await context.addCookies([{ ...cookie, url: URL_BASE }]);
   // The fake TMDB has one person, so this test puts more of them in the answer. Their names go down, so a sort shows.

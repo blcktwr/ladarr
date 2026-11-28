@@ -213,13 +213,16 @@ export function Discovery() {
   const pages = data?.pages ?? [];
   // TMDB repeats a title when the order of a list changes between two pages, so the list keeps the first one.
   const seen = new Set<string>();
-  const shown = pages.flatMap((page) => page.rows.flatMap((row) => row.results)).filter((result) => {
+  // A search sorts the titles of each page only, so a new page goes at the end of the list.
+  const shown = pages.flatMap((page) => {
+    const results = page.rows.flatMap((row) => row.results);
+    return term ? results.sort((a, b) => (a.sortKey ?? Infinity) - (b.sortKey ?? Infinity)) : results;
+  }).filter((result) => {
     const key = `${result.mediaType}:${result.tmdbId}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
-  if (term) shown.sort((a, b) => (a.sortKey ?? Infinity) - (b.sortKey ?? Infinity));
   const seenPeople = new Set<number>();
   const people = pages.flatMap((page) => page.people ?? []).filter((person) => {
     if (seenPeople.has(person.id)) return false;
