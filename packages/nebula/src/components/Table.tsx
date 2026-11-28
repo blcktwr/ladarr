@@ -85,9 +85,8 @@ export function Table({ title, 'aria-label': label, columns, rows = [], loading 
   const look = (row: Row) => {
     const sunk = row.active || row.selected;
     const fill = stickyFirst ? (sunk ? 'bg-row-open' : 'bg-pane') : sunk && 'bg-(--recess-sunk)';
-    // The wrapper of the table cuts what goes past it, so the line of the focus is inside the row.
-    const focus = row.onSelect && 'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2';
-    return [fill, (row.onClick || row.onSelect) && 'cursor-pointer', focus].filter(Boolean).join(' ') || undefined;
+    // A row that can be selected takes the focus. outline-none also removes the line that the browser draws for it.
+    return [fill, (row.onClick || row.onSelect) && 'cursor-pointer', row.onSelect && 'outline-none'].filter(Boolean).join(' ') || undefined;
   };
 
   const interaction = ({ onClick, onSelect, selected }: Row) => ({
