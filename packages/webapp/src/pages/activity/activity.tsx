@@ -233,7 +233,7 @@ function TorrentInfo({ path }: { path: string }) {
 }
 
 // The release name, quality, and size. The button opens the torrent details.
-function ReleaseDetails({ entryId, release, selection }: { entryId: string; release: NonNullable<QueueEntryView['release']>; selection?: string }) {
+function ReleaseDetails({ entryId, release, selection, inRow }: { entryId: string; release: NonNullable<QueueEntryView['release']>; selection?: string; inRow?: boolean }) {
   return (
     <Details
       items={[
@@ -242,9 +242,12 @@ function ReleaseDetails({ entryId, release, selection }: { entryId: string; rele
           value: (
             <div className="flex items-center justify-between gap-3">
               <span className="min-w-0">{release.title}</span>
-              <Modal trigger={<Button iconOnly variant="ghost" aria-label={t('Files in the torrent')}><Info /></Button>} title={t('Torrent')} width="lg">
-                <TorrentInfo path={`/queue/entries/${entryId}/torrent${selection ? `?selection=${encodeURIComponent(selection)}` : ''}`} />
-              </Modal>
+              {/* Under a row of the torrents, the button does not make its line taller than the other lines. */}
+              <div className={inRow ? '-my-2.5' : undefined}>
+                <Modal trigger={<Button iconOnly variant="ghost" aria-label={t('Files in the torrent')}><Info /></Button>} title={t('Torrent')} width="lg">
+                  <TorrentInfo path={`/queue/entries/${entryId}/torrent${selection ? `?selection=${encodeURIComponent(selection)}` : ''}`} />
+                </Modal>
+              </div>
             </div>
           ),
           wide: true,
@@ -273,9 +276,9 @@ function TorrentTable({ torrents }: { torrents: QueueSelection[] }) {
         return {
           key,
           onClick: toggle,
-          detail: open ? <ReleaseDetails entryId={entryId} release={release} selection={key} /> : undefined,
+          detail: open ? <div className="my-2"><ReleaseDetails entryId={entryId} release={release} selection={key} inRow /></div> : undefined,
           cells: [
-            <div key="release" className="grid gap-1 min-w-0">
+            <div key="release" className="grid gap-1 min-w-0 my-2">
               <Text><span className="[overflow-wrap:anywhere]">{name}</span></Text>
               <Text variant="small">{release.quality ? `${release.quality} (${size})` : size}</Text>
             </div>,
@@ -754,7 +757,8 @@ function GroupDetail({ group, filters, run }: { group: QueueGroupRow; filters: F
         {importing && <ImportChecks entry={importing} />}
         {importing && torrents.length > 0 && <Divider />}
         {torrents.length > 1
-          ? <TorrentTable torrents={torrents} />
+          // The rows go from groove to groove, so the table takes the gap above it and the margin of the divider below it.
+          ? <div className="-mt-4 -mb-6"><TorrentTable torrents={torrents} /></div>
           : torrents.map((torrent) => <ReleaseDetails key={torrent.key} entryId={torrent.entryId} release={torrent.release} selection={torrent.key} />)}
       </div>
       {(torrents.length > 0 || importing) && (
