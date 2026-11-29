@@ -10,7 +10,7 @@ import { Actions, ActionMenu, Backdrop, Badge, Button, Checkbox, DropFileField, 
 import { Alert } from '../../components/alert.tsx';
 import { Link, LoadFailed, LoadingGallery, pageWidth, pageWidthContent } from '../../components/index.ts';
 import { ModalActions } from '../../components/modal-actions.tsx';
-import { availabilityLabel, catalogPath, contentType, numberingRangeText, posterUrl, describeError, posterState, statusLabel } from '../../lib/format.ts';
+import { availabilityLabel, catalogPath, contentType, posterUrl, describeError, posterState, statusLabel } from '../../lib/format.ts';
 import { t, getLanguage } from '../../i18n/index.ts';
 import { useLive } from '../../lib/live.ts';
 import { StatusText } from '../../lib/status.tsx';
@@ -291,7 +291,7 @@ function LibrarySeason({ titleKey, season }: { titleKey: string; season: number 
 // A season of the series in its own container. A click on the container opens and closes the table of episodes. The
 // buttons at the right do the same for the keyboard, and the first one adds the season before the series is in the
 // library. A click inside the table does not close it.
-function SeasonPane({ season, expanded, onToggle, add, children }: { season: SeasonSummary; expanded: boolean; onToggle: () => void; add?: ReactNode; children?: ReactNode }) {
+function SeasonPane({ season, mapped, expanded, onToggle, add, children }: { season: SeasonSummary; mapped?: boolean; expanded: boolean; onToggle: () => void; add?: ReactNode; children?: ReactNode }) {
   const name = seasonName(season.seasonNumber);
   const title = season.names?.[getLanguage()] ?? season.names?.en ?? name;
   const click = (event: MouseEvent<HTMLDivElement>) => {
@@ -319,6 +319,7 @@ function SeasonPane({ season, expanded, onToggle, add, children }: { season: Sea
               {!expanded && (
                 <Text variant="small">{season.episodeCount === 1 ? t('1 episode') : t('{count} episodes', { count: season.episodeCount })}</Text>
               )}
+              {!expanded && mapped && <Text variant="small">{t('Manual mapping')}</Text>}
             </div>
             <Actions>
               {add}
@@ -367,10 +368,14 @@ function Seasons({ title, onAddSeason, onRemoveSeason }: { title: TitleDetail; o
     });
   return seasons.map((season) => {
     const expanded = shown.has(season.seasonNumber);
+    // The manual mapping made the season when it gave every episode that the season holds.
+    const moved = title.numbering.ranges.reduce((total, range) =>
+      total + (range.releaseSeason === season.seasonNumber && range.season !== range.releaseSeason ? range.to - range.from + 1 : 0), 0);
     return (
       <SeasonPane
         key={season.seasonNumber}
         season={season}
+        mapped={moved > 0 && moved === season.episodeCount}
         expanded={expanded}
         onToggle={() => toggle(season.seasonNumber)}
         add={
@@ -798,12 +803,6 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
       {series && (
         <>
           <div className={`${pageWidth} grid gap-6`}>
-            {!!title?.numbering.ranges.length && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Text variant="small">{t('Manual mapping')}</Text>
-                {title.numbering.ranges.map((range) => <Badge key={`${range.season}:${range.from}`}>{numberingRangeText(range)}</Badge>)}
-              </div>
-            )}
             {title && !addLoading ? <Seasons title={title} onAddSeason={(season) => void run(() => addSeason(title.key, season))} onRemoveSeason={({ seasonNumber: season, numberingRevision }) => setPlan({ request: { action: 'remove', keys: [title.key], season, numberingRevision }, subject: seasonName(season) })} /> : <PreviewSeasons tmdbId={header.tmdbId} onAddSeason={startAdd} pending={addLoading && pendingAdd?.kind === 'series' ? pendingAdd : null} />}
           </div>
         </>

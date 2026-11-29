@@ -559,8 +559,10 @@ test('maps selected episodes from a completed torrent with different season numb
   expect(readFileSync(join(stack.folders.tv, file!.path), 'utf8')).toBe(secondFiles[files[index]!]);
   }
   await page.goto(`${URL_BASE}/catalog/tv/1`);
-  await expect(page.getByText('Manual mapping', { exact: true })).toBeVisible();
-  await expect(page.getByText('S01E06–S01E09 → S02E01–S02E04', { exact: true })).toBeVisible();
+  // Only the season that the mapping made says so, and the page shows no ranges.
+  await expect(page.getByRole('region', { name: 'Season 2', exact: true }).getByText('Manual mapping', { exact: true })).toBeVisible();
+  await expect(page.getByText('Manual mapping', { exact: true })).toHaveCount(1);
+  await expect(page.getByText(/→/)).toHaveCount(0);
   await page.getByRole('button', { name: 'Show episodes of Season 1', exact: true }).click();
   const firstTable = page.getByRole('region', { name: 'Season 1', exact: true }).getByRole('table', { name: 'Episodes' });
   const importedFirst = firstTable.locator('[data-row="1x1"]');
