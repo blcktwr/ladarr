@@ -1,11 +1,12 @@
 import { db } from '../../core/db.ts';
-import { catalog, itemFields, log } from '../../core/log.ts';
+import { log } from '../../core/log.ts';
 import { withOutboundRequests } from '../../core/outbound.ts';
 import { MAX_IMPORT_ATTEMPTS } from '../imports/limits.ts';
 import { inspectCoverage } from '../coverage.ts';
 import { acceptedPath, matchPath } from './file-evidence.ts';
 import { ClientError } from './qbittorrent.ts';
 import { addedByApp, isActive, phaseOfEntry } from './queue.ts';
+import * as steps from './steps.ts';
 import type { ClientHandle, ClientStatus, PollerDeps, QueueEntry, Torrent, Transfer } from '../../types.ts';
 
 const PUBLISH_MS = 1_000;
@@ -118,12 +119,17 @@ export function createPoller({ queue, events, clients, enqueue, intervalMs = 10_
     return { progress, files: found, absent };
   }
 
+  // A target whose download is on its way.
+  const moving = (entry: QueueEntry) => entry.state.kind === 'sending' || entry.state.kind === 'downloading';
+
   // Reads one client, and moves the entries that it has. Adds to `keep` the hashes that stay in `transfers`.
   async function poll(handle: ClientHandle, entries: QueueEntry[], keep: Set<string>): Promise<ClientStatus['state']> {
     let list: Torrent[];
     try {
       list = await clients.list(handle, { fresh: true });
     } catch (error) {
+      // A read that a stop of the poller ends says nothing about the client.
+      if (!stopped) steps.writeAll(entries.filter(moving), steps.wait.clientLost(handle.config.name));
       // The numbers of this client stay, and they are marked as old.
       for (const entry of entries) {
         const transfer = transfers.get(entry.transferHash!);
@@ -134,6 +140,10 @@ export function createPoller({ queue, events, clients, enqueue, intervalMs = 10_
       }
       return error instanceof ClientError && error.code === 'rejected' ? 'rejected' : 'unreachable';
     }
+
+    // A target that heard that the client was lost hears that it is back.
+    const lost = steps.wait.clientLost(handle.config.name);
+    steps.writeAll(entries.filter((entry) => moving(entry) && steps.saysWait(entry, lost)), steps.wait.clientBack(handle.config.name));
 
     const byHash = new Map(list.map((torrent) => [torrent.hash, torrent]));
     const groups = new Map<string, QueueEntry[]>();
@@ -168,16 +178,16 @@ export function createPoller({ queue, events, clients, enqueue, intervalMs = 10_
           queue.block(entry, { code: 'pack_partial' }, 'the torrent has no file for this episode');
           continue;
         }
-        if (entry.state.kind === 'sending') queue.enter(entry, 'downloading', 'client reported the torrent');
+        if (entry.state.kind === 'sending') {
+          queue.enter(entry, 'downloading', 'client reported the torrent');
+          steps.write(entry, steps.downloadListed(handle.config.name));
+        }
         if (torrent.status === 'error') {
           queue.block(entry, { code: 'client_error' }, 'client reported an error', torrent.state);
         }
-        if (torrent.complete && entry.state.kind === 'downloading') {
-          // The client has all the data. The files are not in the library yet, so the next step is the import and
-          // its checks.
-          catalog.info('download_completed', `Download completed: "${torrent.name}"`, itemFields(entry), { hash, name: torrent.name, sizeBytes: torrent.sizeBytes, seeds: torrent.seeds, peers: torrent.peers });
-          queue.enter(entry, 'importing', 'download complete');
-        }
+        // The client has all the data. The files are not in the library yet, so the next step is the import and its
+        // checks. The import says that the download is complete.
+        if (torrent.complete && entry.state.kind === 'downloading') queue.enter(entry, 'importing', 'download complete');
       }
       // A complete torrent with a target that imports runs the import. The budget stops the automatic attempts, and a
       // target that is blocked is not in Importing any more. An open journal keeps its own recovery: the job retries

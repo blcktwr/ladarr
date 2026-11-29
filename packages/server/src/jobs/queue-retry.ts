@@ -1,10 +1,10 @@
 import { db } from '../core/db.ts';
-import { catalog, itemFields } from '../core/log.ts';
 import { withTitleLock } from '../core/title-lock.ts';
 import { inspectCoverage } from '../library/coverage.ts';
 import { acceptedPath, matchPath } from '../library/downloads/file-evidence.ts';
 import { ClientError } from '../library/downloads/qbittorrent.ts';
 import { forgetSource, isActive, phaseOfEntry, queueSeason } from '../library/downloads/queue.ts';
+import * as steps from '../library/downloads/steps.ts';
 import { enqueueUpload, findUpload, uploadHash, uploadOwner } from '../library/downloads/upload.ts';
 import { readTitleFolder, scanTitle } from '../library/scan.ts';
 import type { ClientHandle, Handler, QueueEntry, QueueRetryDeps, Title, Torrent } from '../types.ts';
@@ -64,9 +64,9 @@ export function queueRetryHandler({ queue, finder, clients, enqueue, events }: Q
       queue.block(entry, { code: 'file_unmapped' }, 'import blocked');
       return true;
     }
-    catalog.info('available', 'The file is in the library', itemFields(entry), { source: 'retry', path: file.path, sizeBytes: file.sizeBytes });
     queue.endAttempt(entry, 'imported', 'the file is in the library');
     queue.complete(entry, 'file is in the library', file.path);
+    steps.write(entry, steps.inLibrary(file.path));
     return true;
   }
 
@@ -104,6 +104,7 @@ export function queueRetryHandler({ queue, finder, clients, enqueue, events }: Q
     entry.transferHash = hash;
     entry.clientId = handle.id;
     queue.resolve(entry, torrent.complete ? 'importing' : 'downloading', 'download checked');
+    if (!torrent.complete) steps.write(entry, steps.downloadContinues(handle.config.name));
     if (torrent.complete) enqueue({ type: 'import.run', payload: { hash, manual: true }, dedupeKey: `import:${hash}`, priority: entry.priority !== null });
     else if (torrent.status === 'paused') await handle.api.setPaused(hash, false).catch(() => {});
   }
@@ -147,6 +148,7 @@ export function queueRetryHandler({ queue, finder, clients, enqueue, events }: Q
       release.uploadOwner = uploadOwner(entry.titleKey, hash, handle.id);
       release.external = !release.uploadOwner;
       queue.enter(entry, torrent.complete ? 'importing' : 'downloading', 'retry: the client has the torrent', torrent.name);
+      if (!torrent.complete) steps.write(entry, steps.downloadContinues(handle.config.name));
       if (torrent.complete) {
         const job = enqueue({ type: 'import.run', payload: { hash, manual: true }, dedupeKey: `import:${hash}`, priority: entry.priority !== null });
         if (job.state === 'waiting') job.payload = { hash, manual: true };
@@ -190,9 +192,12 @@ export function queueRetryHandler({ queue, finder, clients, enqueue, events }: Q
       return entryIds.every((id) => {
         const entry = queue.get(id);
         if (!entry || entry.state.kind !== 'blocked' || entry.state.at !== 'downloading' || entry.revision !== revisions?.[id]) return true;
-        return !(entry.transferHash ?? entry.release?.infoHash) || Boolean(entry.clientId ? clients.get(entry.clientId) : clients.next());
+        if (!(entry.transferHash ?? entry.release?.infoHash) || (entry.clientId ? clients.get(entry.clientId) : clients.next())) return true;
+        steps.write(entry, steps.wait.check());
+        return false;
       });
     },
+    failed: (job, failure) => steps.jobFailed(failure, 'retry', (job.payload as { entryIds: string[] }).entryIds),
     run: async (job, { signal }) => {
       const { entryIds, checkDownload: check, revisions, uploadHash: expectedHash, uploadAttempt } = job.payload as { entryIds: string[]; checkDownload?: boolean; revisions?: Record<string, number>; uploadHash?: string; uploadAttempt?: number };
       const entries = entryIds.map((id) => queue.get(id)).filter((entry): entry is QueueEntry => !!entry && (check || entry.retryDownload === undefined));

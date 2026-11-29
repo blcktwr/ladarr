@@ -10,6 +10,7 @@ import { normalizeTitle, parseRelease } from './grab/release.ts';
 import { isSample, isVideoFile, releaseEpisodes } from './parse.ts';
 import { checkRoot, sameIdentity } from './roots.ts';
 import { createClients } from './downloads/client-api.ts';
+import * as steps from './downloads/steps.ts';
 import { torrentVideos } from './imports/importer.ts';
 import type { ClientHandle, Clients, Db, FolderInventory, InventoryFile, MediaFile, QueueEntry, ScanFound, ScanResult, Title, Torrent } from '../types.ts';
 
@@ -246,6 +247,7 @@ export async function scanTitle(key: string, clients: Clients = scanClients): Pr
   const videos = folder.files.filter((file) => file.sizeBytes > 0);
   const mine = Object.values(db.data.files).filter((file) => file.titleKey === key);
   const byPath = new Map(mine.map((file) => [file.path, file]));
+  const here = mine.filter((file) => !file.missing);
   // A recorded file that is still on the disk is not missing, also when its name gives no episode. A name that the
   // user matched to an episode must not take the file from it.
   const seen = new Set<string>(videos.map((found) => found.path));
@@ -383,5 +385,6 @@ export async function scanTitle(key: string, clients: Clients = scanClients): Pr
       if (file && !file.missing && !file.episodes.some((item) => item.season === episode.season && item.number === episode.number)) episode.fileId = null;
     }
   }
+  for (const file of here) if (file.missing && db.data.files[file.id]) steps.writeFile(title, file.episodes, steps.fileMissing(file.path));
   return result;
 }

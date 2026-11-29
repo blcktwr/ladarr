@@ -1,4 +1,4 @@
-import { claim, complete, enqueue, fail, recoverExpired, release, renew } from './jobs.ts';
+import { backoffMs, claim, complete, enqueue, fail, recoverExpired, release, renew } from './jobs.ts';
 import { db } from './db.ts';
 import { log } from './log.ts';
 import { withOutboundRequests } from './outbound.ts';
@@ -32,24 +32,38 @@ export function createWorker(
       release(job.id, token);
       final = false;
     } else {
-      final = fail(job.id, token, outcome.error, now, maxAttempts(job.type)) === 'failed';
+      const state = fail(job.id, token, outcome.error, now, maxAttempts(job.type));
+      final = state === 'failed';
+      if (state) report(job, outcome.error, state === 'failed');
     }
     const every = handlers[job.type]?.every;
     if (final && every && !stopping) enqueue({ type: job.type, dedupeKey: job.type, runAt: now + every });
+  }
+
+  // The handler says what the failed try means for its items. A problem of that report never stops the worker.
+  function report(job: Job, error: unknown, final: boolean) {
+    try {
+      handlers[job.type]?.failed?.(job, { error, attempt: job.attempts, maxAttempts: maxAttempts(job.type), retryInMs: final ? null : backoffMs(job.attempts) });
+    } catch (err) {
+      log.error('could not report a failed job', { error: err, type: job.type });
+    }
   }
 
   function start(job: Job) {
     const token = job.leaseOwner!;
     const controller = new AbortController();
     const done = (async () => {
-      let outcome: { error: unknown } | null = null;
-      try {
-        await withOutboundRequests(() => handlers[job.type]!.run(structuredClone(job), { signal: controller.signal }));
-      } catch (error) {
-        outcome = { error };
-      }
-      inflight.delete(job.id);
-      finish(job, token, controller, outcome);
+      // The report of a failed try runs in the same work, so its log links the requests that the try sent.
+      await withOutboundRequests(async () => {
+        let outcome: { error: unknown } | null = null;
+        try {
+          await handlers[job.type]!.run(structuredClone(job), { signal: controller.signal });
+        } catch (error) {
+          outcome = { error };
+        }
+        inflight.delete(job.id);
+        finish(job, token, controller, outcome);
+      });
       persist();
       if (!stopping) setImmediate(tick);
     })();
@@ -65,7 +79,7 @@ export function createWorker(
     const shared = () => [...inflight.values()].filter((entry) => !handlers[entry.job.type]?.separate).length;
     const canStart = (job: Job) => {
       const handler = handlers[job.type];
-      return Boolean(handler) && running(job.type) < (handler!.concurrency ?? 1) && (handler!.canStart?.(job) ?? true) && (handler!.separate || shared() < concurrency) && (!db.data.queuePaused || !queueWork(job.type));
+      return Boolean(handler) && (!db.data.queuePaused || !queueWork(job.type)) && running(job.type) < (handler!.concurrency ?? 1) && (handler!.separate || shared() < concurrency) && (handler!.canStart?.(job) ?? true);
     };
     // Each claim fills a slot, so the loop ends.
     for (let job = claim(now, leaseMs, canStart); job; job = claim(now, leaseMs, canStart)) {

@@ -46,7 +46,8 @@ export const makeTorrent = (name: string, files?: string[], comment?: string) =>
 };
 export const hashOf = (name: string, files?: string[]) => infoHashOf(makeTorrent(name, files));
 
-export type FakeItem = { title: string; size: number; seeders?: number; category?: number; bad?: boolean; files?: string[]; comment?: string; torrent?: Buffer };
+// `seeders: null` gives an item that says no number of seeders.
+export type FakeItem = { title: string; size: number; seeders?: number | null; category?: number; bad?: boolean; files?: string[]; comment?: string; torrent?: Buffer };
 type TrackerEvent = { type: 'search'; season: string | null; episode: string | null } | { type: 'torrent'; title: string };
 
 const xmlEscape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -79,7 +80,7 @@ export async function startFakeTracker(onAcquisition?: (event: TrackerEvent) => 
       `<?xml version="1.0"?><rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>${items
         .map(
           (item) =>
-            `<item><title>${xmlEscape(item.title)}</title><guid>${xmlEscape(item.title)}</guid><link>http://127.0.0.1:${port}/1/download?file=${encodeURIComponent(item.title)}</link><size>${item.size}</size><torznab:attr name="seeders" value="${item.seeders ?? 20}"/><torznab:attr name="category" value="${item.category ?? 5030}"/></item>`,
+            `<item><title>${xmlEscape(item.title)}</title><guid>${xmlEscape(item.title)}</guid><link>http://127.0.0.1:${port}/1/download?file=${encodeURIComponent(item.title)}</link><size>${item.size}</size>${item.seeders === null ? '' : `<torznab:attr name="seeders" value="${item.seeders ?? 20}"/>`}<torznab:attr name="category" value="${item.category ?? 5030}"/></item>`,
         )
         .join('')}</channel></rss>`,
     );
@@ -210,6 +211,7 @@ export async function startPipeline(options: Options = {}) {
     queue,
     finder,
     indexers,
+    clients,
     poller,
     worker: real,
     events,

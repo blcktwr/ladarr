@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { access, lstat, realpath, rm, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path';
 import { db, emptyData } from '../core/db.ts';
-import { closeLog, configureItemLogs, logToFile } from '../core/log.ts';
+import { closeLog, logToFile } from '../core/log.ts';
 import { createQbittorrent } from '../library/downloads/qbittorrent.ts';
 import { ownsUpload } from '../library/downloads/queue.ts';
 import { inside, sameIdentity } from '../library/roots.ts';
@@ -115,6 +115,5 @@ export async function reset({ configDir, backupDir, cacheDir, logFile }: { confi
     }
   } finally {
     logToFile(logFile);
-    configureItemLogs();
   }
 }

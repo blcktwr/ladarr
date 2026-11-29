@@ -2,6 +2,7 @@ import { db } from '../core/db.ts';
 import { JobError } from '../core/jobs.ts';
 import { ClientError } from '../library/downloads/qbittorrent.ts';
 import { isActive, phaseOfEntry } from '../library/downloads/queue.ts';
+import * as steps from '../library/downloads/steps.ts';
 import { createImporter } from '../library/imports/importer.ts';
 import { MAX_IMPORT_ATTEMPTS } from '../library/imports/limits.ts';
 import type { Handler, ImportDeps, QueueEntry } from '../types.ts';
@@ -24,6 +25,7 @@ export function importRunHandler(deps: ImportDeps): Handler {
   return {
     concurrency: 1,
     maxAttempts: MAX_ATTEMPTS,
+    failed: (job, failure) => steps.jobFailed(failure, 'import', targetsOf((job.payload as { hash: string }).hash).map(({ id }) => id)),
     run: async (job) => {
       const { hash, manual } = job.payload as { hash: string; manual?: boolean };
       const targets = targetsOf(hash);

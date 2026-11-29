@@ -26,6 +26,8 @@ export function torrentManifest(bytes: Buffer) {
 export async function readSource(
   release: ReleaseRef, indexer: Indexer | undefined, indexers: IndexerService, clients: Clients, signal: AbortSignal,
   held?: { magnet: string; files?: string[] } | { torrent: Buffer },
+  // Called while the client still reads the data of a magnet link.
+  onPending?: (client: string) => void,
 ): Promise<{ evidence: Evidence } | { problem: string } | { waiting: { magnet: string } }> {
   const link = linkOf(release.link);
   let source = held;
@@ -58,7 +60,7 @@ export async function readSource(
   }
   const connection = clients.next();
   if (!connection) return { waiting: source };
-  const files = await connection.api.metadataFiles(source.magnet, hash, signal);
+  const files = await connection.api.metadataFiles(source.magnet, hash, signal, () => onPending?.(connection.config.name));
   signal.throwIfAborted();
   return files.some(Boolean) ? { evidence: { hash, files, source } } : { problem: 'metadata_unavailable' };
 }

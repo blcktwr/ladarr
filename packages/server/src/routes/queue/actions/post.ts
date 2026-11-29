@@ -7,6 +7,7 @@ import { deprioritize, prioritize } from '../../../core/jobs.ts';
 import { ClientError } from '../../../library/downloads/qbittorrent.ts';
 import { addedByApp, forgetSource, isActive, ownsUpload, phaseOfEntry, queueSeason } from '../../../library/downloads/queue.ts';
 import { createRetry, sharingOf } from '../../../library/downloads/queue-api.ts';
+import * as steps from '../../../library/downloads/steps.ts';
 import { enqueueUpload, uploadHash } from '../../../library/downloads/upload.ts';
 import { actionsOf, associationState, bySeasonNumber, label, lanePositions, otherSeasonsTargets, resolutionCurrent, resolutionVersion, shown, statusOf } from '../../../helpers/queue.ts';
 import { preparedFiles, preparedMapping, resumePreparedMapping } from '../../../helpers/queue-attach.ts';
@@ -90,7 +91,10 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
   const { retry } = createRetry({ queue, enqueue });
 
   async function apply(action: Action, entries: QueueEntry[]) {
-    if (action === 'retry') return finder.restartSearch(entries);
+    if (action === 'retry') {
+      steps.writeAll(entries, steps.byUser.retried());
+      return finder.restartSearch(entries);
+    }
     const removed = new Set<string>();
     for (const entry of entries) {
       // Each target acts on the client that has its torrent.
@@ -102,9 +106,12 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
             await api.setPaused(entry.transferHash!, true);
           }
           queue.pause(entry, 'paused by the user');
+          steps.write(entry, steps.byUser.paused());
           break;
         }
         case 'resume': {
+          // The line comes before the lines of the work that starts again.
+          steps.write(entry, steps.byUser.resumed());
           const was = entry.state.kind === 'paused' ? entry.state.resume : null;
           if (was === 'downloading') {
             if (!api) throw new ClientError('unreachable', 'No download client.');
@@ -128,21 +135,25 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
         case 'retry_send':
         case 'check_download':
         case 'retry_import':
+          steps.write(entry, steps.byUser.retried());
           retry(entry);
           break;
         case 'replace':
           // The importer sees the file at the destination and removes it before it stages the new one.
           entry.replaceDestination = true;
           queue.touch(entry);
+          steps.write(entry, steps.byUser.replaced());
           retry(entry);
           break;
         case 'priority': {
           queue.setPriority(entry, true);
+          steps.write(entry, steps.byUser.prioritized());
           for (const job of jobsOf(entry)) prioritize(job.id);
           break;
         }
         case 'unpriority': {
           queue.setPriority(entry, false);
+          steps.write(entry, steps.byUser.unprioritized());
           for (const job of jobsOf(entry)) deprioritize(job.id);
           break;
         }
@@ -158,6 +169,7 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
             entry.release.external = true;
           } else delete db.data.sentTorrents[entry.transferHash!];
           queue.observe(entry, 'torrent removed from the client', 'The data stays on the disk.');
+          steps.write(entry, steps.byUser.removedTorrent(clients.get(entry.clientId)?.config.name ?? 'the download client'));
           entry.transferHash = null;
           entry.clientId = null;
           break;
@@ -256,6 +268,7 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
         entry.numbering = structuredClone(item.to);
         queue.retryAttempt(entry, 'apply numbering');
         queue.resolve(entry, item.phase, 'numbering applied by the user');
+        steps.write(entry, steps.byUser.numbered());
         if (item.phase === 'importing') {
           if (entry.transferHash) {
             const entryIds = numbering.filter((other) => other.phase === 'importing' && db.data.queue[other.id]?.transferHash === entry.transferHash).map((other) => other.id);

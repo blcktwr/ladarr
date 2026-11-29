@@ -215,14 +215,48 @@ describe('linked requests', () => {
 
     await withOutboundRequests(async () => {
       await send('https://api.test/one');
-      catalog.info('refreshed', 'Refreshed the metadata from TMDB', { itemId: 'movie:1', itemType: 'movie', titleKey: 'movie:1', title: 'One', target: 'Movie' });
+      catalog.info('metadata', 'TMDB loaded the metadata.', { itemId: 'movie:1', itemType: 'movie', titleKey: 'movie:1', title: 'One', target: 'Movie' });
     });
     log.info('plain');
     await closeLog();
 
     const [entry, plain] = await recentLogs(10);
-    expect(entry).toMatchObject({ event: 'refreshed', requests: [{ system: 'TMDB', requestId: expect.stringMatching(/^req-[0-9a-f]{12}$/) }] });
+    expect(entry).toMatchObject({ event: 'metadata', requests: [{ system: 'TMDB', requestId: expect.stringMatching(/^req-[0-9a-f]{12}$/) }] });
     expect(plain).not.toHaveProperty('requests');
+  });
+
+  it('gives a catalog line only the requests that came after the previous catalog line of the work', async () => {
+    logToFile(join(dir, 'linked-after', 'linked-after.log'));
+    const answer = (async () => new Response('{}', { status: 200 })) as unknown as typeof fetch;
+    const tmdb = outboundFetch('TMDB', answer);
+    const indexer = outboundFetch('Indexer', answer);
+    const fields = { itemId: 'movie:1', itemType: 'movie', titleKey: 'movie:1', title: 'One', target: 'Movie' };
+
+    await withOutboundRequests(async () => {
+      await tmdb('https://api.test/one');
+      catalog.info('metadata', 'first', fields);
+      await indexer('https://indexer.test/one');
+      catalog.info('search', 'second', fields);
+      catalog.info('search_ended', 'third', fields);
+      // A system that the work asked before is asked again.
+      await tmdb('https://api.test/two');
+      catalog.info('metadata', 'fourth', fields);
+      catalog.info('search', 'own', fields, { requests: [{ indexer: 'Indexer', requestId: 'req-own' }] });
+      await indexer('https://indexer.test/two');
+      catalog.info('search', 'sixth', fields);
+      log.info('system');
+    });
+    await closeLog();
+
+    const entries = await recentLogs(10);
+    const systems = (message: string) => (entries.find((entry) => entry.message === message)!.requests as { system?: string }[] | undefined)?.map((request) => request.system);
+    expect(systems('first')).toEqual(['TMDB']);
+    expect(systems('second')).toEqual(['Indexer']);
+    expect(systems('third')).toBeUndefined();
+    expect(systems('fourth')).toEqual(['TMDB']);
+    expect(systems('sixth')).toEqual(['Indexer']);
+    // A system line keeps all requests of its work.
+    expect(systems('system')).toEqual(['TMDB', 'Indexer']);
   });
 
   it('keeps only the requests that the entry already has', async () => {
@@ -277,17 +311,22 @@ describe('request id filter', () => {
 });
 
 describe('item filter', () => {
+  const movie = { itemId: 'movie:2', itemType: 'movie', titleKey: 'movie:2', title: 'Movie', target: 'Movie' };
+  const show = { itemId: 'tv:1:1x1', itemType: 'tv', titleKey: 'tv:1', title: 'Show', target: 'S01E01' };
+
   it('returns only the entries of one item', async () => {
-    logToFile(join(dir, 'items', 'items.log'));
-    log.info('first', { itemId: 'movie:2', itemType: 'movie' });
-    log.info('other', { itemId: 'tv:1:1x1', itemType: 'tv' });
-    log.info('last', { itemId: 'movie:2', itemType: 'movie' });
+    logToFile(join(dir, 'filter', 'items.log'));
+    catalog.info('search', 'first', movie);
+    catalog.info('search', 'other', show);
+    catalog.info('search', 'last', movie);
     log.info('plain');
     await closeLog();
     expect((await recentLogs(10, { itemId: 'movie:2' })).map((entry) => entry.message)).toEqual(['first', 'last']);
     expect((await recentLogs(10, { itemType: 'tv' })).map((entry) => entry.message)).toEqual(['other']);
     expect(await recentLogs(10, { itemId: 'movie:2', itemType: 'tv' })).toEqual([]);
-    expect((await recentLogs(1, { itemId: 'movie:2' })).map((entry) => entry.message)).toEqual(['last']);
+    // The limit cuts the app log, and never the log of an item.
+    expect((await recentLogs(1)).map((entry) => entry.message)).toEqual(['plain']);
+    expect((await recentLogs(1, { itemId: 'movie:2' })).map((entry) => entry.message)).toEqual(['first', 'last']);
   });
 
   it('tells a catalog entry from a system entry', async () => {
@@ -305,9 +344,9 @@ describe('item filter', () => {
 
   it('serves the filtered entries from the API', async () => {
     logToFile(join(dir, 'api', 'api.log'));
-    log.info('first', { itemId: 'movie:2', itemType: 'movie' });
-    log.info('other', { itemId: 'tv:1:1x1', itemType: 'tv' });
-    log.info('last', { itemId: 'movie:2', itemType: 'movie' });
+    catalog.info('search', 'first', movie);
+    catalog.info('search', 'other', show);
+    catalog.info('search', 'last', movie);
     await closeLog();
     const app = await startTestApp();
     try {

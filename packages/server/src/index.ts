@@ -20,7 +20,7 @@ import { release } from './core/jobs.ts';
 import { sonarr } from './proxy/sonarr.ts';
 import { radarr } from './proxy/radarr.ts';
 import { seerr } from './proxy/seerr.ts';
-import { closeLog, configureItemLogs, log, logToFile } from './core/log.ts';
+import { closeLog, log, logToFile } from './core/log.ts';
 import { createRestorer } from './system/restore.ts';
 import { reset } from './system/reset.ts';
 import { uploads as migrationUploads } from './helpers/migration.ts';
@@ -54,7 +54,6 @@ if (existsSync(resumeAfterUpdate)) {
   unlinkSync(resumeAfterUpdate);
 }
 // The log of each target in the queue has a file of its own, as the settings say.
-configureItemLogs();
 const events = createEvents();
 
 const tmdb = config.tmdbApiKey ? createTmdb({ apiKey: config.tmdbApiKey, baseUrl: config.tmdbBaseUrl, imageUrl: config.tmdbImageUrl, cacheDir: config.cacheDir, enabled: (kind) => db.data.settings.cache[kind] }) : undefined;

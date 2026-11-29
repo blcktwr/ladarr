@@ -9,12 +9,21 @@ const newRequestId = () => `req-${randomUUID().replaceAll('-', '').slice(0, 12)}
 
 // Runs one piece of work and keeps the requests that it sends, so every line of its log links to them.
 export function withOutboundRequests<T>(run: () => T): T {
-  return storage.run({ requests: [], ids: new Map() }, run);
+  return storage.run({ requests: [], ids: new Map(), pending: new Set() }, run);
 }
 
 // The requests of the work that runs now. Empty outside a work.
 export function outboundRequests(): OutboundRequest[] {
   return storage.getStore()?.requests ?? [];
+}
+
+// The requests that the work sent after the previous call. A catalog log links only these.
+export function takeOutboundRequests(): OutboundRequest[] {
+  const work = storage.getStore();
+  if (!work) return [];
+  const made = work.requests.filter((item) => work.pending.has(item.requestId));
+  work.pending.clear();
+  return made;
 }
 
 // One id for each system of the work: every request to that system in the work shares it. A reader opens all of them
@@ -23,8 +32,9 @@ export function requestIdFor(system: string): string {
   const work = storage.getStore();
   if (!work) return newRequestId();
   const known = work.ids.get(system);
+  const id = known ?? newRequestId();
+  work.pending.add(id);
   if (known) return known;
-  const id = newRequestId();
   work.ids.set(system, id);
   work.requests.push({ requestId: id, system });
   return id;
@@ -32,6 +42,8 @@ export function requestIdFor(system: string): string {
 
 // Adds a request that the caller named itself, so the log of the work also links to it.
 export function recordOutboundRequest(system: string, requestId: string) {
-  const list = storage.getStore()?.requests;
-  if (list && !list.some((item) => item.requestId === requestId)) list.push({ requestId, system });
+  const work = storage.getStore();
+  if (!work) return;
+  work.pending.add(requestId);
+  if (!work.requests.some((item) => item.requestId === requestId)) work.requests.push({ requestId, system });
 }

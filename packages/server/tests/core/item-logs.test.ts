@@ -1,16 +1,15 @@
 import { move } from '../helpers/test-queue.ts';
 import type { LogEntry } from '@ladarr/shared/types';
-import type { Phase } from '@ladarr/shared/queue';
-import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { open, withDefaults } from '../../src/core/db.ts';
 import { createEvents } from '../../src/core/events.ts';
-import { catalog, closeLog, configureItemLogs, deleteItemLog, log, logToFile, recentLogs } from '../../src/core/log.ts';
+import { catalog, closeLog, deleteItemLog, log, logToFile, recentLogs, titleFields } from '../../src/core/log.ts';
 import { createQueue } from '../../src/library/downloads/queue.ts';
-import { dropTitle } from '../../src/library/tools/remove.ts';
-import type { Db, QueueEntry } from '../../src/types.ts';
+import { dropTargets, dropTitle } from '../../src/library/tools/remove.ts';
+import { movie } from '../helpers/test-fixtures.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'ladarr-item-logs-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -18,10 +17,15 @@ afterEach(() => closeLog());
 
 let cases = 0;
 // A folder of its own for each test, so the files of one test do not count in the next.
-const folder = () => join(dir, `case-${++cases}`);
+const start = (maxBytes?: number) => {
+  const file = join(dir, `case-${++cases}`, 'ladarr.log');
+  logToFile(file, maxBytes);
+  return file;
+};
 
 // The name of the per-item file: every run of characters outside [A-Za-z0-9] becomes one underscore.
 const itemPath = (file: string, id: string) => join(dirname(file), 'items', `${id.replace(/[^A-Za-z0-9]+/g, '_')}.log`);
+const files = (file: string) => readdirSync(join(dirname(file), 'items')).sort();
 
 const itemEntries = (file: string, id: string): LogEntry[] =>
   readFileSync(itemPath(file, id), 'utf8')
@@ -30,265 +34,187 @@ const itemEntries = (file: string, id: string): LogEntry[] =>
     .map((line) => JSON.parse(line) as LogEntry);
 
 // A catalog log follows one target of a title.
-const fields = (itemId: string, itemType: string, titleKey: string, title: string, target: string) => ({ itemId, itemType, titleKey, title, target });
-
-function entry(id: string, stage: Phase = 'queued'): QueueEntry {
-  return {
-    id,
-    titleKey: id,
-    season: null,
-    number: null,
-    state: stage === 'available' ? { kind: 'available' } : { kind: stage },
-    revision: 1,
-    createdAt: 0,
-    stateSince: 0,
-    phaseSince: 0,
-    completedAt: null,
-    clearedAt: null,
-    priority: null,
-    attempt: 1,
-    attempts: [],
-    history: [],
-    search: null,
-    release: null,
-    transferHash: null,
-    clientId: null,
-    manualMatch: null,
-    importResult: null,
-  };
-}
-
-async function dbWith(...ids: string[]): Promise<Db> {
-  const db = await open('unused.json');
-  for (const id of ids) db.data.queue[id] = entry(id);
-  return db;
-}
+const fields = (itemId: string, itemType: string, titleKey: string, target: string) => ({ itemId, itemType, titleKey, title: 'Title', target });
+const movieFields = (id: string) => fields(id, 'movie', id, 'Movie');
+const messages = async (itemId: string) => (await recentLogs(1_000, { itemId })).map((line) => line.message);
 
 describe('item logs', () => {
-  it('writes a catalog entry of an item in the queue to its own file and to the app log', async () => {
-    const file = join(folder(), 'ladarr.log');
-    const db = await dbWith('tv:1:1x2');
-    logToFile(file);
-    configureItemLogs();
+  it('writes a catalog line to the file of its item and to the file of its title, in the queue or not', async () => {
+    await open('unused.json');
+    const file = start();
 
-    const item = { ...fields('tv:1:1x2', 'tv', 'tv:1', 'Show', 'S01E02'), episode: 'Pilot' };
-    catalog.info('search.started', 'Search started', item);
+    catalog.info('search', 'Movie line', movieFields('movie:2'));
+    catalog.info('search', 'Episode line', { ...fields('tv:1:1x2', 'tv', 'tv:1', 'S01E02'), episode: 'Pilot' });
 
     await closeLog();
-    expect(readdirSync(join(dirname(file), 'items'))).toEqual(['tv_1.log', 'tv_1_1x2.log']);
+    expect(files(file)).toEqual(['movie_2.log', 'tv_1.log', 'tv_1_1x2.log']);
+    // A line whose item is its title goes to the file one time.
+    expect(itemEntries(file, 'movie:2').map((line) => line.message)).toEqual(['Movie line']);
     const own = itemEntries(file, 'tv:1:1x2');
-    expect(own).toHaveLength(1);
-    expect(own[0]).toMatchObject({ type: 'catalog', event: 'search.started', itemId: 'tv:1:1x2', itemType: 'tv', title: 'Show', target: 'S01E02' });
-    // The line of the item file is the same line as the line of the app log.
-    expect(own[0]).toEqual((await recentLogs(10))[0]);
-    // The file of the title holds the same line, so the page of the series shows it.
+    expect(own).toMatchObject([{ type: 'catalog', event: 'search', message: 'Episode line', itemId: 'tv:1:1x2', target: 'S01E02' }]);
     expect(itemEntries(file, 'tv:1')).toEqual(own);
+    // The line of the item file is the same line as the line of the app log.
+    expect(own[0]).toEqual((await recentLogs(10)).at(-1));
   });
 
-  it('keeps the first entry of an item after the app log rotates, and ignores the limit', async () => {
-    const file = join(folder(), 'ladarr.log');
-    const db = await dbWith('movie:1');
-    logToFile(file, 500);
-    configureItemLogs();
+  it('gives the log of a title with the lines of its targets, and the log of a target with its own lines', async () => {
+    await open('unused.json');
+    start();
 
-    const movie = fields('movie:1', 'movie', 'movie:1', 'Movie', 'Movie');
-    catalog.info('search.started', 'Search started', movie);
-    catalog.info('search.finished', 'Search finished', movie);
-    catalog.info('import.started', 'Import started', movie);
+    catalog.info('metadata', 'Series line', fields('tv:1', 'tv', 'tv:1', 'Series'));
+    catalog.info('search', 'First episode line', fields('tv:1:1x1', 'tv', 'tv:1', 'S01E01'));
+    catalog.info('search', 'Second episode line', fields('tv:1:1x2', 'tv', 'tv:1', 'S01E02'));
+
+    expect(await messages('tv:1')).toEqual(['Series line', 'First episode line', 'Second episode line']);
+    expect(await messages('tv:1:1x1')).toEqual(['First episode line']);
+  });
+
+  it('reads the whole item file after the app log rotates, with no limit and with the filters', async () => {
+    await open('unused.json');
+    const file = start(500);
+
+    const movie = movieFields('movie:1');
+    catalog.info('search_started', 'First', movie, { requestId: 'req-1' });
+    catalog.info('search', 'Second', movie);
+    catalog.info('search_ended', 'Third', movie);
     // Enough entries to rotate the app log more than once, so the first one leaves the file and its backup.
     for (let i = 0; i < 300; i++) log.info('filler', { i });
 
     await closeLog();
     expect(readdirSync(dirname(file))).toContain('ladarr.log.1');
-    expect((await recentLogs(1_000)).some((line) => line.event === 'search.started')).toBe(false);
+    expect((await recentLogs(1_000)).some((line) => line.event === 'search_started')).toBe(false);
 
-    // The file of the item keeps every entry, and the limit does not apply while it exists.
-    expect((await recentLogs(1, { itemId: 'movie:1' })).map((line) => line.message)).toEqual(['Search started', 'Search finished', 'Import started']);
-    // The other filters still apply.
+    expect((await recentLogs(1, { itemId: 'movie:1' })).map((line) => line.message)).toEqual(['First', 'Second', 'Third']);
+    expect(await recentLogs(1, { itemId: 'movie:1', type: 'catalog', itemType: 'movie' })).toHaveLength(3);
     expect(await recentLogs(1, { itemId: 'movie:1', type: 'system' })).toEqual([]);
     expect(await recentLogs(1, { itemId: 'movie:1', itemType: 'tv' })).toEqual([]);
+    expect((await recentLogs(1, { itemId: 'movie:1', requestId: 'req-1' })).map((line) => line.message)).toEqual(['First']);
   });
 
-  it('writes nothing to an item file for an item that is not in the queue', async () => {
-    const file = join(folder(), 'ladarr.log');
-    // The queue has one target of the title, and the title itself is not in the queue.
-    const db = await dbWith('tv:1:1x2');
-    logToFile(file);
-    configureItemLogs();
-
-    catalog.info('title.refreshed', 'Title refreshed', fields('tv:1', 'tv', 'tv:1', 'Show', 'Series'));
-
-    await closeLog();
-    expect(existsSync(itemPath(file, 'tv:1'))).toBe(false);
-    // The entry is in the app log, and a reader of the title falls back to it.
-    expect((await recentLogs(10, { itemId: 'tv:1' })).map((line) => line.message)).toEqual(['Title refreshed']);
-  });
-
-  it('writes nothing to an item file for a system log that names an item in the queue', async () => {
-    const file = join(folder(), 'ladarr.log');
-    const db = await dbWith('movie:1');
-    logToFile(file);
-    configureItemLogs();
+  it('keeps a system log that names an item in the app log only', async () => {
+    await open('unused.json');
+    const file = start();
 
     log.info('Server started', { itemId: 'movie:1', itemType: 'movie' });
 
     await closeLog();
     expect(existsSync(itemPath(file, 'movie:1'))).toBe(false);
-    expect((await recentLogs(10, { itemId: 'movie:1' })).map((line) => line.message)).toEqual(['Server started']);
+    expect(await recentLogs(10, { itemId: 'movie:1' })).toEqual([]);
+    expect((await recentLogs(10)).map((line) => line.message)).toEqual(['Server started']);
   });
 
-  it('deletes the file of an item and falls back to the app log', async () => {
-    const file = join(folder(), 'ladarr.log');
-    const db = await dbWith('movie:1');
-    logToFile(file);
-    configureItemLogs();
+  it('shows the lines that came before the queue entry, and the old lines of the file', async () => {
+    const db = await open('unused.json');
+    const file = start();
+    const film = movie({ addedAt: Date.now() - 60_000 });
+    db.data.titles[film.key] = film;
 
-    const movie = fields('movie:1', 'movie', 'movie:1', 'Movie', 'Movie');
-    catalog.info('search.started', 'Search started', movie);
-    catalog.info('search.finished', 'Search finished', movie);
-    await closeLog();
+    catalog.info('added', 'Added', titleFields(film));
+    // A line that an older version wrote, also one before the title was added.
+    const old = { time: '2020-01-01T00:00:00.000Z', level: 'info', type: 'catalog', event: 'moved', ...movieFields(film.key), message: 'Old line' };
+    appendFileSync(itemPath(file, film.key), `${JSON.stringify(old)}\n`);
+    createQueue(createEvents(), () => {}).ensure(film.key, null, null).createdAt = Date.now() + 60_000;
+
+    expect((await messages(film.key)).slice(0, 2)).toEqual(['Added', 'Old line']);
+  });
+
+  it('keeps the file of an item that is available or cancelled', async () => {
+    const db = await open('unused.json');
+    const file = start();
+    const queue = createQueue(createEvents(), () => {});
+    const done = queue.ensure('movie:1', null, null);
+    const stopped = queue.ensure('movie:2', null, null);
+    catalog.info('search_started', 'Done', movieFields('movie:1'));
+    catalog.info('search_started', 'Stopped', movieFields('movie:2'));
+
+    move(queue, done, { stage: 'available' }, 'imported');
+    move(queue, stopped, { branch: 'cancelled' }, 'cancelled by the user');
+    catalog.info('import_completed', 'Last', movieFields('movie:1'));
+
+    expect(db.data.queue['movie:1']!.state.kind).toBe('available');
+    expect(await messages('movie:1')).toEqual(expect.arrayContaining(['Done', 'Last']));
+    expect(await messages('movie:2')).toContain('Stopped');
     expect(existsSync(itemPath(file, 'movie:1'))).toBe(true);
-
-    deleteItemLog('movie:1');
-    expect(existsSync(itemPath(file, 'movie:1'))).toBe(false);
-    // The app log answers again, and the limit applies again.
-    expect((await recentLogs(1, { itemId: 'movie:1' })).map((line) => line.message)).toEqual(['Search finished']);
-    // A second delete of a file that is gone does not throw.
-    expect(() => deleteItemLog('movie:1')).not.toThrow();
-    expect(() => deleteItemLog('movie:99')).not.toThrow();
   });
 
-  it('keeps the item file across a restart when an older setting disabled queue logs', async () => {
-    const file = join(folder(), 'ladarr.log');
-    const db = await dbWith('movie:1');
-    const movie = fields('movie:1', 'movie', 'movie:1', 'Movie', 'Movie');
-
-    logToFile(file);
-    configureItemLogs();
-    catalog.info('search.started', 'First', movie);
+  it('keeps every file when the log opens again, also with a removed setting of an older version', async () => {
+    const db = await open('unused.json');
+    const file = start();
+    catalog.info('search_started', 'First', movieFields('movie:1'));
     await closeLog();
-    const settings = { ...db.data.settings, keepQueueLogs: false };
-    db.data = withDefaults({ ...db.data, settings });
+
+    db.data = withDefaults({ ...db.data, settings: { ...db.data.settings, keepQueueLogs: false } as typeof db.data.settings });
     expect(db.data.settings).not.toHaveProperty('keepQueueLogs');
     logToFile(file);
-    configureItemLogs();
-    catalog.info('search.finished', 'Second', movie);
+    // The item is not in the queue.
+    expect(await messages('movie:1')).toEqual(['First']);
+    catalog.info('search', 'Second', movieFields('movie:1'));
     await closeLog();
     expect(itemEntries(file, 'movie:1').map((line) => line.message)).toEqual(['First', 'Second']);
   });
 
-  it('joins the lines of the targets of a title in the log of the title', async () => {
-    const file = join(folder(), 'ladarr.log');
-    const db = await dbWith('tv:1:1x1', 'tv:1:1x2');
-    db.data.titles['tv:1'] = { key: 'tv:1', mediaType: 'tv', addedAt: 0 } as never;
-    for (const id of ['tv:1:1x1', 'tv:1:1x2']) db.data.queue[id]!.titleKey = 'tv:1';
-    logToFile(file);
-    configureItemLogs();
-
-    catalog.info('search', 'Series line', fields('tv:1', 'tv', 'tv:1', 'Show', 'Series'));
-    catalog.info('search', 'First episode line', fields('tv:1:1x1', 'tv', 'tv:1', 'Show', 'S01E01'));
-    catalog.info('search', 'Second episode line', fields('tv:1:1x2', 'tv', 'tv:1', 'Show', 'S01E02'));
-
-    await closeLog();
-    // The title has no entry in the queue, so its own line also stays in the app log. Its file joins the lines of the
-    // title and of its targets.
-    expect(existsSync(itemPath(file, 'tv:1'))).toBe(true);
-    // A restart keeps the file of the title while its targets are in the queue.
-    configureItemLogs();
-    expect(existsSync(itemPath(file, 'tv:1'))).toBe(true);
-    expect((await recentLogs(10, { itemId: 'tv:1', itemType: 'tv' })).map((line) => line.message)).toEqual(['Series line', 'First episode line', 'Second episode line']);
-    // The log of one target keeps only the lines of that target.
-    expect((await recentLogs(10, { itemId: 'tv:1:1x1', itemType: 'tv' })).map((line) => line.message)).toEqual(['First episode line']);
-  });
-
-  it('writes the cause of a status change', async () => {
-    const file = join(folder(), 'ladarr.log');
-    const db = await dbWith('movie:1');
-    logToFile(file);
-    configureItemLogs();
+  it('removes the files of the targets that the user removes', async () => {
+    await open('unused.json');
+    const file = start();
     const queue = createQueue(createEvents(), () => {});
-
-    move(queue, db.data.queue['movie:1']!, { stage: 'searching' }, 'search started');
-
-    await closeLog();
-    expect((await recentLogs(10, { itemId: 'movie:1' })).map((line) => line.message)).toContain('Search started');
-  });
-
-  it('removes the item log when the target is available and keeps it when the target is cancelled', async () => {
-    const file = join(folder(), 'ladarr.log');
-    const db = await dbWith('movie:1', 'movie:2');
-    logToFile(file);
-    configureItemLogs();
-    const queue = createQueue(createEvents(), () => {});
-
-    catalog.info('search.started', 'Search started', fields('movie:1', 'movie', 'movie:1', 'Movie', 'Movie'));
-    catalog.info('search.started', 'Search started', fields('movie:2', 'movie', 'movie:2', 'Other movie', 'Movie'));
-
-    move(queue, db.data.queue['movie:1']!, { stage: 'available' }, 'imported');
-    move(queue, db.data.queue['movie:2']!, { branch: 'cancelled' }, 'cancelled by the user');
-
-    await closeLog();
-    expect(existsSync(itemPath(file, 'movie:1'))).toBe(false);
-    expect(existsSync(itemPath(file, 'movie:2'))).toBe(true);
-    expect((await recentLogs(10, { itemId: 'movie:2' })).map((line) => line.message)).toContain('Search started');
-  });
-
-  it('removes the logs of the targets of a title that leaves the library', async () => {
-    const file = join(folder(), 'ladarr.log');
-    const db = await open('unused.json');
-    logToFile(file);
-    configureItemLogs();
-    const queue = createQueue(createEvents(), () => {});
-
-    queue.ensure('tv:1', 1, 1);
+    const first = queue.ensure('tv:1', 1, 1);
     queue.ensure('tv:1', 1, 2);
+    for (const [id, target] of [['tv:1:1x1', 'S01E01'], ['tv:1:1x2', 'S01E02']] as const) catalog.info('search_started', target, fields(id, 'tv', 'tv:1', target));
+
+    dropTargets([first]);
+
+    expect(files(file)).toEqual(['tv_1.log', 'tv_1_1x2.log']);
+    expect(await messages('tv:1:1x1')).toEqual([]);
+  });
+
+  it('removes the files of a title and of its targets when the title leaves the library', async () => {
+    await open('unused.json');
+    const file = start();
+    const queue = createQueue(createEvents(), () => {});
+    queue.ensure('tv:1', 1, 1);
     queue.ensure('movie:2', null, null);
-    await closeLog();
-    expect(existsSync(itemPath(file, 'tv:1:1x1'))).toBe(true);
-    expect(existsSync(itemPath(file, 'tv:1:1x2'))).toBe(true);
-    expect(existsSync(itemPath(file, 'movie:2'))).toBe(true);
+    catalog.info('search_started', 'Episode', fields('tv:1:1x1', 'tv', 'tv:1', 'S01E01'));
+    catalog.info('search_started', 'Other', movieFields('movie:2'));
 
     dropTitle('tv:1', queue);
-    expect(existsSync(itemPath(file, 'tv:1:1x1'))).toBe(false);
-    expect(existsSync(itemPath(file, 'tv:1:1x2'))).toBe(false);
-    // The logs of another title stay.
-    expect(existsSync(itemPath(file, 'movie:2'))).toBe(true);
+
+    expect(files(file)).toEqual(['movie_2.log']);
   });
 
-  it('removes the files that a past run left for targets that are not in the queue', async () => {
-    const file = join(folder(), 'ladarr.log');
-    const db = await dbWith('movie:1', 'movie:2');
-    logToFile(file);
-    configureItemLogs();
+  it('deletes the file of an item, also when it has none', async () => {
+    await open('unused.json');
+    const file = start();
+    catalog.info('search_started', 'Search', movieFields('movie:1'));
 
-    catalog.info('search.started', 'Search started', fields('movie:1', 'movie', 'movie:1', 'Movie', 'Movie'));
-    catalog.info('search.started', 'Search started', fields('movie:2', 'movie', 'movie:2', 'Other movie', 'Movie'));
-    await closeLog();
-    expect(existsSync(itemPath(file, 'movie:2'))).toBe(true);
+    deleteItemLog('movie:1');
 
-    // A restart reads the queue again, and the second target is not in it.
-    delete db.data.queue['movie:2'];
-    logToFile(file);
-    configureItemLogs();
-
-    expect(existsSync(itemPath(file, 'movie:1'))).toBe(true);
-    expect(existsSync(itemPath(file, 'movie:2'))).toBe(false);
+    expect(existsSync(itemPath(file, 'movie:1'))).toBe(false);
+    expect(await messages('movie:1')).toEqual([]);
+    expect(() => deleteItemLog('movie:1')).not.toThrow();
+    expect(() => deleteItemLog('movie:99')).not.toThrow();
   });
 
-  it('shows only the entries of the current record of an item', async () => {
-    const file = join(folder(), 'ladarr.log');
-    const db = await open('unused.json');
-    const queue = createQueue(createEvents(), () => {});
-    queue.ensure('movie:1', null, null);
-    logToFile(file);
-    configureItemLogs();
+  it('keeps each item file at 512 KB, and removes the oldest full lines first', async () => {
+    await open('unused.json');
+    const file = start();
+    const limit = 512 * 1024;
+    // About 15 KB for each line, so 60 lines pass the limit.
+    const filler = Array.from({ length: 8 }, () => 'x'.repeat(1_900));
+    catalog.info('search', 'Small file', movieFields('movie:2'));
+    let largest = 0;
+    for (let i = 0; i < 60; i++) {
+      catalog.info('search', `Line ${i}`, movieFields('movie:1'), { filler });
+      largest = Math.max(largest, statSync(itemPath(file, 'movie:1')).size);
+    }
 
-    // A line that a record with the same ID left before the current one began.
-    const old = { time: '2020-01-01T00:00:00.000Z', level: 'info', type: 'catalog', event: 'search', itemId: 'movie:1', itemType: 'movie', titleKey: 'movie:1', title: 'Movie', target: 'Movie', message: 'Old run' };
-    catalog.info('search.started', 'New run', fields('movie:1', 'movie', 'movie:1', 'Movie', 'Movie'));
-    appendFileSync(itemPath(file, 'movie:1'), `${JSON.stringify(old)}\n`);
-
+    expect(largest).toBeLessThanOrEqual(limit);
     await closeLog();
-    expect((await recentLogs(10, { itemId: 'movie:1' })).map((line) => line.message)).toEqual(['New run']);
+    expect(statSync(itemPath(file, 'movie:1')).size).toBeLessThanOrEqual(limit);
+    // Every line of the file is whole, and the lines that stay are the newest ones.
+    const kept = itemEntries(file, 'movie:1').map((line) => line.message);
+    expect(kept).toEqual(Array.from({ length: kept.length }, (_, index) => `Line ${60 - kept.length + index}`));
+    // The file keeps a good part of its history.
+    expect(kept.length).toBeGreaterThan(10);
+    expect(itemEntries(file, 'movie:2').map((line) => line.message)).toEqual(['Small file']);
   });
 });

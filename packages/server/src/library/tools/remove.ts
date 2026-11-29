@@ -1,7 +1,7 @@
 import { lstat, readdir, realpath, rmdir, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { db } from '../../core/db.ts';
-import { deleteItemLog } from '../../core/log.ts';
+import { deleteItemLog, deleteItemLogs } from '../../core/log.ts';
 import { inside } from '../imports/folder-files.ts';
 import { forgetUnusedSource, isActive, itemFor, itemId, ownsUpload, phaseOfEntry, queueSeason } from '../downloads/queue.ts';
 import type { Data, Job, MediaFile, Queue, QueueEntry, Retired, Seen, Title } from '../../types.ts';
@@ -96,8 +96,9 @@ export function dropTitle(key: string, queue?: Queue, cancelJob?: (id: string) =
   dropTargets(entries);
   // The episodes that the files of a release held are facts of the title, so they go with it.
   for (const [id, held] of Object.entries(db.data.releaseCoverage)) if (held.titleKey === key) delete db.data.releaseCoverage[id];
-  // The file of the title holds the lines of its targets, so it goes with the title.
+  // The file of the title holds the lines of its targets, so it goes with the title, and so do the files of its episodes.
   deleteItemLog(key);
+  deleteItemLogs(`${key}:`);
 }
 
 export function inSeason(episode: { season: number | null; number: number | null }, season: number, points?: Set<string>) {
@@ -137,6 +138,8 @@ export function dropSeason(key: string, season: number, queue?: Queue, cancelJob
     }
   }
   dropTargets(entries);
+  if (points) for (const point of points) deleteItemLog(`${key}:${point}`);
+  else deleteItemLogs(`${key}:${season}x`);
   // The episodes that the files of a release of this season held go with the season.
   for (const [id, held] of Object.entries(db.data.releaseCoverage)) {
     if (held.titleKey !== key) continue;

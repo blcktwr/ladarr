@@ -762,7 +762,7 @@ export function seerrRouter(deps: CompatDeps) {
       try {
         ({ title } = await addTitle(
           { tmdb: deps.tmdb, enqueue: deps.enqueue },
-          { mediaType, tmdbId: tmdbId as number, mode: 'all', seriesType: 'standard', preset: firstProfileId(), rootId: root.id, seasonOverrides: overrides, meta },
+          { mediaType, tmdbId: tmdbId as number, mode: 'all', seriesType: 'standard', preset: firstProfileId(), rootId: root.id, seasonOverrides: overrides, meta, source: 'Seerr' },
         ));
       } catch (error) {
         if (error instanceof AddError) title = db.data.titles[key];

@@ -371,14 +371,16 @@ describe('library API', () => {
 
   it('links the line of a refresh to the TMDB requests that it sent', async () => {
     logToFile(join(dir, 'logs', 'ladarr.log'));
+    // A refresh writes a line only when TMDB changes something.
+    app.db.data.titles['tv:1396']!.meta.title = 'The old name';
     await withOutboundRequests(() => refresh('tv:1396'));
     // The stream writes in the background, so closing it writes the whole line before the read.
     await closeLog();
-    const [line] = (await recentLogs(200, { itemId: 'tv:1396' })).filter((entry) => entry.event === 'refreshed');
+    const [line] = (await recentLogs(200, { itemId: 'tv:1396' })).filter((entry) => entry.event === 'metadata');
     expect(line).toMatchObject({
       type: 'catalog',
       titleKey: 'tv:1396',
-      message: 'Refreshed the metadata from TMDB',
+      message: 'TMDB changed the metadata: the title.',
       requests: [{ system: 'TMDB', requestId: expect.stringMatching(/^req-[0-9a-f]{12}$/) }],
     });
     // The id finds every request of the refresh, so the log line opens all of them.

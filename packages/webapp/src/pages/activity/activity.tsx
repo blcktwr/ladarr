@@ -1,22 +1,22 @@
 import type { QueueActionName } from '@ladarr/shared/enums';
 import { RETRY_STATUSES } from '@ladarr/shared/queue';
-import type { LogEntry, LogsResponse, Numbering, PlanRequest, QueueActionPreview, QueueEntryView, QueueGroupPage, QueueGroupRow, QueuePage, QueueRejectedRelease, QueueResolution, QueueRow, QueueSelection, QueueSummary, QueueTorrentDetail } from '@ladarr/shared/types';
+import type { Numbering, PlanRequest, QueueActionPreview, QueueEntryView, QueueGroupPage, QueueGroupRow, QueuePage, QueueRejectedRelease, QueueResolution, QueueRow, QueueSelection, QueueSummary, QueueTorrentDetail } from '@ladarr/shared/types';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, ChevronDown, ChevronRight, Circle, ExternalLink, FileText, FileVideo, Info, LoaderCircle, Pause, Play, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Link as RouterLink } from 'react-router';
 import { api, ApiError } from '../../lib/api.ts';
-import { ActionMenu, Button, Details, Divider, Dropdown, EmptyState, List, Modal, Pagination, Pane, Panel, Progress, Row, Section, Spinner, SubMenu, Table, Text, Thumbnail, Tree, type TreeNode } from 'nebula';
+import { ActionMenu, Button, Details, Divider, EmptyState, List, Modal, Pagination, Pane, Panel, Progress, Row, Section, Spinner, SubMenu, Table, Text, Thumbnail, Tree, type TreeNode } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { Confirm } from '../../components/confirm.tsx';
 import { JobsPanel } from './activity-jobs.tsx';
 import { FinishedPanel } from './activity-finished.tsx';
+import { EntryLogs } from './activity-logs.tsx';
 import { MatchDialog, type MatchRequest } from './activity-match.tsx';
 import { PlanDialog } from '../library/library-bulk.tsx';
 import { Link, LoadFailed, ModalActions, pageWidth, TextLink } from '../../components/index.ts';
 import { catalogPath, formatBytes, groupName, numberingRangeText, posterUrl, reasonText, seasonName, stageLabel, statusHelpText, statusLabel } from '../../lib/format.ts';
 import { t } from '../../i18n/index.ts';
-import { LogRow } from '../../lib/log-row.tsx';
 import { commentParts } from '../../lib/links.ts';
 import { useLive } from '../../lib/live.ts';
 import { StatusText } from '../../lib/status.tsx';
@@ -526,67 +526,7 @@ function entryMenu(entry: QueueEntryView, run: Run, openLogs: (entry: QueueEntry
   return items;
 }
 
-// The time ranges of the logs of a target.
-type LogPeriod = 'all' | 'hour' | 'day' | 'week';
-const logPeriods: { value: LogPeriod; label: string; ms?: number }[] = [
-  { value: 'all', label: 'All time' },
-  { value: 'hour', label: 'Last hour', ms: 60 * 60_000 },
-  { value: 'day', label: 'Last 24 hours', ms: 24 * 60 * 60_000 },
-  { value: 'week', label: 'Last 7 days', ms: 7 * 24 * 60 * 60_000 },
-];
-
-const logKey = (entryId: string, itemType: string) => `/system/logs?limit=200&kind=logs&type=catalog&itemId=${entryId}&itemType=${itemType}`;
-
-// The events of the entries, for the filter of the events.
-const eventsOf = (entries: LogEntry[]) => [...new Set(entries.map((entry) => entry.event).filter((event): event is string => typeof event === 'string' && event !== ''))].sort();
-
-// The entries that fit the filters. A time range counts from the moment that the panel opens.
-const shownLogs = (entries: LogEntry[], period: LogPeriod, event: string) => {
-  const window = logPeriods.find((item) => item.value === period)?.ms;
-  const since = window === undefined ? 0 : Date.now() - window;
-  return entries.filter((entry) => (!window || Date.parse(entry.time) >= since) && (!event || entry.event === event));
-};
-
-function LogFilters({ period, onPeriod, event, onEvent, events }: { period: LogPeriod; onPeriod: (value: LogPeriod) => void; event: string; onEvent: (value: string) => void; events: string[] }) {
-  return (
-    <div className="flex flex-wrap items-center gap-4 w-full">
-      <Dropdown label={t('Time')} value={period} options={logPeriods.map((item) => ({ value: item.value, label: t(item.label) }))} onValueChange={(value) => onPeriod((value ?? 'all') as LogPeriod)} />
-      <Dropdown label={t('Event')} value={event} options={[{ value: '', label: t('All events') }, ...events.map((item) => ({ value: item, label: item }))]} onValueChange={(value) => onEvent(value ?? '')} />
-    </div>
-  );
-}
-
-// The entries of a log, the newest first.
-function LogList({ entries }: { entries: LogEntry[] }) {
-  // The newest entry comes first, as in Settings.
-  const rows = [...entries].reverse();
-  if (rows.length === 0) return <EmptyState>{t('No log entries.')}</EmptyState>;
-  return (
-    <List>
-      {rows.map((entry) => (
-        <LogRow key={`${entry.time}|${entry.message}`} entry={entry} />
-      ))}
-    </List>
-  );
-}
-
-// The log of a target: the entries that the server wrote for it, as Settings shows them, filtered to this item.
-function EntryLogs({ entryId, itemType }: { entryId: string; itemType: string }) {
-  // The panel is open while this component is mounted, so the new entries arrive without a reload.
-  const { data, error, refetch } = useQuery<LogsResponse>({ queryKey: [logKey(entryId, itemType)], refetchInterval: 2_000 });
-  const [period, setPeriod] = useState<LogPeriod>('all');
-  const [event, setEvent] = useState('');
-  if (error && !data) return <LoadFailed onRetry={() => void refetch()} />;
-  if (!data) return <Spinner label={t('Loading')} />;
-  return (
-    <div className="grid gap-5 w-full">
-      <LogFilters period={period} onPeriod={setPeriod} event={event} onEvent={setEvent} events={eventsOf(data.entries)} />
-      <LogList entries={shownLogs(data.entries, period, event)} />
-    </div>
-  );
-}
-
-// The general log of a series: the entries that the server wrote for the title, not for its episodes.
+// The log of a series: the entries of the title and of its episodes.
 function GroupLogs({ titleKey }: { titleKey: string }) {
   return <EntryLogs entryId={titleKey} itemType="tv" />;
 }

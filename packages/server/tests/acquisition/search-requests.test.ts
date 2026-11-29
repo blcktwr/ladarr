@@ -62,15 +62,15 @@ describe('search requests', () => {
       expect(seasonQueries()).toHaveLength(1);
 
       await closeLog();
-      const titleLog = await recentLogs(200, { itemId: series.key });
-      const season = titleLog.find((line) => line.event === 'search' && line.message.startsWith('Search season "Show Name"'))!;
-      expect(season).toMatchObject({ releases: 2, accepted: 0 });
-      expect(JSON.stringify(season)).toMatch(/quality_not_in_profile|not in the quality profile|quality outside the profile/i);
+      const message = 'Tracker returned 2 releases for "Show Name" season 1. Accepted: 0. Rejected: 2 "The quality of the release is not in the allowed qualities."';
+      // The title log has the line of each episode, and no line of its own for the season query.
+      const titleLog = (await recentLogs(200, { itemId: series.key })).filter((line) => line.message.includes('season 1.'));
+      expect(titleLog.map((line) => line.itemId).sort()).toEqual(entries.map((entry) => entry.id));
 
       for (const entry of entries) {
-        const lines = await recentLogs(200, { itemId: entry.id });
-        const own = lines.find((line) => line.event === 'search' && line.message.startsWith('Search season "Show Name"'));
-        expect(own).toMatchObject({ releases: 2, accepted: 0 });
+        const own = (await recentLogs(200, { itemId: entry.id })).find((line) => line.event === 'search' && line.message.includes('season 1.'));
+        expect(own).toMatchObject({ message, name: 'Show Name', count: 2, accepted: 0, rejected: 2 });
+        expect(JSON.stringify(own!.reasons)).toMatch(/quality_not_in_profile|not in the allowed qualities/);
       }
     } finally {
       await closeLog();
@@ -93,30 +93,23 @@ describe('search requests', () => {
       await until(() => entries.every((entry) => branchOf(entry) === 'waiting'));
 
       await closeLog();
-      const titleLines = (await recentLogs(200, { itemId: series.key })).filter((line) => line.event === 'search');
-      expect(titleLines.filter((line) => line.message.startsWith('Search season'))).toHaveLength(2);
-      expect(titleLines.filter((line) => line.message.startsWith('Search alias'))).toHaveLength(3);
-      expect(titleLines.map((line) => line.message)).toEqual(
-        expect.arrayContaining([
-          'Search season "Show Name": 0 results found, 0 matched quality',
-          'Search alias "Alias One": 0 results found, 0 matched quality',
-          'Search alias "Alias Two": 0 results found, 0 matched quality',
-          'Search alias "Alias Three": 0 results found, 0 matched quality',
-        ]),
-      );
-      expect(titleLines.find((line) => line.message.startsWith('Search alias "Alias One"'))).toMatchObject({ name: 'Alias One', source: 'season', languages: ['fr'] });
-      expect(titleLines.find((line) => line.message.startsWith('Search alias "Alias Two"'))).toMatchObject({ languages: ['th'] });
-      expect(titleLines.find((line) => line.message.startsWith('Search alias "Alias Three"'))).toMatchObject({ languages: [] });
-      expect(titleLines.find((line) => line.message.startsWith('Search season "Original Show Name"'))).not.toHaveProperty('languages');
-      expect(titleLines.find((line) => line.message.startsWith('Search season "Show Name"'))).not.toHaveProperty('languages');
+      const nothing = (scope: string) => `Tracker returned 0 releases for ${scope}. Accepted: 0.`;
+      const names = ['Show Name', 'Original Show Name', 'Alias One', 'Alias Two', 'Alias Three'];
+      const titleLines = (await recentLogs(200, { itemId: series.key })).filter((line) => line.event === 'search' && line.message.includes('season 1.'));
+      expect(titleLines).toHaveLength(entries.length * names.length);
 
-      const own = (await recentLogs(200, { itemId: entries[0]!.id })).filter((line) => line.event === 'search');
-      expect(own.map((line) => line.message)).toEqual(
-        expect.arrayContaining([
-          'Search season "Show Name" for S01E01: 0 results found, 0 matched quality',
-          'Search alias "Alias One" for S01E01: 0 results found, 0 matched quality',
-        ]),
-      );
+      for (const [index, entry] of entries.entries()) {
+        const own = (await recentLogs(200, { itemId: entry.id })).filter((line) => line.event === 'search');
+        expect(own.map((line) => line.message)).toEqual(
+          expect.arrayContaining([...names.map((name) => nothing(`"${name}" season 1`)), nothing(`"Show Name" S01E0${index + 1}`)]),
+        );
+        const query = (name: string) => own.find((line) => line.message === nothing(`"${name}" season 1`));
+        expect(query('Alias One')).toMatchObject({ name: 'Alias One', languages: ['fr'] });
+        expect(query('Alias Two')).toMatchObject({ languages: ['th'] });
+        expect(query('Alias Three')).toMatchObject({ languages: [] });
+        expect(query('Original Show Name')).not.toHaveProperty('languages');
+        expect(query('Show Name')).not.toHaveProperty('languages');
+      }
     } finally {
       await closeLog();
       rmSync(dir, { recursive: true, force: true });

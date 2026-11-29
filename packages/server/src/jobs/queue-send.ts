@@ -1,12 +1,12 @@
 import { db } from '../core/db.ts';
-import { JobError } from '../core/jobs.ts';
-import { catalog, itemFields } from '../core/log.ts';
+import { backoffMs, JobError } from '../core/jobs.ts';
 import { withTitleLock } from '../core/title-lock.ts';
 import { getItem, itemFor } from '../library/downloads/queue.ts';
+import * as steps from '../library/downloads/steps.ts';
 import { canSubmit, createGrabber, reasonOf, sendPhase, sendTargets } from '../library/grab/grab.ts';
 import { hasFreeSlot } from '../library/downloads/slots.ts';
 import { uploadHash } from '../library/downloads/upload.ts';
-import type { GrabberDeps, Handler, QueueEntry } from '../types.ts';
+import type { GrabberDeps, Handler, Job, QueueEntry } from '../types.ts';
 
 const MAX_ATTEMPTS = 8;
 
@@ -32,6 +32,20 @@ export function queueSendHandler(deps: GrabberDeps): Handler {
     return hash ? Object.values(db.data.queue).filter((entry) => uploadHash(entry) === hash && sendable(entry)) : [];
   };
 
+  // A send that fails stops its target after the last try. Before that, the log says when the next try starts.
+  const failed = (entry: QueueEntry, job: Job, reason: { code: string }, final: boolean) => {
+    if (final) return queue.block(entry, reason, 'send failed');
+    queue.observe(entry, 'send will be tried again', reason.code);
+    steps.write(entry, steps.retry(`The send did not complete: ${steps.problemOf(reason.code)}.`, 'send', { attempt: job.attempts, maxAttempts: MAX_ATTEMPTS, retryInMs: backoffMs(job.attempts) }));
+  };
+  // A job that cannot start says what it waits for.
+  const ready = (entries: QueueEntry[], client: ReturnType<typeof clients.next>, sending: boolean, own: ReadonlySet<string>) => {
+    if (!client) steps.writeAll(entries, steps.wait.noClient());
+    else if (!sending && !hasFreeSlot(clients, client.id, own)) steps.writeAll(entries, steps.wait.noSlot(client.config.name));
+    else return true;
+    return false;
+  };
+
   return {
     concurrency: 2,
     maxAttempts: MAX_ATTEMPTS,
@@ -40,14 +54,14 @@ export function queueSendHandler(deps: GrabberDeps): Handler {
       if (selected) {
         const { torrent, entries } = selected;
         const client = torrent.status === 'uncertain' && torrent.clientId ? clients.get(torrent.clientId) : clients.next();
-        return Boolean(client && (torrent.status === 'uncertain' || hasFreeSlot(clients, client.id, new Set(entries.map(({ id }) => id)))));
+        return ready(entries, client, torrent.status === 'uncertain', new Set(entries.map(({ id }) => id)));
       }
       const entries = entriesOf(job);
       const own = new Set(entries.map((entry) => entry.id));
       const leader = entries[0];
       if (!leader) return true;
       const client = clients.get(leader.clientId) ?? clients.next();
-      return Boolean(client && (leader.state.kind === 'sending' || hasFreeSlot(clients, client.id, own)));
+      return ready(entries, client, leader.state.kind === 'sending', own);
     },
     run: async (job, { signal }) => {
       const prepared = selectedOf(job);
@@ -67,11 +81,7 @@ export function queueSendHandler(deps: GrabberDeps): Handler {
             const reason = reasonOf(error);
             const kind = error instanceof JobError ? error.kind : 'outage';
             const final = kind === 'invalid_input' || job.attempts >= MAX_ATTEMPTS;
-            for (const entry of entries) {
-              catalog.warn('download_failed', `Send failed: ${reason.code} (try ${job.attempts} of ${MAX_ATTEMPTS})`, itemFields(entry), { code: reason.code, try: job.attempts, maxTries: MAX_ATTEMPTS, kind });
-              if (final) queue.block(entry, reason, 'send failed');
-              else queue.observe(entry, 'send will be tried again', reason.code);
-            }
+            for (const entry of entries) failed(entry, job, reason, final);
             if (final) queue.transitionItem(item, { kind: 'blocked', at: 'fetching', problem: reason });
             throw error;
           }
@@ -91,9 +101,7 @@ export function queueSendHandler(deps: GrabberDeps): Handler {
           const kind = error instanceof JobError ? error.kind : 'outage';
           for (const entry of entries) {
             if (db.data.queue[entry.id] !== entry || releases.get(entry) !== entry.release || !sendable(entry)) continue;
-            catalog.warn('download_failed', `Send failed: ${reason.code} (try ${job.attempts} of ${MAX_ATTEMPTS})`, itemFields(entry), { code: reason.code, try: job.attempts, maxTries: MAX_ATTEMPTS, kind });
-            if (kind === 'invalid_input' || job.attempts >= MAX_ATTEMPTS) queue.block(entry, reason, 'send failed');
-            else queue.observe(entry, 'send will be tried again', reason.code);
+            failed(entry, job, reason, kind === 'invalid_input' || job.attempts >= MAX_ATTEMPTS);
           }
           throw error;
         }

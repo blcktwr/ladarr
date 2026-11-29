@@ -214,14 +214,14 @@ export type ItemFields = {
   attempt?: number;
   // Milliseconds since the target was created, so a reader sees the order and the wait of each step.
   sinceCreatedMs?: number;
-  // The stage or the branch of the item, when the log is an update of it.
-  status?: string;
 };
 export type QueueItem = { id: string; titleKey: string; season: number | null; number: number | null; attempt: number; createdAt: number };
-export type LogFilter = { itemId?: string; itemType?: string; titleKey?: string; kind?: 'logs' | 'requests'; type?: LogType; requestId?: string };
+export type LogFilter = { itemId?: string; itemType?: string; kind?: 'logs' | 'requests'; type?: LogType; requestId?: string };
+// One step of the log of an item: the stable name of the event, the level, the text, and the detail.
+export type Line = { event: string; level: Level; message: string; data?: Record<string, unknown> };
 // One request that the server sent. The id ties the line of the request to the log of the work that sent it.
 export type OutboundRequest = { requestId: string; system: string };
-export type Work = { requests: OutboundRequest[]; ids: Map<string, string> };
+export type Work = { requests: OutboundRequest[]; ids: Map<string, string>; pending: Set<string> };
 // What the user reads when a target waits or stops, and the action that helps.
 // The code is stable. The message is the key of the web i18n. The webhook sends the English text.
 export type ReasonAction = 'retry' | 'match' | 'attach' | 'settings' | 'none' | 'numbering';
@@ -257,7 +257,10 @@ export type Handler = {
   maxAttempts?: number;
   // Run again this many ms after each final result. A job still waiting or running holds the next run back.
   every?: number;
+  // A try ended with an error. `retryInMs` is the wait before the next try, or null after the last one.
+  failed?: (job: Job, failure: JobFailure) => void;
 };
+export type JobFailure = { error: unknown; attempt: number; maxAttempts: number; retryInMs: number | null };
 export type WorkerOptions = { tickMs?: number; leaseMs?: number; concurrency?: number; graceMs?: number };
 export type Resource = Record<string, unknown>;
 export type AttachCache = Map<string, { at: number; value: Promise<QueueClientDetail | null> }>;
@@ -597,6 +600,10 @@ export type QueueEntry = {
   attempts: Attempt[];
   history: HistoryEvent[];
   search: SearchState | null;
+  // The reason of the next search round, for its log. A scheduled search has none.
+  trigger?: string;
+  // The result of the last search round that kept the target waiting.
+  searchDigest?: string;
   lastIndexerSearch?: Record<number, number>;
   emptyRoundIndexers?: number[];
   release: ReleaseRef | null;
@@ -868,6 +875,8 @@ export type JournalStep = {
   stagedIdentity?: { sizeBytes: number; mtimeMs: number; dev?: number; ino?: number };
   // The inputs must stay the same until the step commits.
   expected?: { entries: Record<string, string>; library: string };
+  // The plan deleted a file that held the destination name, because the user asked to replace it.
+  removed?: true;
 };
 // A journal of a download has the hash of the torrent, the client that has it, and the folder of the download (`downloadBase`). It has no `sourceBase`. The other journals have a folder as source:
 // a manual import reads a folder that the user named, and a rename reads the root of the title (`kind: 'rename'`).
@@ -1054,6 +1063,8 @@ export type AddInput = {
   manualRelease?: boolean;
   // The add returns before the TMDB facts arrive. A queue job fetches them, and the summary shows meanwhile.
   deferMetadata?: boolean;
+  // The path that added the title, for its log. The library page gives none.
+  source?: 'Seerr' | 'the Sonarr API' | 'the Radarr API' | 'the migration' | 'a folder import' | 'a torrent upload' | 'a download attach' | 'an import';
 };
 export type FilesDeps = { probe?: typeof ffprobeRaw };
 export type FilterResult = { test: (title: Title) => boolean } | { error: 'invalid_filter' };

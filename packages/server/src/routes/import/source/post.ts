@@ -20,7 +20,7 @@ export function importSourceStart({ tmdb, events, enqueue, status, configDir }: 
       if (!prepared.plan.steps.length) throw new PlanError('nothing_to_import');
       if (titleBusy(prepared.title.key)) throw new PlanError('title_busy');
       if (prepared.created) {
-        await addTitle({ tmdb, enqueue }, { mediaType, tmdbId, mode: 'all', seriesType: 'standard', preset: null, rootId: prepared.rootId, episodes: prepared.episodes });
+        await addTitle({ tmdb, enqueue }, { mediaType, tmdbId, mode: 'all', seriesType: 'standard', preset: null, rootId: prepared.rootId, episodes: prepared.episodes, source: 'an import' });
       } else if (prepared.fetched) {
         // The title had no episodes yet. The plan read them from TMDB, so the stored title takes them before the import.
         const stored = db.data.titles[prepared.title.key];

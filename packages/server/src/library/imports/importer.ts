@@ -5,7 +5,7 @@ import { copyFile as fsCopyFile, link as fsLink, lstat, mkdir, readdir, realpath
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { db } from '../../core/db.ts';
 import { enqueue as enqueueJob, JobError } from '../../core/jobs.ts';
-import { catalog, itemFields, log } from '../../core/log.ts';
+import { log } from '../../core/log.ts';
 import { episodePath, folderName, moviePath, versionedPath } from '../naming.ts';
 import { isSample, isVideoFile, parseEpisodes } from '../parse.ts';
 import { evidenceOf, matchContent } from '../content.ts';
@@ -16,19 +16,17 @@ import { probeFile } from '../probe.ts';
 import { acceptedPath, matchPath } from '../downloads/file-evidence.ts';
 import { ClientError } from '../downloads/qbittorrent.ts';
 import { entryId, isActive, ownsUpload, phaseOfEntry } from '../downloads/queue.ts';
+import * as lines from '../downloads/steps.ts';
 import { checkRoot, sameIdentity } from '../roots.ts';
 import { pendingFile } from './reconcile.ts';
 import { MAX_IMPORT_ATTEMPTS } from './limits.ts';
 import type { ClientHandle, Episode, Fs, ImporterDeps, ImporterFound, ImportJournal, JournalStep, MediaFile, ProbeResult, QueueEntry, Title, Torrent } from '../../types.ts';
 
-// The log line of each step of a file. The event is stable, and the message says what the step did.
-const STEP_LOG: Record<JournalStep['state'], { event: string; message: string }> = {
-  planned: { event: 'import_planned', message: 'Import planned' },
-  staged: { event: 'import_staged', message: 'File staged in the folder of the title' },
-  published: { event: 'import_published', message: 'File published with its final name' },
-  committed: { event: 'import_committed', message: 'Library record updated' },
-  retired: { event: 'import_retired', message: 'Replaced file removed' },
-};
+// The line of a file that is in the library. An association that keeps its file replaces nothing.
+const importedLine = (step: JournalStep, byHand = false) => lines.imported({
+  path: step.dest, method: step.method, validation: step.validation, byHand,
+  replaced: step.removed ? step.dest : step.source === step.dest ? null : step.replaces,
+});
 
 // A problem that stops one import. It becomes the reason of the entry, and the other imports go on.
 export class ImportProblem extends Error {
@@ -164,15 +162,16 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
       return !entry || inputOf(entry) !== input;
     }) || libraryOf(title, step) !== step.expected.library) throw new StaleImport();
   };
-  const block = (entries: QueueEntry[], code: string, detail?: string) => {
+  // `check` names the check of the import that found the problem.
+  const block = (entries: QueueEntry[], code: string, detail?: string, check?: string, data?: Record<string, unknown>) => {
     for (const entry of entries) {
       if (entry.replaceDestination) {
         entry.replaceDestination = undefined;
         queue.touch(entry);
       }
-      catalog.warn('import_blocked', `Import blocked: ${code}${detail ? ` (${detail})` : ''}`, itemFields(entry), { code, detail: detail ?? null });
+      const problem = { code, ...(detail ? { detail } : {}) };
       queue.endAttempt(entry, 'failed', code);
-      queue.block(entry, { code, ...(detail ? { detail } : {}) }, 'import blocked', code);
+      queue.block(entry, problem, 'import blocked', code, lines.blocked(problem, 'importing', { check, data }));
     }
   };
 
@@ -358,13 +357,16 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
     const existing = db.data.titles[group[0]!.titleKey];
     // A manual import or a rename of this title is open. Its names are not in the library records yet, so the plan would see a taken name.
     // The targets stay in Validating, and the next poll of the client asks for a new run.
-    if (existing && Object.values(db.data.imports).some((journal) => journal.titleKey === existing.key && journal.sourceBase)) return;
+    if (existing && Object.values(db.data.imports).some((journal) => journal.titleKey === existing.key && journal.sourceBase)) {
+      lines.writeAll(group, lines.wait.openImport());
+      return;
+    }
 
     const key = checkKey(hash, group[0]!.titleKey);
     status?.startChecks(key, group.map((entry) => entry.id), IMPORT_CHECK_IDS);
 
     const failureOf = (problem: ImportProblem) => ({ code: problem.code, ...(problem.message === problem.code ? {} : { detail: problem.message }) });
-    const failGroup = (problem: ImportProblem) => block(group, problem.code, problem.message === problem.code ? undefined : problem.message);
+    const failGroup = (problem: ImportProblem, check: ImportCheckId) => block(group, problem.code, problem.message === problem.code ? undefined : problem.message, check);
 
     // Runs one check and keeps its reason when it fails.
     const run = async <T>(id: ImportCheckId, work: () => Promise<T>): Promise<T> => {
@@ -389,7 +391,7 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
         return await run(id, work);
       } catch (error) {
         if (error instanceof StaleImport) throw error;
-        failGroup(problemOf(error));
+        failGroup(problemOf(error), id);
         return undefined;
       }
     };
@@ -403,11 +405,12 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
     currentPlan();
     if (!torrent) {
       status?.setCheck(key, 'download_complete', 'failed', { code: 'torrent_missing' });
-      block(group, 'torrent_missing');
+      block(group, 'torrent_missing', undefined, 'download_complete');
       return;
     }
     if (!torrent.complete) {
       // The client has not finished. The target waits in Importing, and the next poll starts a new run.
+      lines.writeAll(group, lines.wait.incomplete(handle.config.name));
       status?.setCheck(key, 'download_complete', 'pending');
       return;
     }
@@ -472,13 +475,13 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
       });
     } catch (error) {
       if (error instanceof StaleImport) throw error;
-      failGroup(problemOf(error));
+      failGroup(problemOf(error), 'files_found');
       return;
     }
-    if (picked.unknown.length) block(picked.unknown, 'file_unmapped');
+    if (picked.unknown.length) block(picked.unknown, 'file_unmapped', undefined, 'files_found');
     // Only identified files can prove that the other episodes are absent.
     const upload = Boolean(group[0]!.release?.uploadPath);
-    if (picked.missing.length) block(picked.missing, upload ? 'file_not_found' : 'pack_partial');
+    if (picked.missing.length) block(picked.missing, upload ? 'file_not_found' : 'pack_partial', undefined, 'files_found');
 
     const activeInputs = new Map(group.filter((entry) => entry.state.kind === 'importing').map((entry) => [entry.id, inputs.get(entry.id)!]));
     const currentCandidates = () => {
@@ -487,7 +490,7 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
         return !entry || entry.state.kind !== 'importing' || inputOf(entry) !== input;
       })) throw new StaleImport();
     };
-    type Candidate = Pick & { originalName: string; dest: string | null; replaces: string | null; validation: 'ffprobe' | 'basic'; failed: boolean; identity?: JournalStep['sourceIdentity'] };
+    type Candidate = Pick & { originalName: string; dest: string | null; replaces: string | null; removed?: true; validation: 'ffprobe' | 'basic'; failed: boolean; identity?: JournalStep['sourceIdentity'] };
     const mapped = (entry: QueueEntry) => queue.itemFor(entry)?.selected[hash]?.sendMapped === true;
     const candidates: Candidate[] = picked.picks.map((item) => {
       const entry = item.entries[0]!;
@@ -511,7 +514,7 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
           const problem = problemOf(error);
           candidate.failed = true;
           failure ??= problem;
-          block(candidate.entries, problem.code, problem.message === problem.code ? undefined : problem.message);
+          block(candidate.entries, problem.code, problem.message === problem.code ? undefined : problem.message, id);
           for (const entry of candidate.entries) activeInputs.delete(entry.id);
         }
       }
@@ -618,6 +621,7 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
         if (!replace || target.isDirectory()) throw new ImportProblem('destination_exists', dest);
         currentCandidates();
         await unlink(join(rootReal!, dest));
+        candidate.removed = true;
       }
       candidate.replaces = null;
     });
@@ -632,7 +636,7 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
     const duplicates = built.filter((candidate) => candidate.dest !== null && (names.get(candidate.dest) ?? 0) > 1);
     // Two files can not share a destination. The check covers every built step, so a duplicate stops the whole import.
     if (duplicates.length) for (const candidate of built) candidate.failed = true;
-    if (duplicates.length) block(built.flatMap((candidate) => candidate.entries), 'destination_exists');
+    if (duplicates.length) block(built.flatMap((candidate) => candidate.entries), 'destination_exists', undefined, 'names_unique');
     status?.setCheck(key, 'names_unique', duplicates.length ? 'failed' : 'ok', duplicates.length ? { code: 'destination_exists' } : undefined);
     if (!alive().length) return;
 
@@ -641,6 +645,7 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
       source: posix(relative(base, candidate.file.abs)),
       dest: candidate.dest!,
       replaces: candidate.replaces,
+      ...(candidate.removed ? { removed: candidate.removed } : {}),
       state: 'planned',
       method: null,
       sizeBytes: candidate.identity?.sizeBytes ?? candidate.file.sizeBytes,
@@ -654,21 +659,7 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
     const journal: ImportJournal = { id: randomUUID(), hash, torrentName: clientTorrent.name, titleKey: title.key, steps, createdAt: now(), clientId: handle.id, downloadBase: base, ...(upload ? { upload: true } : {}), ...(group.every(mapped) ? { searchOnFinish: false } : {}) };
     for (const step of steps) step.expected = { entries: Object.fromEntries(step.entryIds.map((id) => [id, inputs.get(id)!])), library: libraryOf(title, step) };
     db.data.imports[journal.id] = journal;
-    for (const step of steps) {
-      for (const entry of entriesOf(step.entryIds)) {
-        catalog.info('import_started', `Import started with ${steps.length} ${steps.length === 1 ? 'file' : 'files'}`, itemFields(entry), { files: steps.length, hash });
-        catalog.info('import_planned', STEP_LOG.planned.message, itemFields(entry), {
-          state: step.state,
-          source: step.source,
-          dest: step.dest,
-          method: step.method,
-          sizeBytes: step.sizeBytes,
-          validation: step.validation,
-          replaces: step.replaces,
-          episodes: step.episodes.length,
-        });
-      }
-    }
+    for (const entry of entriesOf(steps.flatMap((step) => step.entryIds))) lines.write(entry, lines.downloadCompleted(steps.length, { hash }));
     await save();
     currentCandidates();
     return journal;
@@ -775,8 +766,8 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
       if (phase !== 'queued' && phase !== 'searching') continue;
       queue.endAttempt(entry, 'imported', 'imported by hand');
       entry.importResult = { at: now(), ok: true, method: step.method, path: step.dest, validation: step.validation };
-      catalog.info('import_completed', `Import completed by hand: ${step.dest}`, itemFields(entry), { path: step.dest, method: step.method, validation: step.validation, manual: true });
       queue.complete(entry, 'imported by hand', step.method ?? undefined);
+      lines.write(entry, importedLine(step, true));
     }
   }
 
@@ -846,9 +837,9 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
       // A download import moves its targets to Available after every step is retired. A manual import and a rename
       // finish each target here.
       if (!journal.sourceBase) continue;
-      catalog.info('import_completed', `Import completed: ${step.dest}`, itemFields(entry), { path: step.dest, method: step.method, validation: step.validation });
       queue.endAttempt(entry, 'imported');
       queue.complete(entry, 'imported', step.method ?? undefined);
+      lines.write(entry, importedLine(step, true));
     }
     step.state = 'committed';
     if (step.expected) step.expected.library = libraryOf(title, step);
@@ -909,9 +900,9 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
         if (done.has(entry.id)) continue;
         done.add(entry.id);
         entry.importResult = { at: now(), ok: true, method: step.method, path: step.dest, validation: step.validation };
-        catalog.info('import_completed', `Import completed: ${step.dest}`, itemFields(entry), { path: step.dest, method: step.method, validation: step.validation });
         queue.endAttempt(entry, 'imported');
         queue.complete(entry, 'imported', step.method ?? undefined);
+        lines.write(entry, importedLine(step));
       }
     }
   }
@@ -953,42 +944,26 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
       }
     };
 
-    // The queue shows the step and the method of an open import. A change of the step is a change of the entry, and a
-    // line in the log of each item.
+    // The queue shows the step and the method of an open import. A change of the step is a change of the entry.
     const shown = (step: JournalStep) => {
       current(journal, step);
-      const info = STEP_LOG[step.state];
-      for (const entry of entriesOf(step.entryIds)) {
-        queue.touch(entry);
-        catalog.info(info.event, info.message, itemFields(entry), {
-          state: step.state,
-          source: step.source,
-          dest: step.dest,
-          method: step.method,
-          sizeBytes: step.sizeBytes,
-          validation: step.validation,
-          replaces: step.replaces,
-          episodes: step.episodes.length,
-        });
-      }
+      for (const entry of entriesOf(step.entryIds)) queue.touch(entry);
     };
 
     // A step that fails before its file has its final name goes out, and its targets are blocked. The other steps of
     // the import go on. A failure after the name is there can not be undone, so the journal keeps the step and the next
     // run finishes it. The file is not left in the library without a record.
-    const failed = async (step: JournalStep, error: unknown): Promise<ImportProblem> => {
+    const failed = async (step: JournalStep, error: unknown, check?: ImportCheckId): Promise<ImportProblem> => {
       current(journal, step);
       const problem = problemOf(error);
       if (step.state !== 'planned' && step.state !== 'staged') throw error;
       // Nothing is in the library yet. Remove the staged file. The old library file was not changed.
       await rm(stagePathOf(journal, step, rootReal), { force: true }).catch(() => {});
-      block(entriesOf(step.entryIds), problem.code, problem.message === problem.code ? undefined : problem.message);
+      const detail = problem.message === problem.code ? undefined : problem.message;
+      if (!entriesOf(step.entryIds).length) log.warn('import step failed', { code: problem.code, state: step.state });
+      block(entriesOf(step.entryIds), problem.code, detail, check, { file: step.source, dest: step.dest });
       journal.steps = journal.steps.filter((other) => other !== step);
-      status?.problem(journal.id, step.source, problem.code, problem.message === problem.code ? undefined : problem.message);
-      const affected = entriesOf(step.entryIds);
-      if (affected.length) {
-        for (const entry of affected) catalog.warn('import_failed', `Import failed: ${problem.code} (${step.source})`, itemFields(entry), { code: problem.code, state: step.state, file: step.source, dest: step.dest });
-      } else log.warn('import step failed', { code: problem.code, state: step.state });
+      status?.problem(journal.id, step.source, problem.code, detail);
       return problem;
     };
 
@@ -1052,7 +1027,8 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
           } catch (error) {
             if (error === crash) throw error;
             if (error instanceof StaleImport) throw error;
-            failure ??= await failed(step, error);
+            const problem = await failed(step, error, id);
+            failure ??= problem;
           }
         }
         status?.setCheck(key, id, failure ? 'failed' : 'ok', failure ? { code: failure.code, ...(failure.message === failure.code ? {} : { detail: failure.message }) } : undefined);
@@ -1122,7 +1098,7 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
       delete db.data.imports[journal.id];
       // The files are in, so a search only targets the episodes that have no file. A download import runs it too:
       // a pack can leave episodes without a file, and they must not wait for another action.
-      if (journal.searchOnFinish ?? (!journal.sourceBase && !journal.upload)) enqueueJob({ type: 'queue.initial', payload: { key: journal.titleKey }, dedupeKey: `initial:${journal.titleKey}` });
+      if (journal.searchOnFinish ?? (!journal.sourceBase && !journal.upload)) enqueueJob({ type: 'queue.initial', payload: { key: journal.titleKey, reason: 'import ended' }, dedupeKey: `initial:${journal.titleKey}` });
       await save();
       status?.finish(journal.id);
     }
@@ -1173,6 +1149,7 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
         if (file && !file.missing) {
           queue.endAttempt(entry, 'imported', 'the file is in the library');
           queue.complete(entry, 'file is in the library', file.path);
+          lines.write(entry, lines.inLibrary(file.path));
           continue;
         }
       }

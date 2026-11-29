@@ -6,7 +6,7 @@ import { closeLog, logToFile, recentLogs } from '../../src/core/log.ts';
 import { episode, title } from '../helpers/test-fixtures.ts';
 import { MIB, startPipeline } from '../helpers/test-pipeline.ts';
 
-it('does not log a verified partial pack as a failed release when the missing episode stops the season', async () => {
+it('stops each episode with one line, and no failed release, when a partial pack stops the season', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ladarr-pack-partial-'));
   const pipe = await startPipeline();
   const api = await pipe.api();
@@ -22,8 +22,13 @@ it('does not log a verified partial pack as a failed release when the missing ep
     const status = async () => (await api.get(`/queue/groups/${series.key}?season=1`)).body.group.status;
     await expect.poll(status).toBe('stuck');
     await closeLog();
-    const failed = (await recentLogs(100, { itemType: 'tv' })).filter((line) => line.event === 'release_failed' && line.code === 'pack_partial');
-    expect(failed).toEqual([]);
+    const lines = await recentLogs(100, { itemType: 'tv' });
+    expect(lines.filter((line) => line.event === 'release_failed')).toEqual([]);
+    const stops = lines.filter((line) => line.event === 'blocked');
+    expect(stops.map((line) => line.itemId).sort()).toEqual(['tv:1:1x1', 'tv:1:1x2', 'tv:1:1x3']);
+    for (const stop of stops) {
+      expect(stop).toMatchObject({ level: 'error', code: 'pack_partial', message: 'Stopped: the pack does not hold every episode. Search other seasons, or select a release.' });
+    }
   } finally {
     api.close();
     await pipe.stop();

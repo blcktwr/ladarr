@@ -1,5 +1,6 @@
 import { db } from '../../../../../../core/db.ts';
 import { entryId, isActive } from '../../../../../../library/downloads/queue.ts';
+import * as steps from '../../../../../../library/downloads/steps.ts';
 import { enqueueSelection } from '../../../../../../library/grab/grab.ts';
 import { dropTargets } from '../../../../../../library/tools/remove.ts';
 import { changed, detail } from '../../../../../../helpers/library.ts';
@@ -22,6 +23,8 @@ export function libraryEpisodeDiscard({ events, queue, enqueue }: { events: Even
       queue.endAttempt(entry, 'cancelled', 'episode discarded');
       queue.cancel(entry, 'episode discarded');
     }
+    // The log of the title keeps the line. The log of the episode goes with its target.
+    steps.writeFile(title, [{ season, number }], steps.byUser.discarded());
     if (entry) dropTargets([entry]);
     for (const file of Object.values(db.data.files)) {
       if (file.titleKey !== title.key) continue;

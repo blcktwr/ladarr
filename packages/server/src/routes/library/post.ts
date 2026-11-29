@@ -1,8 +1,6 @@
-import { db, profilesFor } from '../../core/db.ts';
+import { db } from '../../core/db.ts';
 import type { AddMode } from '@ladarr/shared/enums';
 import type { RequestHandler } from 'express';
-import { explainProfile } from '../../library/grab/quality.ts';
-import { catalog, titleFields } from '../../core/log.ts';
 import { AddError, addTitle } from '../../library/tools/add.ts';
 import { changed, detail, isObject, seasonOverridesOf, summaryOf } from '../../helpers/library.ts';
 import type { Db, LibraryDeps } from '../../types.ts';
@@ -40,15 +38,6 @@ export function libraryAdd({ tmdb, events, enqueue }: LibraryDeps): RequestHandl
       if (err instanceof AddError) return void res.status(409).json({ error: err.code, key: err.key });
       throw err;
     }
-    const profile = profilesFor(db.data, added.title)[0]!;
-    const shown = explainProfile(profile);
-    catalog.info('added', `Added to the library with profile ${shown.name} (${shown.qualities.join(', ')})`, titleFields(added.title), {
-      year: added.title.meta.year,
-      mode,
-      seriesType,
-      rootId,
-      profile: shown,
-    });
     // The first search runs when the episodes are known. A paused title is not searched, and neither is a series
     // with no monitored season yet: its episodes start the search when they air.
     const searchNow = mode !== 'future' || Object.keys(seasonOverrides ?? {}).length > 0;

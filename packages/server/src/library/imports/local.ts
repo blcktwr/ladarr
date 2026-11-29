@@ -3,12 +3,12 @@ import { realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { EpisodeRef } from '@ladarr/shared/types';
 import { db } from '../../core/db.ts';
-import { catalog, itemFields } from '../../core/log.ts';
 import { inspectCoverage } from '../coverage.ts';
 import { attachTorrent, recordTorrent } from '../downloads/attach.ts';
 import { matchPath } from '../downloads/file-evidence.ts';
 import { ClientError } from '../downloads/qbittorrent.ts';
 import { addedByApp, isActive, matchesSentTorrent, phaseOfEntry } from '../downloads/queue.ts';
+import * as steps from '../downloads/steps.ts';
 import { parseRelease, normalizeTitle } from '../grab/release.ts';
 import { matchMovie, readCoverage, validMatches } from '../grab/match.ts';
 import { normalizeNumbering, releasePoint } from '@ladarr/shared/numbering';
@@ -186,11 +186,11 @@ export async function importLocal({ queue, clients }: { queue: Queue; clients: C
     return { imported, blocked: left.map((entry) => entry.id) };
   }
 
-  const stop = (entry: QueueEntry, code: string) => {
+  const stop = (entry: QueueEntry, code: string, data?: Record<string, unknown>) => {
     if (!current(entry)) return;
     if (phaseOfEntry(entry) !== 'importing') queue.enter(entry, 'importing', 'import blocked');
     queue.endAttempt(entry, 'failed', code);
-    queue.block(entry, { code }, 'import blocked', code);
+    queue.block(entry, { code }, 'import blocked', code, steps.blocked({ code }, 'importing', { data }));
     done.add(entry.id);
     blocked.push(entry.id);
   };
@@ -232,6 +232,7 @@ export async function importLocal({ queue, clients }: { queue: Queue; clients: C
     entry.importResult = { at: Date.now(), ok: true, method: null, path: file.path, validation: 'basic' };
     queue.endAttempt(entry, 'imported', 'the file is in the library');
     queue.complete(entry, 'file is in the library', file.path);
+    steps.write(entry, steps.inLibrary(file.path));
     done.add(entry.id);
     imported.push(entry.id);
   }
@@ -382,9 +383,9 @@ export async function importLocal({ queue, clients }: { queue: Queue; clients: C
       if (entry.attempts.at(-1)?.outcome !== 'running') queue.startAttempt(entry, 'imported from the title folder');
       if (phaseOfEntry(entry) !== 'importing') queue.enter(entry, 'importing', 'imported from the title folder');
       entry.importResult = { at: now, ok: true, method: null, path: file.path, validation: 'basic' };
-      catalog.info('import_completed', `Import completed: ${file.path}`, itemFields(entry), { path: file.path, method: null, validation: 'basic' });
       queue.endAttempt(entry, 'imported');
       queue.complete(entry, 'imported from the title folder');
+      steps.write(entry, steps.inLibrary(file.path));
       imported.push(entry.id);
     }
   }
@@ -401,9 +402,8 @@ export async function importLocal({ queue, clients }: { queue: Queue; clients: C
     for (const entry of waiting) {
       const scoped = loose.filter((file) => file.path.split('/').some((part) => parseRelease(part).season !== null) || new Set(title.episodes.map((episode) => episode.season)).size === 1);
       if (!scoped.length || inspectCoverage(scoped.map((file) => file.path), title, numberingOf(title, entry)).status({ season: entry.season!, number: entry.number! }) === 'absent') continue;
-      catalog.warn('import_blocked', 'Import blocked: file_unmapped', itemFields(entry), { code: 'file_unmapped', files: loose.map((file) => file.path) });
       // The import is the step that found the file, so the target waits there for the user.
-      stop(entry, 'file_unmapped');
+      stop(entry, 'file_unmapped', { files: loose.map((file) => file.path) });
     }
   }
   if (localOnly) {

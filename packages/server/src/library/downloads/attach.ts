@@ -1,6 +1,7 @@
 import { db } from '../../core/db.ts';
 import { normalizeNumbering } from '@ladarr/shared/numbering';
 import { forgetSource, isActive } from './queue.ts';
+import * as steps from './steps.ts';
 import type { ClientHandle, Queue, QueueEntry, ReleaseRef, Torrent } from '../../types.ts';
 
 // Records the torrent of a target: the release that it shows, the hash, and the client that has it. The caller moves
@@ -65,8 +66,10 @@ export async function attachTorrent(
     target.search = null;
     target.importResult = null;
     target.manualMatch = previous?.match ?? null;
-    if (manual) queue.resolve(target, torrent.complete ? 'importing' : 'downloading', cause, torrent.name);
-    else queue.enter(target, torrent.complete ? 'importing' : 'downloading', cause, torrent.name);
+    const phase = torrent.complete ? 'importing' : 'downloading';
+    if (manual) queue.resolve(target, phase, cause, torrent.name);
+    else queue.enter(target, phase, cause, torrent.name);
+    if (target.state.kind === phase) steps.write(target, manual ? steps.byUser.attached(torrent.name, handle.config.name) : steps.downloadAttached(torrent.name, handle.config.name));
     attached = true;
   }
   // A partial torrent that the client keeps stopped never moves. The verification resumes it, so a restart of the

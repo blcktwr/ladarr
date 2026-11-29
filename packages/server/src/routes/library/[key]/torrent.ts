@@ -6,6 +6,7 @@ import { withTitleLock } from '../../../core/title-lock.ts';
 import { inspectCoverage } from '../../../library/coverage.ts';
 import { ClientError } from '../../../library/downloads/qbittorrent.ts';
 import { entryId, forgetSource, isActive, phaseOfEntry } from '../../../library/downloads/queue.ts';
+import * as steps from '../../../library/downloads/steps.ts';
 import { enqueueUpload, findUpload, uploadHash, uploadInUse, uploadOwner } from '../../../library/downloads/upload.ts';
 import { folderMapping } from '../../../library/grab/folder-mapping.ts';
 import { torrentInfo } from '../../../library/grab/torrent.ts';
@@ -127,7 +128,7 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
         if (!tmdb) return { status: 503, error: 'metadata_unavailable' };
         if (db.data.roots[title.rootId]?.mediaType !== title.mediaType) return { status: 400, error: 'root_required' };
         const { mediaType, tmdbId, seriesType, rootId, meta, episodes } = title;
-        ({ title } = await addTitle({ tmdb, enqueue }, { mediaType, tmdbId, seriesType, rootId, meta, episodes, mode: 'paused', preset: null }));
+        ({ title } = await addTitle({ tmdb, enqueue }, { mediaType, tmdbId, seriesType, rootId, meta, episodes, mode: 'paused', preset: null, source: 'a torrent upload' }));
       }
       const owner = download ? uploadOwner(title.key, hash, handle.id) : undefined;
       const savedUpload = Object.values(db.data.queue).some((entry) => entry.titleKey === title.key && isActive(entry) && uploadHash(entry) === hash && entry.source)
@@ -154,6 +155,7 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
         queue.touch(entry);
         return entry;
       });
+      steps.writeAll(entries, steps.byUser.uploaded(name));
       db.data.torrents[hash] = savedUpload ?? bytes.toString('base64');
       if (!download) enqueueUpload(enqueue, entries, hash);
       else if (download.torrent.complete) enqueue({ type: 'import.run', payload: { hash }, dedupeKey: `import:${hash}` });

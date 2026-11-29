@@ -2,7 +2,7 @@ import type { LogEntry, LogsResponse } from '@ladarr/shared/types';
 import ReactJsonView from '@microlink/react-json-view';
 import { useQuery } from '@tanstack/react-query';
 import { Badge, Button, EmptyState, Panel, Row, Spinner, Text } from 'nebula';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { LoadFailed } from '../components/load-failed.tsx';
 import { getLanguage, t } from '../i18n/index.ts';
 import { api } from './api.ts';
@@ -135,18 +135,24 @@ function LogDetails({ entry }: { entry: LogEntry }) {
 }
 
 // One entry of the log: the time, and the line itself. A long line is cut with a fade, and a click on it shows the
-// whole entry. A request also shows the code of its answer.
-export function LogRow({ entry, kind = 'logs' }: { entry: LogEntry; kind?: 'logs' | 'requests' }) {
+// whole entry. A request also shows the code of its answer. `mark` goes before the line. A row that stands for several
+// equal lines gives them in `entries`, and the click shows each one.
+export function LogRow({ entry, kind = 'logs', mark, entries = [entry] }: { entry: LogEntry; kind?: 'logs' | 'requests'; mark?: ReactNode; entries?: LogEntry[] }) {
   const status = kind === 'requests' ? statusOf(entry) : null;
   return (
     <Row>
       <div className={`grid ${kind === 'requests' ? 'grid-cols-[10.5rem_5rem_minmax(0,1fr)]' : 'grid-cols-[10.5rem_minmax(0,1fr)]'} items-center gap-x-3 w-[100rem] max-w-full`}>
         <Text variant="small">{stampOf(entry)}</Text>
         {kind === 'requests' && <div>{status && <Badge tone={status.tone}>{status.label}</Badge>}</div>}
-        <div className={fade}>
-          <Panel label={t('Details of {message}', { message: entry.message })} trigger={<Button variant="plain">{titleOf(entry, kind)}</Button>} size="lg">
-            <div className="grid gap-4 min-h-0 overflow-y-auto">{kind === 'requests' ? <RequestDetails entry={entry} /> : <LogDetails entry={entry} />}</div>
-          </Panel>
+        <div className="flex items-center gap-3 min-w-0">
+          {mark}
+          <div className={`flex-1 ${fade}`}>
+            <Panel label={t('Details of {message}', { message: entry.message })} trigger={<Button variant="plain">{titleOf(entry, kind)}</Button>} size="lg">
+              <div className="grid gap-4 min-h-0 overflow-y-auto">
+                {kind === 'requests' ? <RequestDetails entry={entry} /> : entries.map((each, index) => <LogDetails key={index} entry={each} />)}
+              </div>
+            </Panel>
+          </div>
         </div>
       </div>
     </Row>

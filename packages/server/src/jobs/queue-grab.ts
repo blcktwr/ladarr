@@ -1,8 +1,10 @@
+import * as steps from '../library/downloads/steps.ts';
 import { enqueueSelection, readySelection } from '../library/grab/grab.ts';
 import type { GrabberDeps, Handler, ReleaseRef } from '../types.ts';
 
 export function queueGrabHandler({ queue, finder, enqueue }: GrabberDeps): Handler {
   return {
+    failed: (job, failure) => steps.jobFailed(failure, 'grab', (job.payload as { entryIds: string[] }).entryIds),
     run: async (job) => {
       const { entryIds } = job.payload as { entryIds: string[] };
       const items = new Set(entryIds.flatMap((id) => {

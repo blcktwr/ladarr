@@ -82,7 +82,7 @@ export function libraryAttachPost(queue: Queue, clients: Clients, { tmdb, events
           if (!tmdb) return void res.status(503).json({ error: 'metadata_unavailable' });
           const { seriesType, rootId, meta, episodes } = proposed;
           if (db.data.roots[rootId]?.mediaType !== mediaType) return void res.status(400).json({ error: 'root_required' });
-          await addTitle({ tmdb, enqueue }, { mediaType, tmdbId, seriesType, rootId, meta, episodes, mode: 'paused', preset: null });
+          await addTitle({ tmdb, enqueue }, { mediaType, tmdbId, seriesType, rootId, meta, episodes, mode: 'paused', preset: null, source: 'a download attach' });
         }
         const cause = 'download attached by the user';
         const targets = selections.map(({ season, number, existing }) => {

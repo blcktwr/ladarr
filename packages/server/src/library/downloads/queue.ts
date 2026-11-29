@@ -1,15 +1,14 @@
 import { normalizeNumbering, releasePoint } from '@ladarr/shared/numbering';
-import { describe, isActiveState, itemId, phaseOf, type Phase, type Problem, type QueueState, type SearchOutcome, type WorkPhase } from '@ladarr/shared/queue';
+import { isActiveState, itemId, phaseOf, type Phase, type Problem, type QueueState, type SearchOutcome, type WorkPhase } from '@ladarr/shared/queue';
 import { db, rememberTorrent } from '../../core/db.ts';
-import { catalog, deleteItemLog, itemFields } from '../../core/log.ts';
-import type { Attempt, Data, Events, QueueEntry, QueueTurn, SearchState, StateHook } from '../../types.ts';
+import * as steps from './steps.ts';
+import type { Attempt, Data, Events, Line, QueueEntry, QueueTurn, SearchState, StateHook } from '../../types.ts';
 
 export { itemId };
 
 const MAX_HISTORY = 100;
 const MAX_ATTEMPTS_KEPT = 20;
 const FLUSH_MS = 100;
-const pad = (n: number) => String(n).padStart(2, '0');
 
 export const entryId = (titleKey: string, season: number | null, number: number | null) => (season === null || number === null ? titleKey : `${titleKey}:${season}x${number}`);
 
@@ -160,8 +159,6 @@ function canEnterItem(item: QueueTurn, to: QueueState, accepted = false) {
 }
 
 type ItemPatch = Partial<Pick<QueueTurn, 'candidate' | 'selected' | 'search' | 'nextAt' | 'clientHold' | 'emptySearches'>>;
-
-const statusText = (state: QueueState) => describe(state).status;
 
 export function createQueue(events: Events, persist: () => void, onState?: StateHook) {
   const changed = new Set<string>();
@@ -329,9 +326,7 @@ export function createQueue(events: Events, persist: () => void, onState?: State
     const id = entryId(titleKey, season, number);
     const found = db.data.queue[id];
     if (found) return found;
-    const entry = (db.data.queue[id] = newEntry(titleKey, season, number, Date.now()));
-    catalog.info('queued', 'Added to the queue', itemFields(entry), { season, number, status: 'queued' });
-    return entry;
+    return (db.data.queue[id] = newEntry(titleKey, season, number, Date.now()));
   }
 
   function transferProgress(entry: QueueEntry, before: QueueState, next: QueueState) {
@@ -385,8 +380,9 @@ export function createQueue(events: Events, persist: () => void, onState?: State
     }
   }
 
-  // The only place that writes the state. Every operation below goes through it.
-  function change(entry: QueueEntry, next: QueueState, cause: string, detail?: string, invalidation = false) {
+  // The only place that writes the state. Every operation below goes through it. A change writes a line in the log only
+  // when the caller gives one: the step that made the change has its own line.
+  function change(entry: QueueEntry, next: QueueState, cause: string, detail?: string, invalidation = false, line?: Line | null) {
     // Before the checks, because a new torrent can arrive with no change of the state.
     rememberTorrent(db.data, entry, next);
     const before = entry.state;
@@ -404,20 +400,15 @@ export function createQueue(events: Events, persist: () => void, onState?: State
     if (next.kind === 'available' && entry.completedAt === null) entry.completedAt = now;
     entry.history.push({ at: now, state: clone(next), stage: phaseAfter, attempt: entry.attempt, cause, ...(detail ? { detail } : {}) });
     if (entry.history.length > MAX_HISTORY) entry.history.splice(0, entry.history.length - MAX_HISTORY);
-    const fields = { from: statusText(before), to: statusText(next), phase: phaseAfter, problem: next.kind === 'blocked' ? next.problem.code : null, cause, ...(detail ? { detail } : {}) };
-    // An item that is available left the queue, so the whole log of the item goes with it.
-    if (next.kind === 'available' && before.kind !== 'available') deleteItemLog(entry.id);
-    // The line names the change, and the cause stays in the fields. The fields hold the phase before and after.
-    const line = cause.charAt(0).toUpperCase() + cause.slice(1);
-    catalog.info('moved', line, { ...itemFields(entry), status: statusText(next) }, fields);
+    if (line) steps.write(entry, line);
     touch(entry);
     onState?.(entry, before);
   }
 
-  function transition(entry: QueueEntry, next: QueueState, cause: string, detail?: string) {
+  function transition(entry: QueueEntry, next: QueueState, cause: string, detail?: string, line?: Line | null) {
     if (entry.state.kind === 'blocked' && next.kind !== 'blocked' && next.kind !== 'cancelled') return;
     if (entry.state.kind === 'paused' && entry.state.problem && next.kind !== 'blocked' && next.kind !== 'cancelled') return;
-    change(entry, next, cause, detail);
+    change(entry, next, cause, detail, false, line);
   }
 
   // Only an explicit user action releases this target. Shared downloads give no authorization.
@@ -430,19 +421,20 @@ export function createQueue(events: Events, persist: () => void, onState?: State
     }
   }
 
-  // A removed association is not a request for another download.
-  function invalidate(entry: QueueEntry, cause: string, detail?: string) {
+  // A removed association is not a request for another download. A null line is for a caller whose step says it.
+  function invalidate(entry: QueueEntry, cause: string, detail?: string, line?: null) {
     if (entry.state.kind === 'cancelled' || entry.state.kind === 'blocked') return;
     entry.completedAt = null;
-    change(entry, { kind: 'blocked', at: 'importing', problem: { code: 'file_unmapped', ...(detail ? { detail } : {}) } }, cause, detail, true);
+    const problem = { code: 'file_unmapped', ...(detail ? { detail } : {}) };
+    change(entry, { kind: 'blocked', at: 'importing', problem }, cause, detail, true, line === null ? null : steps.blocked(problem, 'importing'));
   }
 
-  // A fact that does not change the state, such as the client that accepted a torrent after the user cancelled it.
+  // A fact that does not change the state, such as the client that accepted a torrent after the user cancelled it. The
+  // history keeps it.
   function observe(entry: QueueEntry, cause: string, detail?: string) {
     const now = Date.now();
     entry.history.push({ at: now, state: clone(entry.state), stage: phaseOf(entry.state), attempt: entry.attempt, cause, ...(detail ? { detail } : {}) });
     if (entry.history.length > MAX_HISTORY) entry.history.splice(0, entry.history.length - MAX_HISTORY);
-    catalog.info('observed', cause, { ...itemFields(entry), status: statusText(entry.state) }, detail ? { detail } : {});
     touch(entry);
   }
 
@@ -454,11 +446,12 @@ export function createQueue(events: Events, persist: () => void, onState?: State
     transition(entry, { kind: 'waiting', outcome }, cause, detail);
   }
 
-  // A problem stops the target at the phase where it was found.
-  function block(entry: QueueEntry, problem: Problem, cause: string, detail?: string) {
+  // A problem stops the target at the phase where it was found. The user must act, so the log always says it. A caller
+  // can give a line with more detail, or null when the target said this problem already.
+  function block(entry: QueueEntry, problem: Problem, cause: string, detail?: string, line?: Line | null) {
     const at = phaseOf(entry.state);
     if (at === 'available') return;
-    transition(entry, { kind: 'blocked', at, problem }, cause, detail);
+    transition(entry, { kind: 'blocked', at, problem }, cause, detail, line === undefined ? steps.blocked(problem, at) : line);
   }
 
   // Observations alone cannot release a target. User actions use resolve().
@@ -494,24 +487,17 @@ export function createQueue(events: Events, persist: () => void, onState?: State
     delete entry.retryDownload;
     delete entry.lastIndexerSearch;
     delete entry.emptyRoundIndexers;
+    delete entry.searchDigest;
+    entry.trigger = reason;
     entry.attempt++;
     entry.attempts.push({ n: entry.attempt, startedAt: Date.now(), endedAt: null, reason, release: null, outcome: 'running' });
     if (entry.attempts.length > MAX_ATTEMPTS_KEPT) entry.attempts.shift();
-    // The line names the target, so the reason of the try stays in the fields.
-    const title = db.data.titles[entry.titleKey];
-    const name = !title
-      ? entry.titleKey
-      : entry.season === null
-        ? `${title.meta.title}${title.meta.year ? ` (${title.meta.year})` : ''}`
-        : `${title.meta.title} S${pad(entry.season)}E${pad(entry.number!)}`;
-    catalog.info('started', `Attempt ${entry.attempt} to find "${name}"`, itemFields(entry), { reason });
   }
 
   function endAttempt(entry: QueueEntry, outcome: Attempt['outcome'], detail?: string) {
     const attempt = entry.attempts.at(-1);
     if (attempt?.outcome !== 'running') return;
     Object.assign(attempt, { outcome, endedAt: Date.now(), ...(detail ? { detail } : {}) });
-    catalog.info('attempt_ended', `Attempt ${entry.attempt} ended: ${outcome}${detail ? ` (${detail})` : ''}`, itemFields(entry), { outcome, ...(detail ? { detail } : {}) });
   }
 
   // The file that an imported target gave keeps the torrent of its entry, so a removal can delete that torrent later.

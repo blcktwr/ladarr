@@ -1,12 +1,12 @@
 import type { LogEntry } from '@ladarr/shared/types';
-import { appendFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { Request, RequestHandler, Response } from 'express';
 import pino from 'pino';
 import { createStream, type RotatingFileStream } from 'rotating-file-stream';
 import { db } from './db.ts';
-import { outboundRequests } from './outbound.ts';
+import { outboundRequests, takeOutboundRequests } from './outbound.ts';
 import type { Db, ItemFields, Level, LogFilter, QueueItem } from '../types.ts';
 
 const SECRET_KEY = /pass|secret|token|api[-_]?key|authorization|cookie/i;
@@ -73,7 +73,7 @@ export function redact(value: unknown, depth = 0): unknown {
 // The app entries and the requests have a file each: a request carries a body, and a few of them would push the entries
 // of the app out of the file.
 // Each log keeps the current file and one older file. Each file passes maxBytes by one entry at most.
-// A target in the queue has a file of its own, so the rotation of the app log does not cut the history of the target.
+// Each item has a file of its own, so the rotation of the app log does not cut the history of the item.
 const silent = () => pino({ level: 'silent' });
 let logger = silent();
 let trafficLogger = silent();
@@ -81,18 +81,28 @@ let streams: RotatingFileStream[] = [];
 let files = { logs: '', requests: '' };
 
 let itemsDir = '';
-let inQueue: (itemId: string) => boolean = () => false;
-// The moment when the current record of an item began. A line before it belongs to an older record of the same ID.
-let startedAt: (itemId: string) => number = () => 0;
-// A title is not a target of the queue, so its own lines stay in the app log until a target of the title enters the
-// queue. From then on, its file joins the lines of the title and of its targets.
-let isTitleKey: (itemId: string) => boolean = () => false;
 
-// A target file holds the same line as the app log. The path is the ID of the target with a safe name.
-const itemFile = (itemId: string) => join(itemsDir, `${itemId.replace(/[^A-Za-z0-9]+/g, '_')}.log`);
+// A file of one item keeps this much. A file that passes it drops its oldest lines down to a part of the limit, so the
+// next lines do not rewrite it again at once.
+const ITEM_BYTES = 512 * 1024;
+const ITEM_KEPT_BYTES = ITEM_BYTES * 0.75;
 
-// Takes the line from the app log and writes it to the file of its target when the target is in the queue. A line of a
-// target also goes to the file of its title, so the page reads the whole log of a series in one place.
+// The file of an item holds the same line as the app log. The path is the ID of the item with a safe name.
+const itemName = (itemId: string) => itemId.replace(/[^A-Za-z0-9]+/g, '_');
+const itemFile = (itemId: string) => join(itemsDir, `${itemName(itemId)}.log`);
+
+// Removes the oldest full lines of a file that passed its limit. The newest line stays.
+function trim(file: string) {
+  if (statSync(file).size <= ITEM_BYTES) return;
+  const data = readFileSync(file);
+  const newest = data.lastIndexOf(10, data.length - 2) + 1;
+  const start = Math.min(data.indexOf(10, data.length - ITEM_KEPT_BYTES - 1) + 1, newest);
+  writeFileSync(`${file}.tmp`, data.subarray(start));
+  renameSync(`${file}.tmp`, file);
+}
+
+// Takes a line of an item from the app log and writes it to the file of the item. A line of a target also goes to the
+// file of its title, so the page reads the whole log of a series in one place.
 const keepItemLine = (line: string) => {
   if (!itemsDir || !line.includes('"type":"catalog"')) return;
   let entry: { type?: unknown; itemId?: unknown; titleKey?: unknown };
@@ -101,11 +111,12 @@ const keepItemLine = (line: string) => {
   } catch {
     return;
   }
-  if (entry.type !== 'catalog' || typeof entry.itemId !== 'string' || !inQueue(entry.itemId)) return;
+  if (entry.type !== 'catalog' || typeof entry.itemId !== 'string') return;
   const append = (id: string) => {
     try {
       mkdirSync(itemsDir, { recursive: true });
       appendFileSync(itemFile(id), line);
+      trim(itemFile(id));
     } catch {
       /* The app log still has the line. */
     }
@@ -147,9 +158,6 @@ export function logToFile(file: string, maxBytes = 1_000_000) {
   mkdirSync(dirname(file), { recursive: true });
   files = { logs: file, requests: join(dirname(file), 'requests.log') };
   itemsDir = join(dirname(file), 'items');
-  inQueue = () => false;
-  startedAt = () => 0;
-  isTitleKey = () => false;
   const open = (name: string) => createStream(basename(name), { path: dirname(name), size: `${maxBytes}B`, rotate: 1 });
   streams = [open(files.logs), open(files.requests)];
   const app = streams[0]!;
@@ -162,40 +170,24 @@ export function logToFile(file: string, maxBytes = 1_000_000) {
   trafficLogger = makeLogger(dropLevel(streams[1]!));
 }
 
-export function configureItemLogs() {
-  inQueue = (itemId) => {
-    const entry = db.data.queue[itemId];
-    if (entry) return entry.state.kind !== 'available';
-    // A title is not a target, but the targets of the title keep its file, with their lines and the lines of the title.
-    return Object.values(db.data.queue).some((other) => other.titleKey === itemId && other.state.kind !== 'available');
-  };
-  // A target begins when its entry enters the queue. A title begins when the person adds it.
-  startedAt = (itemId) => db.data.queue[itemId]?.createdAt ?? db.data.titles[itemId]?.addedAt ?? 0;
-  isTitleKey = (itemId) => Object.hasOwn(db.data.titles, itemId);
-  forgetItemLogsOutsideQueue();
-}
-
-// Removes the file of one target. A target that left the queue has no log any more.
+// Removes the file of one item. Only the removal of the item by the user calls it.
 export function deleteItemLog(itemId: string) {
   if (!itemsDir) return;
   try {
     rmSync(itemFile(itemId), { force: true });
   } catch {
-    /* A file that cannot be removed stays for the next try. */
+    /* A file that cannot be removed stays. */
   }
 }
 
-// Removes the files that no target in the queue owns. A deletion removes its files at once, and this sweep clears what
-// an older version left behind.
-function forgetItemLogsOutsideQueue() {
+// Removes the files of all items whose ID starts with this text. An episode can have a file and no queue entry.
+export function deleteItemLogs(prefix: string) {
   if (!itemsDir) return;
-  // The keys are the targets in the queue and the titles of those targets. A title file holds the lines of its targets.
-  const ids = new Set([...Object.keys(db.data.queue), ...Object.values(db.data.queue).map((entry) => entry.titleKey)]);
-  const keep = new Set([...ids].filter((id) => inQueue(id)).map((id) => basename(itemFile(id))));
+  const start = itemName(prefix);
   try {
-    for (const name of readdirSync(itemsDir)) if (!keep.has(name)) rmSync(join(itemsDir, name), { force: true });
+    for (const name of readdirSync(itemsDir)) if (name.startsWith(start)) rmSync(join(itemsDir, name), { force: true });
   } catch {
-    /* A folder that cannot be read stays for the next try. */
+    /* A file that cannot be removed stays. */
   }
 }
 
@@ -208,18 +200,19 @@ export function closeLog(): Promise<void> {
   return Promise.all(open.map((stream) => new Promise<void>((resolve) => stream.end(resolve)))).then(() => undefined);
 }
 
-// A line of a piece of work links the requests that the work sent. A line that already holds its own requests keeps
-// only them, so it does not grow with the requests of the earlier lines of the same work.
+// A line of a piece of work links the requests that the work sent. A line of an item links only the requests that came
+// after the previous line of an item. A line that already holds its own requests keeps only them.
 function linkedRequests(fields: Record<string, unknown>) {
+  const made = fields.type === 'catalog' ? takeOutboundRequests() : outboundRequests();
   if (Array.isArray(fields.requests)) return {};
-  const made = outboundRequests();
   return made.length ? { requests: made } : {};
 }
 
 function write(level: Level, message: string, fields: Record<string, unknown> = {}, target: 'logs' | 'requests' = 'logs') {
   // The fields are redacted first: a cut JSON body would not parse, and its keys would leak.
   const loggerOf = target === 'requests' ? trafficLogger : logger;
-  const entry = target === 'logs' ? { type: 'system', ...fields, ...linkedRequests(fields) } : fields;
+  const named = { type: 'system', ...fields };
+  const entry = target === 'logs' ? { ...named, ...linkedRequests(named) } : fields;
   loggerOf[level](truncate(redact(entry)) as object, redact(message) as string);
 }
 
@@ -335,7 +328,6 @@ export function inbound({ quiet = [], seerrPaths = [] }: { quiet?: string[]; see
 const matches = (entry: LogEntry, filter: LogFilter) =>
   (!filter.type || (entry.type ?? 'system') === filter.type) &&
   (!filter.itemId || entry.itemId === filter.itemId) &&
-  (!filter.titleKey || entry.titleKey === filter.titleKey) &&
   (!filter.itemType || entry.itemType === filter.itemType) &&
   (!filter.requestId || entry.requestId === filter.requestId);
 
@@ -351,22 +343,15 @@ const parseLines = (text: string): LogEntry[] =>
       }
     });
 
-// The file of a target holds its whole log, so the limit does not cut it. Null means that the target has no file, and
-// the app log answers for it.
-async function readItemFile(itemId: string): Promise<LogEntry[] | null> {
-  if (!itemsDir) return null;
-  const text = await readFile(itemFile(itemId), 'utf8').catch(() => null);
-  return text === null ? null : parseLines(text);
+// The file of an item holds its whole log, so the limit does not cut it. The file of a title also holds the lines of
+// its targets.
+async function readItemLog(itemId: string, filter: LogFilter): Promise<LogEntry[]> {
+  if (!itemsDir) return [];
+  const text = await readFile(itemFile(itemId), 'utf8').catch(() => '');
+  return parseLines(text).filter((entry) => matches(entry, { ...filter, itemId: undefined }));
 }
 
-async function readItemLog(itemId: string, filter: LogFilter): Promise<LogEntry[] | null> {
-  const entries = await readItemFile(itemId);
-  if (entries === null) return null;
-  const since = startedAt(itemId);
-  return entries.filter((entry) => matches(entry, filter) && (!since || Date.parse(entry.time) >= since));
-}
-
-async function readAppLog(limit: number, filter: LogFilter, since: number): Promise<LogEntry[]> {
+async function readAppLog(limit: number, filter: LogFilter): Promise<LogEntry[]> {
   const file = files[filter.kind ?? 'logs'];
   if (!file) return [];
   const entries: LogEntry[] = [];
@@ -374,36 +359,10 @@ async function readAppLog(limit: number, filter: LogFilter, since: number): Prom
     const text = await readFile(name, 'utf8').catch(() => '');
     entries.push(...parseLines(text));
   }
-  return entries.filter((entry) => matches(entry, filter) && (!since || Date.parse(entry.time) >= since)).slice(-limit);
-}
-
-// The key of a line, so a line that the app log and a file hold both shows once.
-const lineKey = (entry: LogEntry) => `${entry.time}|${entry.level}|${entry.event ?? ''}|${entry.itemId ?? ''}|${entry.message}`;
-
-// The log of a title joins its file, which holds the lines of the title and of its targets, with the older lines of the
-// app log, which hold the waits before the first target of the title existed.
-async function readTitleLog(limit: number, filter: LogFilter): Promise<LogEntry[]> {
-  const titleKey = filter.itemId!;
-  const since = startedAt(titleKey);
-  const app = await readAppLog(limit, { ...filter, itemId: undefined, titleKey }, since);
-  const file = (await readItemFile(titleKey))?.filter((entry) => matches(entry, { ...filter, itemId: undefined }) && (!since || Date.parse(entry.time) >= since)) ?? [];
-  const seen = new Set<string>();
-  const entries: LogEntry[] = [];
-  for (const entry of [...app, ...file]) {
-    const key = lineKey(entry);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    entries.push(entry);
-  }
-  return entries.sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+  return entries.filter((entry) => matches(entry, filter)).slice(-limit);
 }
 
 export async function recentLogs(limit: number, filter: LogFilter = {}): Promise<LogEntry[]> {
-  if (filter.itemId && (filter.kind ?? 'logs') === 'logs') {
-    if (isTitleKey(filter.itemId)) return readTitleLog(limit, filter);
-    const own = await readItemLog(filter.itemId, filter);
-    if (own) return own;
-  }
-  const since = filter.itemId ? startedAt(filter.itemId) : 0;
-  return readAppLog(limit, filter, since);
+  if (filter.itemId && (filter.kind ?? 'logs') === 'logs') return readItemLog(filter.itemId, filter);
+  return readAppLog(limit, filter);
 }

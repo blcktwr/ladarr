@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { db } from '../../core/db.ts';
 import { JobError } from '../../core/jobs.ts';
-import { catalog, itemFields } from '../../core/log.ts';
 import { inspectCoverage } from '../coverage.ts';
 import { ClientError } from '../downloads/qbittorrent.ts';
 import { forgetSource, getItem, isActive, phaseOfEntry } from '../downloads/queue.ts';
+import * as steps from '../downloads/steps.ts';
 import { hasFreeSlot } from '../downloads/slots.ts';
 import { findUpload, uploadHash, uploadInUse, uploadOwner } from '../downloads/upload.ts';
 import { matchMovie } from './match.ts';
@@ -153,9 +153,8 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
         }
         if (external) entry.release.external = true;
       }
-      if (external) catalog.warn('download_exists', `The torrent is already in ${connection.config.name} and belongs to the user`, itemFields(entry), { client: connection.config.name, hash: found.hash, name: found.name });
-      else catalog.info('download_added', `${connection.config.name} added "${found.name}"`, itemFields(entry), { client: connection.config.name, hash: found.hash, name: found.name });
       queue.enter(entry, found.complete ? 'importing' : 'downloading', external ? 'torrent is in the client already' : 'client accepted', found.name);
+      steps.write(entry, steps.downloadAccepted(connection.config.name, { complete: found.complete, external }, { client: connection.config.name, hash: found.hash, name: found.name }));
       if (!uploadHash(entry)) forgetSource(entry);
     }
     // The download is in the client already, so the import checks it now.
@@ -175,6 +174,7 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
     if (!current() || !targets().length) return;
     const connection = torrent.status === 'uncertain' && torrent.clientId ? clients.get(torrent.clientId) : clients.next();
     if (!connection) {
+      steps.writeAll(targets(), steps.wait.noClient());
       queue.holdClient(item, true);
       wait();
       return;
@@ -183,6 +183,7 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
     const stopped = () => {
       if (signal.aborted || db.data.queuePaused || !current() || !targets().length) return true;
       if (clients.get(connection.id) === connection) return false;
+      if (!clients.next()) steps.writeAll(targets(), steps.wait.noClient());
       queue.holdClient(item, !clients.next());
       wait();
       return true;
@@ -258,7 +259,7 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
     if (sourceHash !== hash) return stop('invalid_torrent', 'the saved torrent does not match the selection');
 
     if (!files && 'magnet' in source) {
-      files = await connection.api.metadataFiles(source.magnet, hash, signal);
+      files = await connection.api.metadataFiles(source.magnet, hash, signal, () => steps.writeAll(targets(), steps.wait.magnet('send', connection.config.name)));
       if (stopped()) return;
       torrent.manifest = files;
     }
@@ -275,6 +276,7 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
     if (!canSubmit(item, torrent)) return;
 
     if (!hasFreeSlot(clients, connection.id, new Set(entries.map(({ id }) => id)))) {
+      steps.writeAll(entries, steps.wait.noSlot(connection.config.name));
       wait();
       return;
     }
@@ -283,11 +285,6 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
     torrent.status = 'uncertain';
     torrent.clientId = connection.id;
     torrent.addTag = addTag;
-    for (const entry of entries) {
-      catalog.info('download_started', `Sending "${torrent.release.title}" to ${connection.config.name}`, itemFields(entry), {
-        client: connection.config.name, hash, release: torrent.release.title, kind: torrent.release.kind, sizeBytes: torrent.release.sizeBytes,
-      });
-    }
     const reset = (state = previous) => {
       if (getItem(item.id) !== item || item.selected[hash] !== torrent) return;
       Object.assign(torrent, state);
@@ -348,6 +345,7 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
       return adopt(entries, download.handle, download.torrent, !uploadOwner(leader.titleKey, hash, download.handle.id));
     }
     if (!connection || clients.get(connection.id) !== connection) {
+      if (!clients.next()) steps.writeAll(entries, steps.wait.noClient());
       enqueue({ type: 'queue.send', payload: { entryIds: entries.map(({ id }) => id), uploadHash: hash }, dedupeKey: `send-wait:upload:${hash}` });
       return;
     }
@@ -356,6 +354,7 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
     const source = { torrent: Buffer.from(saved, 'base64') };
     const own = new Set(entries.map((entry) => entry.id));
     if (!hasFreeSlot(clients, connection.id, own)) {
+      steps.writeAll(entries, steps.wait.noSlot(connection.config.name));
       enqueue({
         type: 'queue.send',
         payload: { entryIds: entries.map((entry) => entry.id), uploadHash: hash },
@@ -374,15 +373,6 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
     }
     const sentCurrent = snapshot(entries);
     try {
-      for (const entry of entries) {
-        catalog.info('download_started', `Sending "${ref.title}" to ${connection.config.name}`, itemFields(entry), {
-          client: connection.config.name,
-          hash,
-          release: ref.title,
-          kind: ref.kind,
-          sizeBytes: ref.sizeBytes,
-        });
-      }
       await connection.api.add(source, ref.seed);
     } catch (error) {
       entries = sentCurrent();

@@ -203,7 +203,7 @@ export function sonarrRoutes(deps: CompatDeps) {
       const seasons = readSeasons(body.seasons, found.meta.seasons);
       if (typeof seasons === 'string') return refuse(res, [['seasons', seasons]]);
       const { preset, root, monitored } = placement as Exclude<typeof placement, { errors: unknown }>;
-      ({ title } = await addTitle({ tmdb: deps.tmdb, enqueue: deps.enqueue }, { mediaType: 'tv', tmdbId: found.meta.tmdbId, mode: monitored ? 'all' : 'paused', seriesType: seriesType as 'standard' | 'anime', preset, rootId: root.id }));
+      ({ title } = await addTitle({ tmdb: deps.tmdb, enqueue: deps.enqueue }, { mediaType: 'tv', tmdbId: found.meta.tmdbId, mode: monitored ? 'all' : 'paused', seriesType: seriesType as 'standard' | 'anime', preset, rootId: root.id, source: 'the Sonarr API' }));
       applySeasons(title, seasons);
       if ((options as { search: boolean }).search && monitored) deps.enqueue({ type: 'queue.initial', payload: { key: title.key }, dedupeKey: `initial:${title.key}` });
     } catch (error) {

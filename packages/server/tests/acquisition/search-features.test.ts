@@ -302,7 +302,7 @@ describe('the languages of the indexers', () => {
 });
 
 describe('the log of a series', () => {
-  it('writes a final series line when every target of the run ends', async () => {
+  it('ends the search in each episode, with no summary line of the series', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ladarr-series-log-'));
     logToFile(join(dir, 'ladarr.log'));
     try {
@@ -314,9 +314,9 @@ describe('the log of a series', () => {
       await until(() => entries.every((entry) => branchOf(entry) === 'waiting'));
       await closeLog();
 
-      const last = (await recentLogs(100, { itemId: series.key, itemType: 'tv' })).at(-1);
-      expect(last).toMatchObject({ event: 'finished', target: 'Series', scope: 'series', targets: 2, accepted: 0, waiting: 2 });
-      expect(last?.message).toContain('Series search finished');
+      const lines = await recentLogs(100, { itemId: series.key, itemType: 'tv' });
+      expect(lines.filter((line) => line.event === 'search_ended').map((line) => line.itemId).sort()).toEqual(entries.map((entry) => entry.id));
+      expect(lines.filter((line) => line.itemId === series.key)).toEqual([]);
     } finally {
       await closeLog();
       rmSync(dir, { recursive: true, force: true });

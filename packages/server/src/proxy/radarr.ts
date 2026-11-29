@@ -90,7 +90,7 @@ export function radarrRoutes(deps: CompatDeps) {
 
     let title: Title;
     try {
-      ({ title } = await addTitle({ tmdb: deps.tmdb, enqueue: deps.enqueue }, { mediaType: 'movie', tmdbId: tmdbId as number, mode: monitored ? 'all' : 'paused', seriesType: 'standard', preset, rootId: root.id }));
+      ({ title } = await addTitle({ tmdb: deps.tmdb, enqueue: deps.enqueue }, { mediaType: 'movie', tmdbId: tmdbId as number, mode: monitored ? 'all' : 'paused', seriesType: 'standard', preset, rootId: root.id, source: 'the Radarr API' }));
     } catch (error) {
       if (error instanceof AddError) return refuse(res, [['tmdbId', 'This movie has already been added.']]);
       if (error instanceof TmdbError && error.code === 'not_found') return refuse(res, [['tmdbId', 'TMDB has no movie with this ID.']]);

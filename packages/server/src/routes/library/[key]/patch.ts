@@ -64,7 +64,7 @@ export function libraryTitleUpdate({ events, enqueue, finder }: PatchDeps): Requ
       Object.assign(title, next);
       // The queue items follow the map before the search of the moved episodes starts.
       if (next.numbering) finder?.regroup(title, previous);
-      if (search?.size) finder?.requestSearch(title.key, { fresh: true, manual: true, remapped: true, only: search });
+      if (search?.size) finder?.requestSearch(title.key, { reason: 'episode map changed', fresh: true, manual: true, remapped: true, only: search });
       // A resume checks the folder, the client, and the queue, and starts the search for the old missing targets. The
       // search of a title that the user paused has never run for them.
       if (wasPaused && !title.paused) requestVerification(enqueue, title.key, {});

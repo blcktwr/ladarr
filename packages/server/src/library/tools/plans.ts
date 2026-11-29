@@ -13,6 +13,7 @@ import { normalizeNumbering, releasePoint } from '@ladarr/shared/numbering';
 import { refreshJob } from '../metadata.ts';
 import { log } from '../../core/log.ts';
 import { isActive } from '../downloads/queue.ts';
+import * as steps from '../downloads/steps.ts';
 import { checkRoot } from '../roots.ts';
 import type { Db, Failure, PlansDeps, Stored, Title } from '../../types.ts';
 
@@ -237,8 +238,11 @@ export function libraryPlansRouter({ tmdb, events, enqueue, queue, cancelJob, cl
     }
     // No await from here to the end of this function, so the records change in one step.
     const current = db.data.titles[key];
-    if (current) for (const id of retired) forgetFile(current, id);
-    else for (const id of retired) delete db.data.files[id];
+    if (current) for (const id of retired) {
+      const file = db.data.files[id];
+      if (file) steps.writeFile(current, file.episodes, steps.byUser.deletedFile(file.path));
+      forgetFile(current, id);
+    } else for (const id of retired) delete db.data.files[id];
     log.info('library files deleted', { key, deleted: retired.length, failed });
     return failed;
   }

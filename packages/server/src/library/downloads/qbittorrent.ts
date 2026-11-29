@@ -265,7 +265,7 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
       return raw.map((file) => ({ name: str(file.name), sizeBytes: num(file.size), progress: num(file.progress) }));
     },
 
-    async metadataFiles(magnet: string, hash: string, signal: AbortSignal): Promise<string[]> {
+    async metadataFiles(magnet: string, hash: string, signal: AbortSignal, onPending?: () => void): Promise<string[]> {
       const end = Date.now() + 60_000;
       do {
         signal.throwIfAborted();
@@ -277,6 +277,7 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
           return data.info.files.map((file: { path?: unknown }) => str(file?.path));
         }
         if (res.status !== 202) return [];
+        onPending?.();
         await delay(1_000, undefined, { signal });
       } while (Date.now() < end);
       return [];

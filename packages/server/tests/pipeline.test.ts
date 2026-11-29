@@ -814,35 +814,15 @@ describe('item logs', () => {
       await until(() => stageOf(entry!) === 'available');
       await closeLog();
       const lines = await recentLogs(200, { itemId: entry!.id, itemType: 'movie' });
-      const events = lines.map((line) => line.event);
-      expect(events).toEqual(
-        expect.arrayContaining([
-          'queued',
-          'started',
-          'moved',
-          'search',
-          'release_chosen',
-          'download_started',
-          'download_added',
-          'download_completed',
-          'import_started',
-          'import_planned',
-          'import_staged',
-          'import_published',
-          'import_committed',
-          'import_retired',
-          'import_completed',
-        ]),
-      );
+      expect(lines.map((line) => line.event)).toEqual(['search_started', 'search', 'release_chosen', 'download_started', 'download_completed', 'import_completed']);
       expect(lines.every((line) => line.type === 'catalog' && line.itemId === entry!.id && line.itemType === 'movie')).toBe(true);
       const chosen = lines.find((line) => line.event === 'release_chosen');
       expect(chosen).toMatchObject({ type: 'catalog', title: film.meta.title, target: 'Movie' });
-      const attempt = lines.find((line) => line.event === 'started');
-      expect(attempt?.message).toBe('Attempt 1 to find "Movie Name (2019)"');
-      const indexed = lines.find((line) => line.event === 'search' && line.message.startsWith('Indexer returned')) as { message?: string; requestId?: unknown } | undefined;
-      expect(indexed?.message).toBe('Indexer returned 1 release for "Movie Name"');
-      expect(typeof indexed?.requestId).toBe('string');
-      const requests = await recentLogs(200, { kind: 'requests', requestId: indexed!.requestId as string });
+      const indexed = lines.find((line) => line.event === 'search');
+      expect(indexed?.message).toBe('Tracker returned 1 release for "Movie Name". Accepted: 1.');
+      const [{ requestId }] = indexed!.requests as [{ requestId: string }];
+      expect(typeof requestId).toBe('string');
+      const requests = await recentLogs(200, { kind: 'requests', requestId });
       expect(requests.some((entry) => entry.message === 'outbound request')).toBe(true);
     } finally {
       await closeLog();
@@ -866,10 +846,10 @@ describe('item logs', () => {
       await until(() => !Object.values(pipe!.db.data.jobs).some((job) => job.type === 'queue.search'));
       await closeLog();
       const lines = await recentLogs(200, { itemId: entry!.id, itemType: 'movie' });
-      const finished = lines.find((line) => line.event === 'finished');
-      expect(finished).toMatchObject({ type: 'catalog' });
-      expect((finished as { message: string }).message).toBe('No release selected: 2 releases, all rejected');
-      const fields = finished as unknown as {
+      const stop = lines.find((line) => line.event === 'blocked');
+      expect(stop).toMatchObject({ type: 'catalog', level: 'error', code: 'all_rejected' });
+      expect(stop!.message).toBe('Stopped: ladarr accepted no release. Select a release, or try again.');
+      const fields = stop as unknown as {
         result: string;
         profiles: { name: string; qualities: string[] }[];
         reasons: { code: string; text: string; count: number }[];
@@ -900,12 +880,11 @@ describe('item logs', () => {
       pipe.db.data.titles[film.key] = film;
       pipe.tracker.state.items = [{ title: 'Movie.Name.2019.1080p.BluRay-GRP', size: 100 * 120 * MIB }];
       const [entry] = pipe.finder.requestSearch(film.key);
-      await until(() => entry!.history.some((event) => event.cause === 'send will be tried again'));
-    expect(itemFor(entry!)?.state.kind).toBe('fetching');
+      await expect.poll(async () => (await recentLogs(200, { itemId: entry!.id })).map((line) => line.event), { timeout: 4_000 }).toContain('retry');
+      expect(itemFor(entry!)?.state.kind).toBe('fetching');
       expect(reasonOfEntry(entry!)).toBeNull();
       await closeLog();
       const entries = await recentLogs(200, { itemId: entry!.id, itemType: 'movie' });
-      expect(entries.map((line) => line.event)).toContain('download_failed');
       expect(entries.every((line) => line.type === 'catalog' && line.itemId === entry!.id && line.itemType === 'movie')).toBe(true);
     } finally {
       await closeLog();

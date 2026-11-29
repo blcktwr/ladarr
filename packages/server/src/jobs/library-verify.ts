@@ -2,6 +2,7 @@ import { db } from '../core/db.ts';
 import { JobError } from '../core/jobs.ts';
 import { withTitleLock } from '../core/title-lock.ts';
 import { attachTorrent } from '../library/downloads/attach.ts';
+import * as steps from '../library/downloads/steps.ts';
 import { ClientError } from '../library/downloads/qbittorrent.ts';
 import { isActive } from '../library/downloads/queue.ts';
 import { isMonitored } from '../library/library.ts';
@@ -114,14 +115,14 @@ export function libraryVerifyHandler({ queue, clients, finder, events, enqueue }
     // that the library already has.
     for (const entry of Object.values(db.data.queue)) {
       if (entry.titleKey !== key || !isActive(entry) || entry.state.kind === 'blocked' || entry.state.kind === 'paused') continue;
-      const hasFile =
-        title.mediaType === 'movie'
-          ? present(title.fileId)
-          : present(title.episodes.find((episode) => episode.season === entry.season && episode.number === entry.number)?.fileId ?? null);
-      if (!hasFile) continue;
+      const fileId = title.mediaType === 'movie'
+        ? title.fileId
+        : (title.episodes.find((episode) => episode.season === entry.season && episode.number === entry.number)?.fileId ?? null);
+      if (!present(fileId)) continue;
       queue.enter(entry, 'importing', 'validate the library association');
       queue.endAttempt(entry, 'imported', 'the file is in the library');
       queue.complete(entry, 'file is in the library');
+      steps.write(entry, steps.inLibrary(db.data.files[fileId!]!.path));
     }
 
     // Search every target that is still missing, monitored, and aired. An attached torrent holds its target, so it

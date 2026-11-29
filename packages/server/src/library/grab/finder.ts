@@ -7,7 +7,7 @@ import { indexerName, indexersFor, notUsedReason, seedLimits } from './indexers.
 import { explainProfile } from './quality.ts';
 import { enqueue as enqueueJob, JobError, prioritize } from '../../core/jobs.ts';
 import { isMonitored, movieEligibleAt } from '../library.ts';
-import { catalog, itemFields, titleFields } from '../../core/log.ts';
+import * as steps from '../downloads/steps.ts';
 import { entryId, forgetSource, forgetUnusedSource, isActive, newTurn, phaseOfEntry, queueSeason, seasonHasCoverage, turnSeason } from '../downloads/queue.ts';
 import { createClients } from '../downloads/client-api.ts';
 import { importLocal } from '../imports/local.ts';
@@ -20,9 +20,9 @@ import { currentSelection, enqueueSelection, readySelection, reasonOf as grabRea
 import { requestIdFor } from '../../core/outbound.ts';
 import type { OutsideTitleLock } from '../../core/title-lock.ts';
 import { catalogPoint, catalogSeasons, normalizeNumbering, releasePoint, releaseSeasons } from '@ladarr/shared/numbering';
-import { needsOtherSeasons } from '@ladarr/shared/queue';
+import { needsOtherSeasons, type WorkPhase } from '@ladarr/shared/queue';
 import { DEFAULT_RELEASE_DAY_MINUTES } from '@ladarr/shared/indexers';
-import type { DecideContext, Decision, Episode, FinderDeps, Indexer, Job, Numbering, QueueEntry, QueueTorrent, QueueTurn, RawRelease, RejectedRelease, ReleaseRef, Scope, SearchPayload, SearchQuery, SearchState, Title, TitleName, Want } from '../../types.ts';
+import type { DecideContext, Decision, Episode, FinderDeps, Indexer, Job, Line, Numbering, QueueEntry, QueueTorrent, QueueTurn, RawRelease, RejectedRelease, ReleaseRef, Scope, SearchPayload, SearchQuery, SearchState, Title, TitleName, Want } from '../../types.ts';
 import type { IndexerApp } from '@ladarr/shared/enums';
 
 class StaleAcquisition extends Error {}
@@ -86,6 +86,11 @@ type Acquisition = SearchPayload & {
     checked: Record<string, { decision: Decision; entries: string[]; lacks?: string[]; matches?: Record<string, string> }>;
     packs: Record<string, string>;
     magnet?: { key: string; source: { magnet: string } };
+    // The lines of a scheduled round that can end like the round before, by target. They go to the log when it does not.
+    held?: Record<string, Line[]>;
+    // True when the round asked an indexer, and the targets that an answer gave releases to.
+    asked?: boolean;
+    returned?: Record<string, true>;
   };
 };
 const rawOf = (release: ReleaseRef): RawRelease => ({
@@ -276,6 +281,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
           queue.transitionItem(item, { kind: 'queued' });
         }
         queue.enter(entry, 'queued', reason);
+        entry.trigger = reason;
         return entry;
       }
       return queue.request(entry, reason) ? entry : undefined;
@@ -444,7 +450,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
   // Asks every usable indexer at the same time. Each one answers on its own: one failure does not stop the others.
   // `budget` counts the requests that go to an indexer, not the answers from the cache. A query that the budget stops
   // is incomplete, so the caller leaves its targets for the next run instead of ending them as an empty search.
-  async function queryAll(title: Title, scope: Scope, name: TitleName, entries: QueueEntry[], signal: AbortSignal, { fresh = false, round, quiet = false, budget, due, releaseDay = false }: { fresh?: boolean; round?: string; quiet?: boolean; budget?: { left: number }; due?: Indexer[]; releaseDay?: boolean } = {}) {
+  async function queryAll(title: Title, scope: Scope, name: TitleName, entries: QueueEntry[], signal: AbortSignal, { fresh = false, round, budget, due, releaseDay = false }: { fresh?: boolean; round?: string; budget?: { left: number }; due?: Indexer[]; releaseDay?: boolean } = {}) {
     const usable = usableIndexers(title);
     // An indexer with preferred languages receives only an alias in one of them. No languages means every name.
     const list = usable.filter((indexer) => {
@@ -453,12 +459,6 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       return name.languages.length === 0 || preferred.length === 0 || name.languages.some((language) => preferred.includes(language));
     });
     const nameOf = (indexer: Indexer) => indexer.push[app(title)]?.name ?? `indexer ${indexer.id}`;
-    // A query for a whole season covers the group, so it makes one line. A query for one episode makes a line in the log
-    // of that episode.
-    const note = (level: 'info' | 'warn', event: string, message: string, fields: Record<string, unknown>) => {
-      if (scope.kind === 'season') catalog[level](event, message, titleFields(title), { ...fields, season: scope.season, episodes: entries.length, covers: entries.map((entry) => entry.id), ...(name.alias ? { languages: name.languages } : {}) });
-      else for (const entry of entries) catalog[level](event, message, itemFields(entry), { ...fields, ...(name.alias ? { languages: name.languages } : {}) });
-    };
     const state: SearchState = entries[0]?.search ?? { at: now(), indexers: [], candidates: 0, accepted: 0, result: null, topRejections: [], nextAt: null, rejected: [] };
     const searches = entries.map((entry) => ({ entry, search: entry.search }));
     const report = (patch: (search: SearchState) => void) => {
@@ -480,16 +480,18 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     });
 
     const releases: RawRelease[] = [];
-    let answered = 0;
     let incomplete = false;
     const requests: { indexer: string; requestId: string | null; cached: boolean }[] = [];
+    // The answer of each indexer of the list, in its order: its name, or why it gave none.
+    const answers: ({ name: string } | { failure: [string, string] } | undefined)[] = [];
     await Promise.all(
-      list.map(async (indexer) => {
+      list.map(async (indexer, position) => {
         const set = (patch: Partial<SearchState['indexers'][number]>) => report((search) => Object.assign(search.indexers.find((item) => item.id === indexer.id)!, patch));
         if (!indexers.usable(indexer)) {
           const problem = indexer.health.error ?? 'the indexer is not usable';
           set({ state: 'skipped', error: problem });
-          return note('warn', 'search', `${nameOf(indexer)} skipped: ${problem}`, { indexer: nameOf(indexer), state: 'skipped', scope: scopeText(scope, name.value), error: problem });
+          answers[position] = { failure: [nameOf(indexer), steps.noAnswer(nameOf(indexer), problem)] };
+          return;
         }
         let requestId: string | null = null;
         try {
@@ -533,22 +535,23 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
             cache.set(key, { at: now(), releases: found, round });
             if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
           }
-          answered++;
+          answers[position] = { name: nameOf(indexer) };
           releases.push(...found);
           requests.push({ indexer: nameOf(indexer), requestId, cached });
           set({ state: 'done', count: found.length, error: undefined });
-          if (!quiet) note('info', 'search', `Indexer returned ${found.length} ${found.length === 1 ? 'release' : 'releases'} for ${scopeText(scope, name.value)}`, { indexer: nameOf(indexer), state: 'done', scope: scopeText(scope, name.value), count: found.length, ...(requestId ? { requestId } : {}) });
         } catch (error) {
           if (signal.aborted) throw error;
           const problem = error instanceof Error ? error.message : 'The indexer did not answer.';
           set({ state: 'failed', error: problem });
-          note('warn', 'search', `${nameOf(indexer)} failed: ${problem}`, { indexer: nameOf(indexer), state: 'failed', scope: scopeText(scope, name.value), error: problem, ...(requestId ? { requestId } : {}) });
+          answers[position] = { failure: [nameOf(indexer), steps.noAnswer(nameOf(indexer), problem)] };
         }
       }),
     );
     signal.throwIfAborted();
     const unique = new Map(releases.map((release) => [`${release.indexerId}:${release.guid}`, release]));
-    return { releases: [...unique.values()], answered, asked: list.length, incomplete, requests };
+    const answered = answers.flatMap((answer) => (answer && 'name' in answer ? [answer.name] : []));
+    const failures = answers.flatMap((answer) => (answer && 'failure' in answer ? [answer.failure] : []));
+    return { releases: [...unique.values()], answered: answered.length, indexers: answered, failures, asked: list.length, incomplete, requests };
   }
 
   // --- Search -----------------------------------------------------------------------------
@@ -649,7 +652,26 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         queue.enter(entry, kind, kind === 'searching' ? 'search started' : 'read torrent files');
       }
     };
-    if (item.state.kind === 'queued' || item.state.kind === 'waiting') phase('searching', missing());
+    // A scheduled round that can end like the round before keeps its lines until its result is known.
+    const kept = (work.held ??= {});
+    const flush = (entry: QueueEntry) => {
+      for (const line of kept[entry.id] ?? []) steps.write(entry, line);
+      delete kept[entry.id];
+    };
+    const say = (entry: QueueEntry, line: Line) => {
+      if (kept[entry.id] && ['search_started', 'search', 'waiting'].includes(line.event)) return void kept[entry.id]!.push(line);
+      flush(entry);
+      steps.write(entry, line);
+    };
+    if (item.state.kind === 'queued' || item.state.kind === 'waiting') {
+      for (const entry of missing()) {
+        const reason = entry.trigger;
+        delete entry.trigger;
+        if (reason === undefined && entry.searchDigest) kept[entry.id] = [];
+        say(entry, steps.searchStarted(reason));
+      }
+      phase('searching', missing());
+    }
     if (!manualIds) queue.updateItem(item, { search: searchState });
     for (const entry of members) entry.search = searchState;
     if (!resumed && !payload.upgrade) {
@@ -673,6 +695,9 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     const budget = payload.manual || payload.forced || payload.otherSeasons || title.mediaType === 'movie' ? undefined : { left: SEARCH_BUDGET };
     let incomplete = false;
     let unavailable = false;
+    // Why each indexer that gave no answer in this run gave none, and true when no indexer of a query was due.
+    const failures = new Map<string, string>();
+    let notDue = false;
     const usable = usableIndexers(title);
     const noIndexers = usable.length === 0;
     const releaseDates = new Map(members.map((entry) => [entry, releaseAt(title, entry)]));
@@ -691,7 +716,10 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     const ask = async (scope: Scope, group: QueueEntry[]) => {
       if (!group.length || !alive()) return [];
       const due = usable.filter((indexer) => group.some((entry) => dueFor.get(entry)!.includes(indexer)));
-      if (!noIndexers && !due.length) return [];
+      if (!noIndexers && !due.length) {
+        notDue = true;
+        return [];
+      }
       const namesToAsk = scope.kind === 'episode' && !payload.manual && !payload.otherSeasons ? (episodeName ? [episodeName] : [])
         : scope.kind === 'absolute' ? names.slice(0, 1) : names;
       const returned = (name: TitleName, releases: RawRelease[]) => {
@@ -710,34 +738,15 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
           break;
         }
         phase('searching', group.filter((entry) => !prepared(item, entry.id)));
-        const answer = await outside(() => queryAll(title, scope, name, group, signal, { fresh: payload.fresh, round: work.id, budget, quiet: scope.kind !== 'movie', due, releaseDay: releaseToday }));
+        const answer = await outside(() => queryAll(title, scope, name, group, signal, { fresh: payload.fresh, round: work.id, budget, due, releaseDay: releaseToday }));
         if (!alive()) return [];
         incomplete ||= answer.incomplete;
         if (!answer.incomplete && answer.asked > answer.answered) unavailable = true;
-        if (scope.kind !== 'movie') {
-          const kind = scope.kind === 'season' ? 'season' : 'episode';
-          const label = `Search ${name.alias ? 'alias' : kind} ${kind === 'season' ? `"${name.value}"` : scopeText(scope, name.value)}`;
-          const count = answer.releases.length;
-          const report = (group: QueueEntry[]) => {
-            const decisions = candidates(answer.releases, group).map(({ decision }) => decision);
-            const accepted = decisions.filter((decision) => decision.accepted).length;
-            const detail = `${count} ${count === 1 ? 'result' : 'results'} found, ${accepted} matched quality`;
-            return { detail, fields: {
-              source: kind, name: name.value, releases: count, accepted, season: scope.kind === 'absolute' ? group[0]!.season : scope.season,
-              requests: answer.requests, run: work.id, reasons: rejectionSummary(decisions),
-              ...(name.alias ? { languages: name.languages } : {}), ...(answer.incomplete ? { incomplete: true } : {}),
-            } };
-          };
-          if (kind === 'season') {
-            const { detail, fields } = report(group);
-            catalog.info('search', `${label}: ${detail}`, titleFields(title), fields);
-          }
-          for (const entry of group) {
-            const { detail, fields } = report([entry]);
-            const target = kind === 'season' ? ` for S${pad(entry.season!)}E${pad(entry.number!)}` : '';
-            catalog.info('search', `${label}${target}: ${detail}`, itemFields(entry), { ...fields, number: entry.number });
-          }
-        }
+        if (answer.asked) work.asked = true;
+        for (const [indexer, failure] of answer.failures) if (!failures.has(indexer)) failures.set(indexer, failure);
+        if (answer.releases.length) for (const entry of group) (work.returned ??= {})[entry.id] = true;
+        // A query that no indexer answered says nothing about releases. The line of the end or of the next try says why.
+        if (answer.answered) report(answer, scopeText(scope, name.value), name, group);
         if (answer.incomplete) break;
         if (answer.asked > 0 && answer.asked === answer.answered) {
           work.replies[key] = answer.releases;
@@ -803,6 +812,24 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       return result.sort((a, b) => compareDecisions(a.decision, b.decision));
     };
 
+    // One line for each target of a query, with the numbers of the releases that the target can take.
+    function report(answer: Awaited<ReturnType<typeof queryAll>>, scope: string, name: TitleName, group: QueueEntry[]) {
+      for (const entry of group) {
+        const own = candidates(answer.releases, [entry]).map(({ decision }) => decision)
+          .filter((decision) => title!.mediaType === 'movie' || decision.covers.some(({ season, number }) => season === entry.season && number === entry.number));
+        const rejected = own.filter((decision) => !decision.accepted);
+        const reasons = rejectionSummary(rejected);
+        const failed = answer.failures.map(([, failure]) => failure);
+        say(entry, steps.searched({
+          indexers: answer.indexers, scope, releases: answer.releases.length, accepted: own.length - rejected.length, reasons, failures: failed,
+          data: {
+            indexers: answer.indexers, scope, name: name.value, count: answer.releases.length, accepted: own.length - rejected.length, rejected: rejected.length,
+            reasons, requests: answer.requests, run: work.id, ...(name.alias ? { languages: name.languages } : {}), ...(answer.incomplete ? { incomplete: true } : {}),
+          },
+        }));
+      }
+    }
+
     function explain(decision: Decision, entry: QueueEntry, indexer?: string) {
       return explainDecision(decision, {
         profiles: profilesFor(ctx.quality, title!), indexer: indexer ?? db.data.indexers[decision.release.indexerId]?.push[app(title!)]?.name ?? 'Indexer',
@@ -827,9 +854,12 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         delete entry.retryDownload;
         const attempt = entry.attempts.at(-1);
         if (attempt) attempt.release = source.release.title;
-        catalog.info('release_chosen', `Chose "${release.title}" from ${release.indexerName}`, itemFields(entry), {
-          ...explain(decision, entry, release.indexerName), kind: release.kind, manual: release.manual, infoHash: hash, covers, profiles,
-        });
+        const explained = explain(decision, entry, release.indexerName);
+        const known = decision.parsed.source !== 'unknown' || decision.parsed.resolution !== null;
+        say(entry, steps.releaseChosen(
+          { release: release.title, indexer: release.indexerName, quality: known ? explained.quality : null, sizeBytes: release.sizeBytes, seeders: release.seeders },
+          { ...explained, kind: release.kind, manual: release.manual, infoHash: hash, covers, profiles },
+        ));
         queue.enter(entry, 'fetching', 'release verified', source.release.title);
       }
       if (data) db.data.torrents[source.hash] = data.toString('base64');
@@ -877,18 +907,25 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
               queue.get(entry.id) !== entry || !eligibleEntry(entry) || entry.attempt !== attempt ||
               entry.search !== search || entry.release !== release || entry.state !== state)) throw new StaleAcquisition();
         };
+        const waitForMagnet = (client: string | undefined) => {
+          for (const entry of evidenceTargets) {
+            flush(entry);
+            steps.write(entry, steps.wait.magnet('search', client));
+          }
+        };
         const saved = retained?.source && ('magnet' in retained.source ? { ...retained.source, files: retained.manifest }
           : db.data.torrents[retained.hash] ? { torrent: Buffer.from(db.data.torrents[retained.hash]!, 'base64') } : undefined);
         const downloaded = retained?.source && !saved
           ? { problem: 'invalid_torrent' }
           : await outside(() => readSource(ref, db.data.indexers[ref.indexerId], indexers, clients, signal,
-            work.magnet?.key === key ? work.magnet.source : saved || undefined)).catch((error: unknown) => {
+            work.magnet?.key === key ? work.magnet.source : saved || undefined, waitForMagnet)).catch((error: unknown) => {
             requireCurrent();
             const problem = grabReasonOf(error);
             const stop = final || (error instanceof JobError && error.kind === 'invalid_input');
             if (stop) queue.transitionItem(item, { kind: 'blocked', at: 'fetching', problem });
             for (const { entry } of current) {
               if (entry.state.kind !== 'fetching' || entry.release !== ref) continue;
+              flush(entry);
               if (stop) queue.block(entry, problem, 'torrent metadata read failed');
               else queue.observe(entry, 'retry torrent metadata read', problem.code);
             }
@@ -896,6 +933,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
           });
         requireCurrent();
         if ('waiting' in downloaded) {
+          waitForMagnet(undefined);
           work.magnet = { key, source: downloaded.waiting };
           holdingClient = true;
           queue.holdClient(item, true);
@@ -904,7 +942,14 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         }
         delete work.magnet;
         queue.holdClient(item, false);
-        const reject = (code: string, affected?: QueueEntry[]) => record({ ...decision, accepted: false, rejections: [code] }, affected);
+        // A release that ladarr rejects after it read the torrent has a line of its own.
+        const sayRejected = (code: string, affected: QueueEntry[]) => {
+          for (const entry of affected) say(entry, steps.releaseRejected(ref.title, ref.indexerName, code, { code, infoHash: ref.infoHash, release: ref.title }));
+        };
+        const reject = (code: string, affected: QueueEntry[] = evidenceTargets) => {
+          record({ ...decision, accepted: false, rejections: [code] }, affected);
+          sayRejected(code, affected);
+        };
         if ('problem' in downloaded) {
           reject(downloaded.problem);
           continue;
@@ -980,6 +1025,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         const verified = manifest ? decide(decision.release, want, ctx, { verified: manifest.episodes }) : decision;
         if (!verified.accepted) {
           record(verified);
+          sayRejected(verified.rejections[0]!, evidenceTargets);
           continue;
         }
         // A pack without every episode that still has no release is not a release for the season. Only the user can
@@ -1022,6 +1068,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     }
     if (payload.supplied) {
       const group = targets();
+      if (payload.supplied.length) for (const entry of group) (work.returned ??= {})[entry.id] = true;
       const ranked = candidates(payload.supplied, group);
       await inspect(ranked.filter(({ decision }) => decision.kind === 'pack'), group, 'supplied');
       if (!holdingClient) await inspect(ranked.filter(({ decision }) => decision.kind !== 'pack'), group);
@@ -1052,33 +1099,31 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         .filter(({ decision, entries }) => !decision.accepted && entries.some((id) => ids.has(id)));
     };
     const mapping = () => problems().some(({ decision }) => decision.rejections.includes('file_unmapped'));
-    const finished = (result?: string, entries: QueueEntry[] = []) => {
-      if (result) {
-        const profiles = profilesFor(ctx.quality, title).map(explainProfile);
-        for (const entry of entries) {
-          const decisions = Object.values(work.checked).filter(({ entries }) => entries.includes(entry.id)).map(({ decision }) => decision);
-          const rejections = decisions.filter((decision) => !decision.accepted).sort(compareRejected);
-          const candidates = rejections.slice(0, 8).map((decision) => explain(decision, entry));
-          const count = `${rejections.length} ${rejections.length === 1 ? 'release' : 'releases'}`;
-          const message = result === 'all_rejected' ? (rejections.length ? `No release selected: ${count}, all rejected` : 'No release selected')
-            : result === 'no_results' ? 'No release found' : result === 'no_indexers' ? 'No release found: no indexer to ask'
-              : result === 'indexers_failed' ? 'No release found: no indexer answered' : `No release selected: ${result}`;
-          catalog.info('finished', message, itemFields(entry), {
-            result, decisions: decisions.length, accepted: decisions.length - rejections.length, rejected: rejections.length,
-            reasons: rejectionSummary(rejections), candidates, shown: candidates.length, profiles, run: work.id,
-            nextSearchAt: searchState.nextAt === null ? null : new Date(searchState.nextAt).toISOString(),
-          });
-        }
+    // The facts of the result of the round for one target.
+    const resultOf = (entry: QueueEntry, result: string, nextAt: number | null) => {
+      const decisions = Object.values(work.checked).filter(({ entries }) => entries.includes(entry.id)).map(({ decision }) => decision);
+      const rejections = decisions.filter((decision) => !decision.accepted).sort(compareRejected);
+      const candidates = rejections.slice(0, 8).map((decision) => explain(decision, entry));
+      return {
+        result, decisions: decisions.length, accepted: decisions.length - rejections.length, rejected: rejections.length,
+        reasons: rejectionSummary(rejections), candidates, shown: candidates.length, profiles: profilesFor(ctx.quality, title).map(explainProfile), run: work.id,
+        nextSearchAt: nextAt === null ? null : new Date(nextAt).toISOString(),
+      };
+    };
+    // The line of a round that keeps its target waiting.
+    const endRound = (entry: QueueEntry, result: string, nextAt: number) => {
+      if (notDue && !work.asked) {
+        delete kept[entry.id];
+        return steps.write(entry, steps.searchEnded({ kind: 'not_due' }, nextAt, resultOf(entry, result, nextAt)));
       }
-      if (title.mediaType === 'movie') return;
-      const items = Object.values(db.data.queueItems).filter((other) => other.titleKey === title.key);
-      if (items.some((other) => other.state.kind === 'queued' || other.state.kind === 'searching')) return;
-      const active = items.flatMap((other) => other.entryIds.map(queue.get)).filter((entry): entry is QueueEntry => !!entry && isActive(entry));
-      const accepted = members.filter((entry) => prepared(item, entry.id)).length;
-      const waiting = active.filter((entry) => entry.state.kind === 'waiting').length;
-      catalog.info('finished', `Series search finished: ${active.length} targets, ${accepted} accepted`, titleFields(title), {
-        scope: 'series', targets: active.length, accepted, waiting, run: work.id,
-      });
+      const end: steps.SearchEnd = unavailable ? { kind: 'failed', failures: [...failures.values()] } : { kind: work.returned?.[entry.id] ? 'rejected' : 'none' };
+      const rejected = Object.values(work.checked).filter(({ decision, entries }) => !decision.accepted && entries.includes(entry.id));
+      const digest = JSON.stringify([end.kind, rejected.map(({ decision }) => releaseKey(decision.release)).sort()]);
+      if (kept[entry.id] && entry.searchDigest === digest) {
+        delete kept[entry.id];
+        steps.write(entry, steps.searchEnded({ kind: 'same' }, nextAt, { result, nextSearchAt: new Date(nextAt).toISOString() }));
+      } else say(entry, steps.searchEnded(end, nextAt, resultOf(entry, result, nextAt)));
+      entry.searchDigest = digest;
     };
     // True when a rejected pack does not hold a missing target that is past its release day.
     const refusedPack = () => {
@@ -1112,6 +1157,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       const nextAt = now() + SEARCH_CONTINUE_MS;
       Object.assign(searchState, { result: 'deferred', nextAt });
       queue.updateItem(item, { search: searchState });
+      for (const entry of missing()) say(entry, steps.wait.budget());
       enqueueSearch(payload, { runAt: nextAt, afterRun: true });
       return;
     }
@@ -1137,10 +1183,9 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       queue.updateItem(item, { candidate: null, selected, search: searchState });
       for (const { hash } of pending) forgetUnusedSource(hash);
       sendPrepared(item);
-      finished();
       return;
     }
-    if (unavailable && !final && !payload.forced && left.length) throw new JobError('outage', 'An indexer did not answer.');
+    if (unavailable && !final && !payload.forced && left.length) throw new JobError('outage', [...failures.values()].join(' ') || 'An indexer did not answer.');
     const found = problems().sort((a, b) => compareRejected(a.decision, b.decision));
     const rejected = found.map(({ decision }) => decision);
     // Until the end of its release day a target can still lack its upload. An empty search or a pack without it does not stop it.
@@ -1184,10 +1229,13 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       Object.assign(searchState, { rejected: unique([...searchState.rejected, ...chosen.rows]), nextAt: null,
         accepted: Object.values(item.selected).filter(({ status }) => status === 'prepared').length });
       for (const entry of new Set([...left, ...chosen.entries, ...stopped])) {
+        // A target that stays stopped with this problem said it already.
+        const said = entry.state.kind === 'blocked' && entry.state.problem.code === problem.code;
         const paused = entry.state.kind === 'paused';
         if (paused) queue.resume(entry, cause);
         queue.resolve(entry, phase, cause);
-        queue.block(entry, problem, cause, problem.code);
+        flush(entry);
+        queue.block(entry, problem, cause, problem.code, said ? null : steps.blocked(problem, phase, { data: resultOf(entry, problem.code, null) }));
         if (paused) queue.pause(entry, cause);
       }
       sendPrepared(item);
@@ -1200,7 +1248,6 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       queue.transitionItem(item, { kind: 'blocked', at: item.state.kind === 'fetching' ? 'fetching' : 'searching', problem: { code: stop } });
       stopTargets('search ended');
       queue.updateItem(item, { search: searchState, candidate: stop === 'file_unmapped' ? Object.values(item.selected).find(({ status }) => status === 'verify')?.release ?? null : null });
-      finished(stop, left);
       return;
     }
     const outcome = unavailable ? 'indexers_failed' : 'no_results';
@@ -1224,7 +1271,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     queue.updateItem(item, { search: searchState, candidate: null });
     if (item.state.kind === 'waiting' && nextAt !== null) enqueueSearch({ ...payload, work: undefined, supplied: undefined,
       fresh: false, forced: false, entryIds: left.map((entry) => entry.id), episodeRound: targets().some((entry) => prepared(item, entry.id)) }, { runAt: nextAt, afterRun: true });
-    finished(outcome, left);
+    if (item.state.kind !== 'blocked') for (const entry of left) endRound(entry, outcome, nextAt!);
   }
 
   function canStartSearch(job: Job) {
@@ -1239,7 +1286,14 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     try {
       await acquire(payload, signal, final, outside);
     } catch (error) {
-      if (!(error instanceof StaleAcquisition)) throw error;
+      if (error instanceof StaleAcquisition) return;
+      // The lines that the run kept come before the line of its error.
+      for (const [id, lines] of Object.entries(payload.work?.held ?? {})) {
+        const entry = queue.get(id);
+        if (entry) for (const line of lines) steps.write(entry, line);
+        delete payload.work!.held![id];
+      }
+      throw error;
     }
   }
 
@@ -1373,7 +1427,10 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         for (const [entrySeason, number] of targets) {
           const target = queue.ensure(title.key, entrySeason, number);
           if (target.state.kind === 'cancelled') continue;
-          if (target.state.kind === 'waiting' || target.state.kind === 'queued' && target.attempt || queue.request(target, 'found by RSS')) entries.push(target);
+          if (target.state.kind === 'waiting' || target.state.kind === 'queued' && target.attempt || queue.request(target, 'found by RSS')) {
+            target.trigger = 'found by RSS';
+            entries.push(target);
+          }
         }
         const item = queue.findItem(title.key, turn);
         if (!entries.length || !item) continue;
@@ -1507,6 +1564,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
           });
           entry.attempts.at(-1)!.release = torrent.release.title;
           queue.resolve(entry, 'fetching', cause, file);
+          steps.write(entry, steps.byUser.selectedFile(file));
         }
       }
     }
@@ -1616,6 +1674,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       queue.enter(entry, 'fetching', 'release chosen by the user');
     }
     queue.updateItem(item, { candidate });
+    steps.writeAll(entries, steps.byUser.selectedRelease(release.title));
     enqueueSearch({ titleKey: title.key, season: item.season, entryIds: entries.map(({ id }) => id), manual: true, forced: true, supplied: [release] });
     return { reserved: true };
   }
@@ -1660,11 +1719,11 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     const detail = packDetail(missing, files);
     for (const entry of missing) {
       if (entry.state.kind === 'blocked' || entry.state.kind === 'paused' || !isActive(entry)) continue;
-      catalog.warn('release_failed', `${entry.release ? `"${entry.release.title}"` : 'The release'} failed: pack_partial`, itemFields(entry), { code: 'pack_partial', release: entry.release?.title ?? null, ...detail });
+      const data = { release: entry.release?.title ?? null, ...detail };
       queue.endAttempt(entry, 'failed', 'pack_partial');
       // The files of the pack say which season of the releases it is, so the manual search starts from that season.
       if (releaseSeason !== undefined) entry.partialPack = { releaseSeason, numbers: numbers ?? [] };
-      queue.block(entry, { code: 'pack_partial' }, 'pack does not hold every episode', 'pack_partial');
+      queue.block(entry, { code: 'pack_partial' }, 'pack does not hold every episode', 'pack_partial', steps.blocked({ code: 'pack_partial' }, phaseOfEntry(entry) as WorkPhase, { data }));
     }
     return entries.filter((entry) => !missing.includes(entry));
   }

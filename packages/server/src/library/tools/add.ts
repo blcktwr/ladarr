@@ -1,4 +1,6 @@
-import { db } from '../../core/db.ts';
+import { db, profilesFor } from '../../core/db.ts';
+import * as steps from '../downloads/steps.ts';
+import { explainProfile } from '../grab/quality.ts';
 import { dropTargets } from './remove.ts';
 import { titleKey } from '../library.ts';
 import { refreshJob } from '../metadata.ts';
@@ -97,6 +99,8 @@ export async function addTitle(
     fileId: null,
   };
   db.data.titles[key] = title;
+  const profile = explainProfile(profilesFor(db.data, title)[0]!);
+  steps.writeTitle(title, steps.added(profile.name, input.source, { year: meta.year, mode: input.mode, seriesType: input.seriesType, rootId: input.rootId, profile }));
   // A series needs its episodes, and a title that waits for its facts needs them too. One job does both.
   const job = (input.mediaType === 'tv' && !episodes) || !fetched ? enqueue(refreshJob(key)) : undefined;
   // A series is scanned after its episodes are known. A movie can be scanned now, when its facts are known.

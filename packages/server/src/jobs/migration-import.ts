@@ -23,7 +23,7 @@ export function migrationImportHandler({ tmdb, events, save, enqueue }: MigrateD
         signal.throwIfAborted();
         const { request } = entry;
         try {
-          const { title } = await addTitle({ tmdb, enqueue }, { ...request, mode: request.paused ? 'paused' : 'all' });
+          const { title } = await addTitle({ tmdb, enqueue }, { ...request, mode: request.paused ? 'paused' : 'all', source: 'the migration' });
           entry.status = 'imported';
           entry.key = title.key;
           // The files, the torrents, and the queue of the title are checked after the add. A paused title is not

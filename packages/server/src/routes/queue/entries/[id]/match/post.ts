@@ -8,6 +8,7 @@ import { correctionJournal, correctionOf, prepareCorrection, recoverCorrection }
 import { PlanError } from '../../../../../library/imports/plan.ts';
 import { bindJournal } from '../../../../../library/imports/importer.ts';
 import { recordTorrent } from '../../../../../library/downloads/attach.ts';
+import * as steps from '../../../../../library/downloads/steps.ts';
 import { normalizeNumbering } from '@ladarr/shared/numbering';
 import { HASH, matchEntry, matchSource, matchSourceKind, preparedFiles, preparedMapping, resumePreparedMapping, torrentInUse } from '../../../../../helpers/queue-attach.ts';
 import { associationState, catalogTargets, label, resolutionCurrent, resolutionVersion } from '../../../../../helpers/queue.ts';
@@ -90,6 +91,7 @@ export function queueEntryMatchPost(queue: Queue, finder: Finder, clients: Clien
         if (conflicts.length) return void res.status(409).json({ error: 'mapping_conflict', ...summary });
         const next = { ...candidate, numberingRevision, manualMatches: { ...assignments, [file]: coverage }, ...(movie ? { matches: { [entry.id]: file } } : {}) };
         queue.updateItem(item, { selected: { ...item.selected, [candidate.hash]: next } });
+        steps.writeAll(selected.map((target) => target!), steps.byUser.selectedFile(file));
         resumePreparedMapping(queue, finder, item, selectedIds, 'file selected by the user');
         await db.write();
         res.json({ ...summary, done: true });
@@ -179,6 +181,7 @@ export function queueEntryMatchPost(queue: Queue, finder: Finder, clients: Clien
             target.manualMatchRevision = revision;
             queue.touch(target);
           }
+          steps.writeAll(selected, steps.byUser.selectedFile(file));
           await recoverCorrection(journal, { queue });
           if (journal.steps.length) enqueue({ type: 'import.run', payload: { hash: journal.hash }, dedupeKey: `import:${journal.hash}` });
           await db.write();
@@ -233,8 +236,10 @@ export function queueEntryMatchPost(queue: Queue, finder: Finder, clients: Clien
           target.manualMatch = structuredClone(match);
           target.manualMatchRevision = revision;
           queue.touch(target);
+          steps.write(target, steps.byUser.selectedFile(file));
           if (picked) {
-            if (target.state.kind === 'available') queue.invalidate(target, 'file selected by the user', file);
+            // The line of the selection says this change, so the removal of the old file writes none.
+            if (target.state.kind === 'available') queue.invalidate(target, 'file selected by the user', file, null);
             if (target.state.kind !== 'available') queue.resolve(target, 'importing', 'file selected by the user', file);
           }
         }

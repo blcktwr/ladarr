@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { db } from '../../core/db.ts';
+import * as steps from '../downloads/steps.ts';
 import { inside, sameIdentity } from '../roots.ts';
 import type { MediaFile, Queue, QueueEntry } from '../../types.ts';
 
@@ -54,6 +55,7 @@ export async function reconcile(queue: Queue, scannedKey?: string) {
       if (queue.get(entry.id) !== entry || pendingFile(entry) !== file) continue;
       queue.endAttempt(entry, 'imported', 'the file is in the library');
       queue.complete(entry, 'file is in the library', file.path);
+      steps.write(entry, steps.inLibrary(file.path));
     }
   }
 }

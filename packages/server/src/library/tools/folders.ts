@@ -105,7 +105,7 @@ export function libraryFoldersRouter({ tmdb, events, enqueue }: FoldersDeps) {
         enqueue(scanJob(key));
       } else {
         // A series starts with Future episodes. The old episodes that the folder lacks do not start downloads.
-        await addTitle({ tmdb, enqueue }, { mediaType: root.mediaType, tmdbId, mode: root.mediaType === 'tv' ? 'future' : 'all', seriesType: 'standard', preset: null, rootId: root.id, folder });
+        await addTitle({ tmdb, enqueue }, { mediaType: root.mediaType, tmdbId, mode: root.mediaType === 'tv' ? 'future' : 'all', seriesType: 'standard', preset: null, rootId: root.id, folder, source: 'a folder import' });
       }
       await db.write();
       events.publish('library.changed', { key });
