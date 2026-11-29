@@ -1,7 +1,7 @@
 import type { DownloadedQuality, EpisodeRef, FileDetails, FileRow, PlanRequest } from '@ladarr/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Badge, Button, Details as Fields, Dropdown, EmptyState, List, Modal, Row, Section, Spinner } from 'nebula';
+import { Badge, Button, Details as Fields, Divider, Dropdown, EmptyState, List, Modal, Row, Section, Spinner } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { LoadFailed } from '../../components/index.ts';
 import { formatBytes, formatDuration } from '../../lib/format.ts';
@@ -66,13 +66,18 @@ function FileInfo({ titleKey, fileId }: { titleKey: string; fileId: string }) {
         <Fields items={general} />
       </Section>
       {videoInfo.length > 0 && (
-        <Section title={t('Video')}>
-          <Fields items={videoInfo} />
-        </Section>
+        <>
+          <Divider />
+          <Section title={t('Video')}>
+            <Fields items={videoInfo} />
+          </Section>
+        </>
       )}
+      <Divider />
       <Section title={t('Audio')}>
         <Fields items={audio} />
       </Section>
+      <Divider />
       <Section title={t('Subtitles')}>
         <Fields items={subtitles} />
       </Section>
