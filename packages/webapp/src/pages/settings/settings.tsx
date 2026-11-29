@@ -16,7 +16,7 @@ import { FolderSettings, GeneralSettings } from './library-settings.tsx';
 import { Qualities } from './quality-settings.tsx';
 import { Backups, CacheSettings, SystemVersion } from './system-settings.tsx';
 import { Webhook } from './webhook-settings.tsx';
-import { Bridges, Help } from './help-settings.tsx';
+import { Bridges, copy, Help } from './help-settings.tsx';
 
 function ApiKey() {
   const { data, error, isFetching: loading, refetch: reload } = useQuery<{ apiKey: string }>({ queryKey: ['/auth/api-key'] });
@@ -52,17 +52,15 @@ function ApiKey() {
           value={data?.apiKey ?? ''}
           action={
             <>
-              {typeof navigator.clipboard !== 'undefined' && (
-                <Button
-                  variant="ghost"
-                  iconOnly
-                  aria-label={t('Copy')}
-                  disabled={!data}
-                  onClick={() => void navigator.clipboard.writeText(data!.apiKey).then(() => alert.success(t('API key copied')), () => undefined)}
-                >
-                  <Copy />
-                </Button>
-              )}
+              <Button
+                variant="ghost"
+                iconOnly
+                aria-label={t('Copy')}
+                disabled={!data}
+                onClick={() => void copy(data!.apiKey).then((copied) => copied && alert.success(t('API key copied')))}
+              >
+                <Copy />
+              </Button>
               <Button variant="ghost" iconOnly aria-label={t('Rotate key')} disabled={!data} onClick={() => setAsking(true)}>
                 <RotateCw />
               </Button>

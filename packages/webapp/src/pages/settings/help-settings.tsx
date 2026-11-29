@@ -68,9 +68,12 @@ const groups: { title: string; text: string; events: Entry[] }[] = [
   },
 ];
 
-async function copy(value: string) {
+// The browser gives navigator.clipboard only to a secure page, so plain HTTP uses the copy command.
+// Returns false if the browser copied nothing.
+export async function copy(value: string) {
   try {
     await navigator.clipboard.writeText(value);
+    return true;
   } catch {
     const write = (event: ClipboardEvent) => {
       event.clipboardData?.setData('text/plain', value);
@@ -78,7 +81,7 @@ async function copy(value: string) {
     };
     document.addEventListener('copy', write);
     try {
-      document.execCommand('copy');
+      return document.execCommand('copy');
     } finally {
       document.removeEventListener('copy', write);
     }
