@@ -6,6 +6,7 @@ import { Alert } from '../../components/alert.tsx';
 import { LoadFailed } from '../../components/index.ts';
 import { formatBytes, formatDuration } from '../../lib/format.ts';
 import { t } from '../../i18n/index.ts';
+import { TorrentInfo } from '../activity/activity.tsx';
 import { episodeLabel, PlanDialog } from './library-bulk.tsx';
 
 const stateText: Record<Exclude<FileDetails['state'], 'ok'>, string> = {
@@ -127,11 +128,14 @@ export function FileInfoDialog({ titleKey, quality, onClose }: { titleKey: strin
             <div className="grid gap-5">
               {picker}
               {torrent ? (
-                <Fields items={[
-                  ...(torrent.name ? [{ label: t('Name'), value: torrent.name }] : []),
-                  { label: t('Hash'), value: torrent.hash },
-                  ...(torrent.file ? [{ label: t('Original file'), value: torrent.file }] : []),
-                ]} />
+                <>
+                  <Fields items={[
+                    ...(torrent.name ? [{ label: t('Name'), value: torrent.name }] : []),
+                    { label: t('Hash'), value: torrent.hash },
+                    ...(torrent.file ? [{ label: t('Original file'), value: torrent.file }] : []),
+                  ]} />
+                  <TorrentInfo path={`/library/${titleKey}/files/${current.id}/torrent`} />
+                </>
               ) : (
                 <EmptyState>{t('No torrent for this file.')}</EmptyState>
               )}

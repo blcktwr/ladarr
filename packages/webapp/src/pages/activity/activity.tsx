@@ -194,7 +194,7 @@ function torrentTree(data: QueueTorrentDetail): TreeNode[] {
 }
 
 // The torrent metadata and file list.
-function TorrentInfo({ path }: { path: string }) {
+export function TorrentInfo({ path }: { path: string }) {
   const { data, error } = useQuery<QueueTorrentDetail | null>({
     queryKey: [path],
     refetchInterval: (query) => query.state.data === null && !query.state.error ? 2_000 : false,

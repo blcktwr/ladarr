@@ -120,6 +120,7 @@ import { titleParam } from './helpers/library.ts';
 import { libraryGet } from './routes/library/get.ts';
 import { libraryAdd } from './routes/library/post.ts';
 import { libraryTitleGet } from './routes/library/[key]/get.ts';
+import { libraryFileTorrentGet } from './routes/library/[key]/files/[fileId]/torrent/get.ts';
 import { libraryAttachGet, libraryAttachPost } from './routes/library/[key]/attach.ts';
 import { libraryTorrent } from './routes/library/[key]/torrent.ts';
 import { MAX_TORRENT_BYTES } from './library/grab/torrent.ts';
@@ -308,6 +309,7 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
     api.get('/queue/entries/:id/files', queueEntryFilesGet(services.clients));
     if (indexers) {
       api.get('/queue/entries/:id/torrent', queueEntryTorrentGet(indexers, services.clients));
+      api.get('/library/:key/files/:fileId/torrent', libraryFileTorrentGet(indexers, services.clients));
       api.get('/queue/entries/:id/releases/torrent', queueEntryReleaseTorrentGet(indexers, services.clients));
       api.post('/queue/entries/:id/releases/map', queueEntryReleaseMapPost(services.finder, indexers, services.clients));
     }
