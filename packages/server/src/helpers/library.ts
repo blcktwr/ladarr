@@ -86,6 +86,8 @@ export function detail(title: Title): TitleDetail {
     return {
       ...season,
       seasonNumber, numberingRevision,
+      // The name belongs to the catalog season. A season that the mapping filled from another one shows its own number.
+      names: origin === seasonNumber ? season?.names : undefined,
       airDate: season?.airDate ?? null,
       episodeCount: numberingRevision === undefined ? season?.episodeCount ?? episodes.length : episodes.length,
       counts: seriesCounts({ ...title, episodes }, at),
