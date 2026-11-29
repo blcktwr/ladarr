@@ -505,7 +505,6 @@ function EntryDetails({ entry, label = true, inline = false, missing, actions, f
     <div className="grid gap-4 w-full min-w-0">
       {name}
       <DetailStatus status={statusLabel(status)} icon={status} message={reason} divider={!checks && Boolean(data)} action={action}>
-        {status === 'stuck' && <Text variant="small">{stageLabel(entry.phase)}</Text>}
         <TransferProgress entry={entry} />
       </DetailStatus>
       {checks && <ImportChecks entry={entry} />}
