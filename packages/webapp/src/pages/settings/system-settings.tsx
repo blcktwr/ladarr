@@ -1,16 +1,16 @@
 import type { BackupsResponse, CacheKind, CacheSizes, SettingsResponse, UpdateCheck, VersionInfo } from '@ladarr/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api, apiUrl } from '../../lib/api.ts';
-import { Actions, Badge, Button, Checkbox, Confirm, Details, EmptyState, List, Modal, Row, Section, Spinner, Text } from 'nebula';
+import { Actions, Badge, Button, Checkbox, Confirm, Details, Divider, EmptyState, List, Modal, Row, Section, Spinner, Text } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { LoadFailed } from '../../components/load-failed.tsx';
 import { formatBytes, describeError } from '../../lib/format.ts';
 import { getLanguage, t } from '../../i18n/index.ts';
 import { RestoreFile } from './restore.tsx';
 
-export function SystemVersion() {
+export function SystemVersion({ children }: { children: ReactNode }) {
   const { data, error, isFetching: loading, refetch: reload } = useQuery<VersionInfo>({ queryKey: ['/system/version'] });
   const [result, setResult] = useState<UpdateCheck | null>(null);
   const [failed, setFailed] = useState(false);
@@ -85,14 +85,9 @@ export function SystemVersion() {
     <Section
       title={t('System')}
       action={
-        <>
-          <Button variant="ghost-danger" disabled={installing || !!installed} onClick={() => setResetOpen(true)}>
-            {t('Reset')}
-          </Button>
-          <Button pending={pending} disabled={!data} onClick={() => void check()}>
-            {t('Check updates')}
-          </Button>
-        </>
+        <Button pending={pending} disabled={!data} onClick={() => void check()}>
+          {t('Check updates')}
+        </Button>
       }
     >
       {error && !data ? (
@@ -104,6 +99,13 @@ export function SystemVersion() {
       )}
       {result && !result.available && <Text variant="body" className="w-full text-center text-success">{t('You have the latest version.')}</Text>}
       {failed && !updateOpen && <Alert tone="danger">{t('The request did not complete.')}</Alert>}
+      <Divider />
+      {children}
+      {/* Hidden for now.
+      <Button variant="ghost-danger" disabled={installing || !!installed} onClick={() => setResetOpen(true)}>
+        {t('Reset')}
+      </Button>
+      */}
       {resetError && <Alert tone="danger">{resetError}</Alert>}
       <Modal
         open={updateOpen}

@@ -1,7 +1,8 @@
 import { expect, test } from './fixtures.ts';
 import { configure, startStack, URL_BASE } from './stack.ts';
 
-test('cancels a factory reset without changing data and returns to setup after confirmation', async ({ page, context }) => {
+// Skipped while the Reset button is hidden.
+test.skip('cancels a factory reset without changing data and returns to setup after confirmation', async ({ page, context }) => {
   const stack = await startStack();
   try {
     const cookie = await stack.createOwner();

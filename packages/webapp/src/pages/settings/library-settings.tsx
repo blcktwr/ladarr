@@ -36,10 +36,10 @@ function GeneralCard({ data, reload }: { data: SettingsResponse; reload: () => v
   return (
     <>
       {message && <Failure message={message} />}
-      <div className="flex flex-col items-start gap-4 w-full">
-        <Dropdown label={t('Language')} value={settings.language} options={Object.entries(languages).map(([value, label]) => ({ value, label }))} onValueChange={(value) => void saveSetting({ language: value as string })} />
-        <Dropdown label={t('Theme')} value={settings.theme} options={[{ value: 'dark', label: t('Dark') }, { value: 'light', label: t('Light') }]} onValueChange={(value) => void saveSetting({ theme: value as string })} />
-        <SearchableDropdown label={t('Time zone')} emptyText={t('No options.')} value={settings.timeZone} options={[...new Set([settings.timeZone, ...timeZones])].map((value) => ({ value }))} onValueChange={(value) => { if (value) void saveSetting({ timeZone: value }); }} />
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] items-start gap-4 w-full">
+        <Dropdown width="full" reserve={false} label={t('Language')} value={settings.language} options={Object.entries(languages).map(([value, label]) => ({ value, label }))} onValueChange={(value) => void saveSetting({ language: value as string })} />
+        <Dropdown width="full" reserve={false} label={t('Theme')} value={settings.theme} options={[{ value: 'dark', label: t('Dark') }, { value: 'light', label: t('Light') }]} onValueChange={(value) => void saveSetting({ theme: value as string })} />
+        <SearchableDropdown width="full" label={t('Time zone')} emptyText={t('No options.')} value={settings.timeZone} options={[...new Set([settings.timeZone, ...timeZones])].map((value) => ({ value }))} onValueChange={(value) => { if (value) void saveSetting({ timeZone: value }); }} />
       </div>
     </>
   );
