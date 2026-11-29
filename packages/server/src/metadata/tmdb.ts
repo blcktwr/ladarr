@@ -6,6 +6,7 @@ import cacache from 'cacache';
 import { outboundFetch } from '../core/http.ts';
 import { JobError } from '../core/jobs.ts';
 import { log } from '../core/log.ts';
+import { normalizeTitle } from '../library/grab/release.ts';
 import type { DiscoverPage, EpisodeMeta, ReleaseKind, TitleMeta, TmdbErrorCode, TmdbOptions, TmdbRaw } from '../types.ts';
 
 // TMDB numbers its release types from 1.
@@ -327,13 +328,20 @@ export function createTmdb({
         const items = list(raw?.results);
         const results = items.flatMap((item) =>
           item?.media_type === 'movie' || item?.media_type === 'tv' ? [discoveryResult(item, item.media_type)] : []);
+        const words = normalizeTitle(query).split(' ');
         const people = items.flatMap<DiscoveryPerson>((item) => {
           if (item?.media_type !== 'person') return [];
           const department = text(item.known_for_department).trim();
           if (department && department !== 'Acting') return [];
           const id = numberOrNull(item.id);
           const name = text(item.name);
-          return id === null || !name ? [] : [{ id, name, profilePath: textOrNull(item.profile_path) }];
+          // TMDB also matches the aliases of a person and has no option to stop that. Only the names count here.
+          // shortcut: letters such as ø and ł do not fold, fold them if people miss these names.
+          const named = [name, text(item.original_name)].some((value) => {
+            const joined = normalizeTitle(value).replaceAll(' ', '');
+            return words.every((word) => joined.includes(word));
+          });
+          return id === null || !name || !named ? [] : [{ id, name, profilePath: textOrNull(item.profile_path) }];
         });
         return { results, people, totalPages: Math.min(500, numberOrNull(raw?.total_pages) ?? 1) };
       },
