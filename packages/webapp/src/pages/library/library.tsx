@@ -778,9 +778,9 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
               <AddMovie result={header} onAdded={addedMovie} />
             )}
             <ActionMenu label={t('More actions')} items={[
+              ...(hasFile ? [{ label: t('Upgrade'), disabled: upgrades.data?.qualities.length === 0, onClick: () => setUpgrading(true) }] : []),
               { label: t('Upload torrent'), onClick: () => { setMessage(''); selectTorrent(titleKey, 'default'); } },
               { label: t('Attach download'), onClick: () => setAttaching(true) },
-              ...(hasFile ? [{ label: t('Upgrade'), disabled: upgrades.data?.qualities.length === 0, onClick: () => setUpgrading(true) }] : []),
             ]} />
           </Actions>
         }
