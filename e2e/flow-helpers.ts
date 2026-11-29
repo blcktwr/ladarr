@@ -17,11 +17,14 @@ export async function signIn(page: Page) {
 export const section = (page: Page, name: string) => page.getByRole('link', { name, exact: true }).click();
 export const openActivity = (page: Page) => page.locator('a[href$="/activity"]').click();
 
-export async function addFromSearch(page: Page, query: string, heading: string) {
+// For a series with one season, give the name of the season. Add adds such a series at once only after the page has its
+// seasons, and the page then shows the season.
+export async function addFromSearch(page: Page, query: string, heading: string, season?: string) {
   const box = page.getByRole('searchbox', { name: 'Search', exact: true });
   await box.fill(query);
   await box.press('Enter');
   await page.getByRole('main').getByRole('link', { name: query }).getByText(query, { exact: true }).click();
+  if (season) await expect(page.getByRole('region', { name: season, exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Notifications' }).getByText('Added to the queue')).toBeVisible();
   await expect(page.getByRole('heading', { name: heading })).toBeVisible();

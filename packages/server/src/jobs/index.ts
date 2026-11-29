@@ -1,5 +1,6 @@
 import { db } from '../core/db.ts';
 import { backupAutoHandler } from './backup-auto.ts';
+import { cacheSweepHandler } from './cache-sweep.ts';
 import { importResumeHandler } from './import-resume.ts';
 import { importRunHandler } from './import-run.ts';
 import { importLocalHandler } from './import-local.ts';
@@ -26,7 +27,7 @@ export function jobHandlers({ backupDir, events, save, tmdb, enqueue, clients, q
     'library.scan': libraryScanHandler({ events, queue, clients }),
     'library.verify': libraryVerifyHandler({ queue, clients, finder, events, enqueue }),
     'library.verify.sweep': verifySweepHandler({ enqueue }),
-    ...(tmdb ? { 'metadata.refresh': metadataRefreshHandler({ tmdb, events }), 'metadata.sweep': metadataSweepHandler(), 'migration.import': migrationImportHandler({ tmdb, events, save, enqueue }) } : {}),
+    ...(tmdb ? { 'cache.sweep': cacheSweepHandler(tmdb), 'metadata.refresh': metadataRefreshHandler({ tmdb, events }), 'metadata.sweep': metadataSweepHandler(), 'migration.import': migrationImportHandler({ tmdb, events, save, enqueue }) } : {}),
     'library.search': librarySearchHandler({ finder, enqueue }),
     'queue.search': queueSearchHandler(finder),
     'queue.initial': queueInitialHandler({ queue, finder }),

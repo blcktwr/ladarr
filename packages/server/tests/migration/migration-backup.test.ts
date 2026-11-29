@@ -14,6 +14,7 @@ import { buildPlan } from '../../src/migration/migration.ts';
 import { migrationImportHandler } from '../../src/jobs/migration-import.ts';
 import { startTestApp } from '../helpers/test-app.ts';
 import { backupZip, CONFIG_XML, RADARR_MOVIES, radarrDatabase, SECRETS, SONARR_SERIES, sonarrDatabase } from '../helpers/test-backup.ts';
+import { tempCacheDir } from '../helpers/test-cache.ts';
 import { createTmdb } from '../../src/metadata/tmdb.ts';
 import type { BackupLimits, SourceData } from '../../src/types.ts';
 
@@ -399,7 +400,7 @@ describe('backup through the API', () => {
   beforeAll(async () => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), 'ladarr-migration-backup-')));
     for (const folder of ['tv/Show 1', 'tv/Show 2', 'tv/Show 3', 'movies/Movie 1 (2001)']) mkdirSync(join(dir, folder), { recursive: true });
-    const tmdb = createTmdb({ apiKey: 'k', fetch: tmdbFetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0 });
+    const tmdb = createTmdb({ apiKey: 'k', fetch: tmdbFetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0, cacheDir: tempCacheDir() });
     app = await startTestApp({ tmdb, events });
     await app.post('/roots', { path: join(dir, 'tv'), mediaType: 'tv' });
     await app.post('/roots', { path: join(dir, 'movies'), mediaType: 'movie' });
@@ -458,7 +459,7 @@ describe('backup through the API', () => {
 
   it('does not take a source ID for done when another instance has the same ID', async () => {
     // The ledger entry is for Show 1. A source with the same namespace and ID but another title must not match it.
-    const tmdb = createTmdb({ apiKey: 'k', fetch: tmdbFetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0 });
+    const tmdb = createTmdb({ apiKey: 'k', fetch: tmdbFetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0, cacheDir: tempCacheDir() });
     const [key, entry] = Object.entries(app.db.data.ledger).find(([, candidate]) => candidate.sourceId === 1)!;
     expect(entry.status).toBe('imported');
     const source: SourceData = { app: 'sonarr', version: 'x', namespace: key.replace(/:1$/, ''), profiles: [], titles: [{ ...(await read(sonarr())).titles[0]!, tmdbId: 6001, tvdbId: null }] };

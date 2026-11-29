@@ -4,6 +4,7 @@ import { createApp } from '../../src/app.ts';
 import { db, open } from '../../src/core/db.ts';
 import { createTmdb } from '../../src/metadata/tmdb.ts';
 import { movie, title } from '../helpers/test-fixtures.ts';
+import { tempCacheDir } from '../helpers/test-cache.ts';
 import { entryOf } from '../helpers/test-queue.ts';
 import type { SearchResult } from '@ladarr/shared/types';
 
@@ -24,7 +25,7 @@ function fakeTmdb(routes: Record<string, (url: URL) => Response | Promise<Respon
 }
 
 const client = (send: typeof fetch, extra: Partial<Parameters<typeof createTmdb>[0]> = {}) =>
-  createTmdb({ apiKey: KEY, fetch: send, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ...extra });
+  createTmdb({ apiKey: KEY, fetch: send, baseUrl: 'https://tmdb.test/3', spacingMs: 0, cacheDir: tempCacheDir(), ...extra });
 
 // Starts the app on a free port and opens a session. The database is in memory in the test env.
 async function start(options: Parameters<typeof createApp>[0] = {}) {
@@ -518,7 +519,8 @@ describe('discovery type param', () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as DiscoveryBody;
       expect(body.rows.map((row) => row.id)).toEqual(['movies', 'series']);
-      expect(calls.map((url) => url.pathname)).toEqual(['/3/discover/movie', '/3/discover/tv']);
+      // The two requests run together, so their order is not fixed.
+      expect(calls.map((url) => url.pathname).sort()).toEqual(['/3/discover/movie', '/3/discover/tv']);
     });
   });
 });

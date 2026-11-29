@@ -14,6 +14,7 @@ import { verifySweepHandler } from '../../src/jobs/verify-sweep.ts';
 import { requestVerification } from '../../src/library/verification.ts';
 import { startTestApp } from '../helpers/test-app.ts';
 import { backupZip, sonarrDatabase, SONARR_SERIES } from '../helpers/test-backup.ts';
+import { tempCacheDir } from '../helpers/test-cache.ts';
 import { createTmdb } from '../../src/metadata/tmdb.ts';
 import { buildPlan } from '../../src/migration/migration.ts';
 import type { ClientHandle, Clients, Db, Episode, IndexerService, Job, Queue, SourceData, Title, Tmdb, Torrent } from '../../src/types.ts';
@@ -273,7 +274,7 @@ describe('a re-import of a title that is in the library', () => {
   beforeAll(async () => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), 'ladarr-verify-reimport-')));
     mkdirSync(join(dir, 'tv', 'Show 1'), { recursive: true });
-    const tmdb = createTmdb({ apiKey: 'k', fetch: tmdbFetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0 });
+    const tmdb = createTmdb({ apiKey: 'k', fetch: tmdbFetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0, cacheDir: tempCacheDir() });
     app = await startTestApp({ tmdb });
     await app.post('/roots', { path: join(dir, 'tv'), mediaType: 'tv' });
     const root = Object.keys(app.db.data.roots)[0]!;

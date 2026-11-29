@@ -1090,4 +1090,7 @@ export const es: Record<string, string> = {
   'The episode map is not valid. Check the ranges.': 'El mapa de episodios no es válido. Revisa los rangos.',
   'The episode map changed in another place. Open it again.': 'El mapa de episodios cambió en otro lugar. Ábrelo de nuevo.',
   'The episodes of this season come from another season of the release. Save the episode map to search them.': 'Los episodios de esta temporada vienen de otra temporada del lanzamiento. Guarda el mapa de episodios para buscarlos.',
+  'Cache': 'Caché',
+  'Images': 'Imágenes',
+  'Movies / TVs': 'Movies / TVs',
 };

@@ -19,6 +19,7 @@ export function loadConfig() {
     dbFile: join(configDir, 'db.json'),
     queueFile: join(configDir, 'queue.json'),
     backupDir: join(configDir, 'backups'),
+    cacheDir: join(configDir, 'cache'),
     logFile: join(configDir, 'logs', 'ladarr.log'),
     webDir: process.env.LADARR_WEB_DIR,
     port: Number(process.env.PORT ?? 3000),
@@ -28,8 +29,9 @@ export function loadConfig() {
     proxy: process.env.LADARR_COMPAT_PORTS !== '0',
     // The key is the constant in the source on purpose. There is no environment variable.
     tmdbApiKey: TMDB_API_KEY,
-    // Only the end-to-end tests set this, to point the server at a local fake.
+    // Only the end-to-end tests set these, to point the server at a local fake.
     tmdbBaseUrl: process.env.LADARR_TMDB_BASE_URL?.trim() || undefined,
+    tmdbImageUrl: process.env.LADARR_TMDB_IMAGE_URL?.trim() || undefined,
     urlBase: (process.env.LADARR_URL_BASE ?? '').replace(/\/+$/, ''),
   };
 }

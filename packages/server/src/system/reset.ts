@@ -87,7 +87,7 @@ async function removeDownloads() {
   }
 }
 
-export async function reset({ configDir, backupDir, logFile }: { configDir: string; backupDir: string; logFile: string }, save: () => Promise<void>) {
+export async function reset({ configDir, backupDir, cacheDir, logFile }: { configDir: string; backupDir: string; cacheDir: string; logFile: string }, save: () => Promise<void>) {
   // Check all catalog paths before the first deletion. Do not remove an entire library folder.
   const files = await libraryFiles(configDir);
   await save();
@@ -101,6 +101,7 @@ export async function reset({ configDir, backupDir, logFile }: { configDir: stri
   }
 
   await rm(backupDir, { recursive: true, force: true });
+  await rm(cacheDir, { recursive: true, force: true, maxRetries: 3 });
   await closeLog();
   try {
     await rm(dirname(logFile), { recursive: true, force: true });

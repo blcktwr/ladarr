@@ -1,6 +1,6 @@
 import type { Language, MediaType, Override, WebhookEventType, ClientState, TorrentStatus, TrackerStatus, WANT_KIND, IndexerApp, Policy, RootProblem, AddMode, ImportNote, BackupKind } from '@ladarr/shared/enums';
 import type { Phase, QueueState } from '@ladarr/shared/queue';
-import type { SizeLimits, QueueClientDetail, IndexerHealth, QualityProfile, UpgradeQuality, ImportCheck, PlanPreview, SearchResult, SeasonSummary, MigrationRow, Numbering } from '@ladarr/shared/types';
+import type { CacheKind, SizeLimits, QueueClientDetail, IndexerHealth, QualityProfile, UpgradeQuality, ImportCheck, PlanPreview, SearchResult, SeasonSummary, MigrationRow, Numbering } from '@ladarr/shared/types';
 export type { Numbering, SeasonSummary } from '@ladarr/shared/types';
 import type { Low } from 'lowdb';
 import type { copyFile as fsCopyFile, link as fsLink, rename as fsRename } from 'node:fs/promises';
@@ -34,6 +34,8 @@ export type Settings = {
   audio: { language: string; strict: boolean } | null;
   // The name of a file in the library. See naming.ts.
   naming: NamingTemplates;
+  // The caches that the server reads and writes.
+  cache: Record<CacheKind, boolean>;
 };
 // One title from a Sonarr or Radarr import. The ledger keeps the result, so a second import skips what is done.
 export type LedgerEntry = {
@@ -1116,6 +1118,10 @@ export type TmdbOptions = {
   // Least time between the starts of two requests. TMDB limits at about 40 requests a second.
   spacingMs?: number;
   ttlMs?: number;
+  cacheDir: string;
+  imageUrl?: string;
+  // Asked on each use, so a change of the settings acts at once.
+  enabled?: (kind: CacheKind) => boolean;
 };
 // The answers of TMDB are outside data, so these helpers read them without trusting their shape.
 export type TmdbRaw = any;

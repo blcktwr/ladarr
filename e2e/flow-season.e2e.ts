@@ -19,7 +19,7 @@ test('series: add, season pack, crash, import', async ({ page }, info) => {
     stack.tracker.state.items = [{ title: SERIES_PACK, size: 3 * 60 * 45 * MIB, files: manifest }];
 
     await signIn(page);
-    await addFromSearch(page, 'Show Name', 'Show Name (2020)');
+    await addFromSearch(page, 'Show Name', 'Show Name (2020)', 'Season 1');
 
     await openActivity(page);
     const groupRow = page.locator('[data-row="group:tv:1:1"]');

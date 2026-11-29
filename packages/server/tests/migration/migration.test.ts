@@ -9,6 +9,7 @@ import { closeLog, logToFile, recentLogs } from '../../src/core/log.ts';
 import { mapPath, mapProfile, readFromApi, SourceError } from '../../src/migration/migration-source.ts';
 import { migrationImportHandler } from '../../src/jobs/migration-import.ts';
 import { startTestApp } from '../helpers/test-app.ts';
+import { tempCacheDir } from '../helpers/test-cache.ts';
 import { createTmdb } from '../../src/metadata/tmdb.ts';
 import type { SourceProfile } from '../../src/types.ts';
 
@@ -239,7 +240,7 @@ describe('import', () => {
     mkdirSync(join(dir, 'tv', 'Show 1'), { recursive: true });
     mkdirSync(join(dir, 'tv', 'Show 2'), { recursive: true });
     mkdirSync(join(dir, 'movies'));
-    const tmdb = createTmdb({ apiKey: 'k', fetch: tmdbFetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0 });
+    const tmdb = createTmdb({ apiKey: 'k', fetch: tmdbFetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0, cacheDir: tempCacheDir() });
     app = await startTestApp({ tmdb, events });
     await app.post('/roots', { path: join(dir, 'tv'), mediaType: 'tv' });
     await app.post('/roots', { path: join(dir, 'movies'), mediaType: 'movie' });

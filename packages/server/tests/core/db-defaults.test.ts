@@ -15,6 +15,18 @@ describe('the defaults of an older file', () => {
     expect(withDefaults(data).settings).toMatchObject({ timeZone: 'Asia/Tokyo' });
   });
 
+  it('turns both caches on for a file without the cache settings', () => {
+    const data = emptyData();
+    delete (data.settings as unknown as Record<string, unknown>).cache;
+    expect(withDefaults(data).settings).toMatchObject({ cache: { images: true, data: true } });
+  });
+
+  it('keeps the saved cache settings of a file', () => {
+    const data = emptyData();
+    Object.assign(data.settings, { cache: { images: false, data: true } });
+    expect(withDefaults(data).settings).toMatchObject({ cache: { images: false, data: true } });
+  });
+
   it('drops the blocklist that an older file had', () => {
     const data = emptyData() as ReturnType<typeof emptyData> & { blocklist?: unknown };
     data.blocklist = { '1:Show.Name.S01.1080p.WEB-DL-GRP': { title: 'Show.Name.S01.1080p.WEB-DL-GRP', reason: 'invalid_torrent', at: 1 } };

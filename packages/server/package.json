@@ -9,6 +9,7 @@
   "dependencies": {
     "@ladarr/shared": "*",
     "@node-rs/argon2": "2.2.2",
+    "cacache": "21.0.2",
     "express": "5.3.0",
     "fflate": "0.8.3",
     "lowdb": "7.0.1",
@@ -16,6 +17,7 @@
     "rotating-file-stream": "3.2.10"
   },
   "devDependencies": {
+    "@types/cacache": "20.0.1",
     "@types/express": "5.0.6"
   }
 }

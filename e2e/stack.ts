@@ -59,6 +59,7 @@ export async function startStack() {
         LADARR_CONFIG_DIR: folders.config,
         LADARR_WEB_DIR: join(ROOT, 'packages/webapp/dist'),
         LADARR_TMDB_BASE_URL: tmdb.url,
+        LADARR_TMDB_IMAGE_URL: `${tmdb.url}/t/p`,
         // The tests and the benchmark call the server without a URL base.
         LADARR_URL_BASE: '',
         // The proxy ports are not part of this test stack. The tests that need them start the app directly.

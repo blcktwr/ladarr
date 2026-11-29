@@ -10,6 +10,7 @@ import { metadataRefreshHandler } from '../../src/jobs/metadata-refresh.ts';
 import { queueInitialHandler } from '../../src/jobs/queue-initial.ts';
 import { createTmdb } from '../../src/metadata/tmdb.ts';
 import { MIB, startPipeline, until } from '../helpers/test-pipeline.ts';
+import { tempCacheDir } from '../helpers/test-cache.ts';
 import { createTmdbFixture, FakeWholphin, MOVIE_ID, OTHER_MOVIE_ID, OTHER_SERIES_ID, PERSON_ID, seedMovie, seedSeries, SERIES_ID } from '../helpers/test-wholphin.ts';
 
 const RELEASE = 'Movie.Name.2019.1080p.BluRay.x264-GRP';
@@ -19,7 +20,7 @@ type StartOptions = { tmdb?: boolean };
 
 async function start({ tmdb: withTmdb = true }: StartOptions = {}) {
   const fixture = createTmdbFixture();
-  const tmdb = withTmdb ? createTmdb({ apiKey: 'k', fetch: fixture.fetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0 }) : undefined;
+  const tmdb = withTmdb ? createTmdb({ apiKey: 'k', fetch: fixture.fetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0, cacheDir: tempCacheDir() }) : undefined;
   const pipe = await startPipeline({
     handlers: ({ db, events, queue, finder }) => ({
       ...(tmdb ? { 'metadata.refresh': metadataRefreshHandler({ tmdb, events }) } : {}),
@@ -291,7 +292,7 @@ describe('the Seerr API for Wholphin', () => {
     expect(listed.results).toMatchObject([{ media: { tmdbId: SERIES_ID } }]);
     expect(listed.results[0].media.seasons).toEqual(expect.any(Array));
 
-    await until(() => ['tv:1396:1x1', 'tv:1396:1x2'].every((id) => stageOf(pipe.db.data.queue[id]) === 'downloading'), 12_000);
+    await until(() => ['tv:1396:1x1', 'tv:1396:1x2'].every((id) => pipe.db.data.queue[id] && stageOf(pipe.db.data.queue[id]) === 'downloading'), 12_000);
     const processing = await wholphin.tv(SERIES_ID);
     expect(processing.mediaInfo.seasons.find((season: any) => season.seasonNumber === 1)).toMatchObject({ status: 3 });
     expect(processing.mediaInfo.seasons.find((season: any) => season.seasonNumber === 2)).toMatchObject({ status: 1 });

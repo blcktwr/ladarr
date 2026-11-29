@@ -14,7 +14,7 @@ import { DownloadClients } from './connections-settings.tsx';
 import { Indexers } from './indexer-settings.tsx';
 import { FolderSettings, GeneralSettings } from './library-settings.tsx';
 import { Qualities } from './quality-settings.tsx';
-import { Backups, SystemVersion } from './system-settings.tsx';
+import { Backups, CacheSettings, SystemVersion } from './system-settings.tsx';
 import { Webhook } from './webhook-settings.tsx';
 import { Bridges, Help } from './help-settings.tsx';
 
@@ -213,6 +213,9 @@ const categories = [
         </Pane>
         <Pane>
           <Bridges />
+        </Pane>
+        <Pane>
+          <CacheSettings />
         </Pane>
       </>
     ),

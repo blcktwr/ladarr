@@ -13,6 +13,7 @@ import { closeLog, logToFile, recentLogs } from '../../src/core/log.ts';
 import { withOutboundRequests } from '../../src/core/outbound.ts';
 import { createTmdb } from '../../src/metadata/tmdb.ts';
 import { startTestApp } from '../helpers/test-app.ts';
+import { tempCacheDir } from '../helpers/test-cache.ts';
 import type { Episode, Title } from '../../src/types.ts';
 
 const NOW = Date.UTC(2024, 5, 1);
@@ -226,7 +227,7 @@ describe('library API', () => {
 
   beforeAll(async () => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), 'ladarr-library-')));
-    const tmdb = createTmdb({ apiKey: 'k', fetch: fakeFetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0 });
+    const tmdb = createTmdb({ apiKey: 'k', fetch: fakeFetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0, cacheDir: tempCacheDir() });
     const events = createEvents();
     app = await startTestApp({ tmdb, events });
     const handler = metadataRefreshHandler({ tmdb, events });

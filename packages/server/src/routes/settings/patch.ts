@@ -35,6 +35,8 @@ function parseChanges(body: unknown): Partial<Settings> | { invalid: string } {
       typeof value.strict === 'boolean'
     ) {
       changes.audio = { language: value.language, strict: value.strict };
+    } else if (key === 'cache' && isObject(value) && Object.entries(value).every(([kind, on]) => (kind === 'images' || kind === 'data') && typeof on === 'boolean')) {
+      changes.cache = { ...db.data.settings.cache, ...(value as Partial<Settings['cache']>) };
     } else if (key === 'defaultRoots' && isObject(value)) {
       const roots = { ...db.data.settings.defaultRoots };
       for (const type of ['movie', 'tv'] as const) {

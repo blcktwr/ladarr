@@ -315,6 +315,10 @@ export type UpgradeQuality = { id: string; label: string };
 // The qualities of a profile, the best group first. The qualities of one group have the same rank.
 export type ProfileData = QualityProfile;
 
+export type CacheKind = 'images' | 'data';
+// The bytes that each cache takes on disk.
+export type CacheSizes = Record<CacheKind, number>;
+
 export type SettingsData = {
   setupCompleted: boolean;
   language: Language;
@@ -323,6 +327,7 @@ export type SettingsData = {
   defaultRoots: { movie: string | null; tv: string | null };
   audio: { language: string; strict: boolean } | null;
   naming: { movie: string; episode: string };
+  cache: Record<CacheKind, boolean>;
 };
 
 export type SettingsResponse = {

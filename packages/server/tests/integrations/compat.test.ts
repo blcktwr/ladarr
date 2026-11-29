@@ -12,6 +12,7 @@ import { createTmdb } from '../../src/metadata/tmdb.ts';
 import { timespan } from '../../src/proxy/common.ts';
 import { FakeRadarr, FakeSonarr, type AddSeriesOptions, type RadarrMovieOptions } from '../helpers/test-seerr.ts';
 import { hashOf, MIB, startPipeline, until } from '../helpers/test-pipeline.ts';
+import { tempCacheDir } from '../helpers/test-cache.ts';
 
 // The fake Seerr replays the requests of Seerr 3.5.1 against ladarr. A running Seerr has not been tested.
 
@@ -81,7 +82,7 @@ afterEach(async () => {
 });
 
 async function start(options: Parameters<typeof startPipeline>[0] = {}) {
-  const tmdb = createTmdb({ apiKey: 'k', fetch: tmdbFetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0 });
+  const tmdb = createTmdb({ apiKey: 'k', fetch: tmdbFetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0, cacheDir: tempCacheDir() });
   const pipe = await startPipeline({ ...options, handlers: ({ db, events, queue, finder }) => ({ 'metadata.refresh': metadataRefreshHandler({ tmdb, events }), 'queue.initial': queueInitialHandler({ queue, finder }) }) });
   pipe.db.data.settings.defaultRoots = { movie: 'movie', tv: 'tv' };
   const app = await pipe.api({ tmdb });
@@ -194,6 +195,8 @@ describe('Seerr request for a movie', () => {
     rig = await start();
     const { pipe, app, radarr } = rig;
     expect((await app.post('/library', { mediaType: 'movie', tmdbId: 603, add: 'paused' })).status).toBe(201);
+    // The command searches a released movie only, and the queue job of the add brings the release dates.
+    await until(() => pipe.db.data.titles['movie:603']!.metaLoadedAt);
     pipe.tracker.state.items = [{ title: RELEASE, size: 100 * 120 * MIB }];
     expect(pipe.tracker.state.searches).toHaveLength(0);
 
@@ -343,7 +346,7 @@ describe('Seerr request for a series', () => {
     expect(pipe.db.data.titles['tv:1396']!.seasonOverrides).toEqual({ 2: 'unmonitored' });
 
     // The first search waits for the episodes. If it runs too early, it tries again after the backoff of the job queue, like the add form does.
-    await until(() => ['tv:1396:1x1', 'tv:1396:1x2'].every((id) => stageOf(pipe.db.data.queue[id]) === 'downloading'), 12_000);
+    await until(() => ['tv:1396:1x1', 'tv:1396:1x2'].every((id) => pipe.db.data.queue[id] && stageOf(pipe.db.data.queue[id]) === 'downloading'), 12_000);
     expect(Object.keys(pipe.db.data.queue).sort()).toEqual(['tv:1396:1x1', 'tv:1396:1x2']);
     await sonarr.refreshMonitoredDownloads();
     const queue = await sonarr.getQueue();

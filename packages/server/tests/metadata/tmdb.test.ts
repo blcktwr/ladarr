@@ -7,6 +7,7 @@ import { createApp } from '../../src/app.ts';
 import { open } from '../../src/core/db.ts';
 import { closeLog, logToFile, recentLogs } from '../../src/core/log.ts';
 import { createTmdb, TmdbError } from '../../src/metadata/tmdb.ts';
+import { tempCacheDir } from '../helpers/test-cache.ts';
 
 const KEY = 'secret-key-1234';
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -25,7 +26,7 @@ function fakeTmdb(routes: Record<string, (url: URL) => Response | Promise<Respon
 }
 
 const client = (send: typeof fetch, extra: Partial<Parameters<typeof createTmdb>[0]> = {}) =>
-  createTmdb({ apiKey: KEY, fetch: send, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ...extra });
+  createTmdb({ apiKey: KEY, fetch: send, baseUrl: 'https://tmdb.test/3', spacingMs: 0, cacheDir: tempCacheDir(), ...extra });
 
 const movie = {
   id: 603,

@@ -13,6 +13,7 @@ import { episode, movie, title } from '../helpers/test-fixtures.ts';
 import { hashOf, makeTorrent, MIB, startPipeline, until } from '../helpers/test-pipeline.ts';
 import { startFakeQbit } from '../helpers/test-qbit.ts';
 import { createTmdbFixture, MOVIE_ID, SERIES_ID } from '../helpers/test-wholphin.ts';
+import { tempCacheDir } from '../helpers/test-cache.ts';
 
 type Pipe = Awaited<ReturnType<typeof startPipeline>>;
 type Preview = { hash: string; version: string; files: { path: string; episodes: EpisodeRef[] }[] };
@@ -61,7 +62,7 @@ function seed(name: string, files: string[], progress: number) {
 
 beforeEach(async () => {
   pipe = await startPipeline({ handlers: (deps) => ({ 'queue.initial': queueInitialHandler(deps) }) });
-  const tmdb = createTmdb({ apiKey: 'k', fetch: createTmdbFixture().fetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0 });
+  const tmdb = createTmdb({ apiKey: 'k', fetch: createTmdbFixture().fetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0, cacheDir: tempCacheDir() });
   api = await pipe.api({ tmdb });
 });
 

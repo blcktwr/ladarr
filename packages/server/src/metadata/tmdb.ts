@@ -1,7 +1,11 @@
+import { readdir, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { MediaType } from '@ladarr/shared/enums';
-import type { CastMember, DiscoveryPerson, PersonCredits, SearchResult, WatchProvider, WatchRegion } from '@ladarr/shared/types';
+import type { CacheKind, CastMember, DiscoveryPerson, PersonCredits, SearchResult, WatchProvider, WatchRegion } from '@ladarr/shared/types';
+import cacache from 'cacache';
 import { outboundFetch } from '../core/http.ts';
 import { JobError } from '../core/jobs.ts';
+import { log } from '../core/log.ts';
 import type { DiscoverPage, EpisodeMeta, ReleaseKind, TitleMeta, TmdbErrorCode, TmdbOptions, TmdbRaw } from '../types.ts';
 
 // TMDB numbers its release types from 1.
@@ -16,8 +20,9 @@ export class TmdbError extends JobError {
   }
 }
 
-const MAX_CACHED = 500;
 const MAX_CAST = 12;
+// The terms of TMDB do not permit a cache of more than 6 months.
+const MAX_AGE_MS = 180 * 24 * 60 * 60_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
@@ -126,10 +131,14 @@ export function createTmdb({
   baseUrl = 'https://api.themoviedb.org/3',
   timeoutMs = 10_000,
   spacingMs = 40,
-  ttlMs = 5 * 60_000,
+  ttlMs = 24 * 60 * 60_000,
+  cacheDir,
+  imageUrl = 'https://image.tmdb.org/t/p',
+  enabled = () => true,
 }: TmdbOptions) {
   const send = outboundFetch('TMDB', fetchImpl);
-  const cache = new Map<string, { at: number; value: unknown }>();
+  // The discover and trending lists change faster than a title.
+  const feedTtl = Math.min(ttlMs, 5 * 60_000);
   const pending = new Map<string, Promise<unknown>>();
   let nextStart = 0;
   // Null until a request ends. The last request decides, so the state follows the provider.
@@ -163,34 +172,88 @@ export function createTmdb({
     }
   }
 
+  // A cache that does not operate does not stop a request. A missing entry is not a failure.
+  async function load(kind: CacheKind, key: string) {
+    if (!enabled(kind)) return;
+    try {
+      const entry = await cacache.get(join(cacheDir, kind), key);
+      return Date.now() - entry.metadata.at < MAX_AGE_MS ? entry : undefined;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log.warn('could not read the cache', { error });
+    }
+  }
+
+  async function store(kind: CacheKind, key: string, data: string | Buffer, type?: string) {
+    if (!enabled(kind)) return;
+    try {
+      await cacache.put(join(cacheDir, kind), key, data, { metadata: { at: Date.now(), type } });
+    } catch (error) {
+      log.warn('could not write the cache', { error });
+    }
+  }
+
+  // The bytes that the files of a cache take on disk, as du counts them. A folder that does not exist holds nothing.
+  async function size(kind: CacheKind) {
+    const entries = await readdir(join(cacheDir, kind), { recursive: true, withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return [];
+    });
+    // A clear or a sweep can remove a file after the list, so that file holds nothing.
+    const files = entries.filter((entry) => entry.isFile()).map((entry) => stat(join(entry.parentPath, entry.name)).then(({ blocks }) => blocks * 512, () => 0));
+    return (await Promise.all(files)).reduce((total, bytes) => total + bytes, 0);
+  }
+
   // Equal requests that run at the same time share one call. An old answer stands in while TMDB is down.
-  function get(path: string, params: Record<string, string> = {}, ttl = ttlMs): Promise<unknown> {
+  async function get(path: string, params: Record<string, string> = {}, ttl = ttlMs): Promise<unknown> {
     const key = `${path}?${new URLSearchParams(Object.entries(params).sort())}`;
-    const hit = cache.get(key);
-    if (hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.value);
+    // A call that asks for fresh data (ttl 0) reads nothing, so it sees a failure, and a refresh never saves old data as new.
+    const hit = ttl > 0 ? await load('data', key) : undefined;
+    if (hit && Date.now() - hit.metadata.at < ttl) return JSON.parse(hit.data.toString());
     let call = pending.get(key);
     if (!call) {
       call = request(path, params)
         .then(
-          (value) => {
+          async (value) => {
             health = { error: null };
-            cache.delete(key);
-            cache.set(key, { at: Date.now(), value });
-            if (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value!);
+            await store('data', key, JSON.stringify(value));
             return value;
           },
           (error: TmdbError) => {
             // A 404 shows that TMDB answers and accepts the key.
             health = { error: error.code === 'not_found' ? null : error };
-            // A call that asks for fresh data (ttl 0) must see the failure, so a refresh never saves old data as new.
-            if (hit && ttl > 0 && (error.code === 'unavailable' || error.code === 'rate_limited')) return hit.value;
             throw error;
           },
         )
         .finally(() => pending.delete(key));
       pending.set(key, call);
     }
-    return call;
+    try {
+      return await call;
+    } catch (error) {
+      const { code } = error as TmdbError;
+      if (hit && (code === 'unavailable' || code === 'rate_limited')) return JSON.parse(hit.data.toString());
+      throw error;
+    }
+  }
+
+  // An image does not come from the API, so it takes no request slot and does not change the health state.
+  async function image(size: string, file: string): Promise<{ type: string; data: Buffer }> {
+    const key = `${size}/${file}`;
+    const hit = await load('images', key);
+    if (hit) return { type: hit.metadata.type, data: hit.data };
+    let res: Response;
+    let data: Buffer;
+    try {
+      res = await send(`${imageUrl}/${key}`, { signal: AbortSignal.timeout(timeoutMs) });
+      data = Buffer.from(await res.arrayBuffer());
+    } catch {
+      throw new TmdbError('unavailable', `TMDB did not answer ${key}`);
+    }
+    if (res.status === 404) throw new TmdbError('not_found', `TMDB has no ${key}`);
+    const type = res.headers.get('content-type') ?? '';
+    if (!res.ok || !type.startsWith('image/')) throw new TmdbError('unavailable', `TMDB sent no image for ${key}`);
+    await store('images', key, data, type);
+    return { type, data };
   }
 
   // Pass ttl 0 to skip the cache.
@@ -214,6 +277,19 @@ export function createTmdb({
 
   return {
     status,
+    image,
+    sizes: async () => ({ images: await size('images'), data: await size('data') }),
+
+    // The folder goes as a whole. cacache.rm.all reads the path as a pattern, so it can miss a folder with brackets.
+    clear: (kind: CacheKind) => rm(join(cacheDir, kind), { recursive: true, force: true, maxRetries: 3 }),
+
+    // shortcut: verify reads every file, clean the index only if the cache gets large
+    async sweep() {
+      for (const kind of ['images', 'data'] as const) {
+        // @ts-expect-error The types give a text for the filter, but cacache calls it as a function.
+        await cacache.verify(join(cacheDir, kind), { filter: (entry: { metadata?: { at: number } }) => Date.now() - (entry.metadata?.at ?? 0) < MAX_AGE_MS });
+      }
+    },
 
     // One request that shows whether TMDB answers and accepts the key.
     async check() {
@@ -231,7 +307,7 @@ export function createTmdb({
 
     // The titles of a discover list, in the order of TMDB.
     async discoverResults(mediaType: MediaType, params: Record<string, string> = {}): Promise<DiscoverPage> {
-      const raw = (await get(`/discover/${mediaType}`, params)) as TmdbRaw;
+      const raw = (await get(`/discover/${mediaType}`, params, feedTtl)) as TmdbRaw;
       return { results: list(raw?.results).map((item) => searchResult(item, mediaType)), totalPages: numberOrNull(raw?.total_pages) ?? 1 };
     },
 
@@ -302,11 +378,11 @@ export function createTmdb({
     searchPage,
 
     discover(mediaType: MediaType, params: Record<string, string>): Promise<unknown> {
-      return get(`/discover/${mediaType}`, params);
+      return get(`/discover/${mediaType}`, params, feedTtl);
     },
 
     trending(mediaType: 'all' | MediaType, window: 'day' | 'week', page = 1, language?: string): Promise<unknown> {
-      return get(`/trending/${mediaType}/${window}`, { page: String(page), ...(language ? { language } : {}) });
+      return get(`/trending/${mediaType}/${window}`, { page: String(page), ...(language ? { language } : {}) }, feedTtl);
     },
 
     detailsRaw(mediaType: MediaType, id: number, language?: string): Promise<unknown> {

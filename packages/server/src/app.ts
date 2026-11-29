@@ -12,6 +12,9 @@ import { jsonOnly } from './helpers/auth.ts';
 import { db } from './core/db.ts';
 import { alertsGet } from './routes/alerts/get.ts';
 import { eventsGet } from './routes/events/get.ts';
+import { imageGet } from './routes/images/[size]/[file]/get.ts';
+import { cacheDelete } from './routes/cache/[kind]/delete.ts';
+import { cacheGet } from './routes/cache/get.ts';
 import { healthGet } from './routes/health/get.ts';
 import { systemLogs } from './routes/system/logs/get.ts';
 import { systemReset } from './routes/system/reset/post.ts';
@@ -184,6 +187,9 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
   api.get('/calendar/feed.ics', calendarFeed());
   api.use(requireAuth());
   api.get('/events', eventsGet(events));
+  api.get('/images/:size/:file', imageGet(tmdb));
+  api.get('/cache', cacheGet(tmdb));
+  api.delete('/cache/:kind', cacheDelete(tmdb));
   const searchTargetHandler = searchTarget(tmdb);
   api.get('/discovery', discoveryGet(tmdb));
   api.get('/discovery/filters', discoveryFiltersGet(tmdb));
@@ -355,9 +361,9 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
   }
   // The requests that one call of the API sends belong to it, so its lines of the log link to them.
   app.use((_req, _res, next) => withOutboundRequests(next));
-  // A read of the log would log itself, and the tail of the log page would fill the file.
+  // A read of the log would log itself, and the tail of the log page would fill the file. A gallery asks for many images.
   app.use(inbound({
-    quiet: [`${urlBase}/api/health`, `${urlBase}/api/system/logs`],
+    quiet: [`${urlBase}/api/health`, `${urlBase}/api/system/logs`, `${urlBase}/api/images/`],
     seerrPaths: [`${urlBase}/seerr`, `${urlBase}/api/v1`],
   }));
   // Seerr and other callers use /api/v3 on their own. The answer names the right paths, because the native API would answer 401.

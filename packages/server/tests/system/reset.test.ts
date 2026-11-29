@@ -104,12 +104,16 @@ describe('factory reset', () => {
   const queue = (): QueueData => JSON.parse(readFileSync(join(config, 'queue.json'), 'utf8'));
   const text = (path: string) => readFileSync(path, 'utf8');
   const log = (path: string) => join(config, 'logs', path);
+  // A file of the test in the cache folder. The server does not touch it, also when it makes the folder again.
+  const cacheFile = () => join(config, 'cache', 'entry');
 
   async function install(change?: (data: Data) => void) {
     writeFileSync(join(media, primary), 'primary video');
     writeFileSync(join(media, variant), 'alternate video');
     writeFileSync(join(media, unrelated), 'personal notes');
     writeFileSync(join(outside, primary), 'outside video');
+    mkdirSync(join(config, 'cache'));
+    writeFileSync(cacheFile(), 'cached answer');
     for (const path of logPaths) writeFileSync(log(path), `${oldLog}\n`);
 
     const saved = emptyData();
@@ -150,6 +154,7 @@ describe('factory reset', () => {
   it('clears persisted data and owned files, invalidates credentials, and allows a fresh setup', async () => {
     const { app, owner, apiKey, backup } = await install();
     const second = await app.session('/auth/login', password);
+    expect(existsSync(cacheFile())).toBe(true);
     const reset = await app.post('/system/reset', { confirm: true }, owner);
     expect(reset.status, await reset.clone().text()).toBe(200);
     expect(await reset.json()).toEqual({ ok: true });
@@ -163,6 +168,7 @@ describe('factory reset', () => {
     expect(text(join(media, unrelated))).toBe('personal notes');
     expect(text(join(outside, primary))).toBe('outside video');
     expect(existsSync(backup)).toBe(false);
+    expect(existsSync(cacheFile())).toBe(false);
     for (const path of logPaths) {
       expect(existsSync(log(path)) ? text(log(path)) : '', path).not.toContain(oldLog);
     }

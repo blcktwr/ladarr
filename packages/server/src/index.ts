@@ -57,7 +57,7 @@ if (existsSync(resumeAfterUpdate)) {
 configureItemLogs();
 const events = createEvents();
 
-const tmdb = config.tmdbApiKey ? createTmdb({ apiKey: config.tmdbApiKey, baseUrl: config.tmdbBaseUrl }) : undefined;
+const tmdb = config.tmdbApiKey ? createTmdb({ apiKey: config.tmdbApiKey, baseUrl: config.tmdbBaseUrl, imageUrl: config.tmdbImageUrl, cacheDir: config.cacheDir, enabled: (kind) => db.data.settings.cache[kind] }) : undefined;
 if (!tmdb) log.warn('No TMDB key is in this build, so titles cannot be searched');
 // Not awaited: the server starts at once, and the status shows the result when it arrives.
 else void withOutboundRequests(() => tmdb.check().then(({ ok, code }) => ok || log.warn('TMDB check failed', { code })));

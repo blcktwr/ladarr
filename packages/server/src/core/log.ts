@@ -305,7 +305,9 @@ function seerrDetails(req: Request, res: Response) {
 export function inbound({ quiet = [], seerrPaths = [] }: { quiet?: string[]; seerrPaths?: string[] } = {}): RequestHandler {
   const prefixes = seerrPaths.map((base) => base.toLowerCase());
   return (req, res, next) => {
-    if (quiet.includes(req.originalUrl.split('?')[0]!)) return next();
+    const asked = req.originalUrl.split('?')[0]!;
+    // A quiet path that ends with a slash covers each path under it.
+    if (quiet.some((entry) => (entry.endsWith('/') ? asked.startsWith(entry) : asked === entry))) return next();
     const url = URL.parse(req.originalUrl, `${req.protocol}://${req.get('host') ?? 'localhost'}`);
     if (url) {
       url.username = '';

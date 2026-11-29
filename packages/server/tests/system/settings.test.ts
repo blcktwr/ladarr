@@ -29,6 +29,7 @@ describe('settings', () => {
   it('starts with defaults and offers the two profiles of version 1', async () => {
     const { body } = await app.get('/settings');
     expect(body.settings).toMatchObject({ setupCompleted: false, audio: null, timeZone: 'UTC' });
+    expect(body.settings.cache).toEqual({ images: true, data: true });
     expect(body.settings).not.toHaveProperty('keepQueueLogs');
     expect(body.settings).not.toHaveProperty('upgrades');
     expect(body.settings).not.toHaveProperty('defaultPreset');
@@ -73,6 +74,27 @@ describe('settings', () => {
     expect(res).toMatchObject({ status: 400, body: { error: 'invalid_setting', field: 'timeZone' } });
     expect((await app.get('/settings')).body.settings).toEqual(before);
   });
+
+  it('saves one cache or both, and keeps the value of the other', async () => {
+    const save = async (cache: object) => {
+      expect((await app.patch('/settings', { cache })).status).toBe(200);
+      return (await app.get('/settings')).body.settings.cache;
+    };
+    expect(await save({ images: false })).toEqual({ images: false, data: true });
+    expect(await save({ data: false })).toEqual({ images: false, data: false });
+    expect(await save({ images: true })).toEqual({ images: true, data: false });
+    expect(await save({ images: true, data: true })).toEqual({ images: true, data: true });
+  });
+
+  it.each([true, null, ['images'], 'images', { other: false }, { images: false, other: false }, { images: 'false' }, { data: 0 }, { images: false, data: null }])(
+    'rejects the cache value %j and changes nothing',
+    async (cache) => {
+      const before = (await app.get('/settings')).body.settings;
+      const res = await app.patch('/settings', { theme: 'dark', cache });
+      expect(res).toEqual({ status: 400, body: { error: 'invalid_setting', field: 'cache' } });
+      expect((await app.get('/settings')).body.settings).toEqual(before);
+    },
+  );
 
   it.each([
     [{ region: 'AR' }, 'region'],
