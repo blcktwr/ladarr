@@ -1,7 +1,7 @@
 import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MediaType } from '@ladarr/shared/enums';
-import type { CacheKind, CastMember, DiscoveryPerson, PersonCredits, SearchResult, WatchProvider, WatchRegion } from '@ladarr/shared/types';
+import type { CacheKind, CastMember, DiscoveryPerson, LanguageName, PersonCredits, SearchResult, WatchProvider, WatchRegion } from '@ladarr/shared/types';
 import cacache from 'cacache';
 import { outboundFetch } from '../core/http.ts';
 import { JobError } from '../core/jobs.ts';
@@ -31,12 +31,12 @@ const numberOrNull = (value: unknown) => (typeof value === 'number' && Number.is
 const yearOf = (date: string | null) => (date && /^\d{4}-/.test(date) ? Number(date.slice(0, 4)) : null);
 const list = (value: unknown): TmdbRaw[] => (Array.isArray(value) ? value : []);
 
-// The countries of a TMDB list, in alphabetical order.
-const regionsOf = (value: unknown): WatchRegion[] =>
+// The codes and the English names of a TMDB list, in alphabetical order.
+const namesOf = (value: unknown, codeKey: 'iso_3166_1' | 'iso_639_1') =>
   list(value)
-    .flatMap((region) => {
-      const code = text(region?.iso_3166_1);
-      const name = text(region?.english_name);
+    .flatMap((item) => {
+      const code = text(item?.[codeKey]);
+      const name = text(item?.english_name);
       return code && name ? [{ code, name }] : [];
     })
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -363,23 +363,12 @@ export function createTmdb({
     // The countries that have watch providers, in alphabetical order.
     async watchRegions(): Promise<WatchRegion[]> {
       const raw = (await get('/watch/providers/regions', {}, LIST_TTL)) as TmdbRaw;
-      return regionsOf(raw?.results);
+      return namesOf(raw?.results, 'iso_3166_1');
     },
 
-    // Every country that TMDB knows, in alphabetical order.
-    async countries(): Promise<WatchRegion[]> {
-      return regionsOf(await get('/configuration/countries', {}, LIST_TTL));
-    },
-
-    // The countries of origin of a movie. The lists of TMDB do not give them. A movie that TMDB does not have has none.
-    async originCountries(id: number): Promise<string[]> {
-      try {
-        const raw = (await get(`/movie/${id}`)) as TmdbRaw;
-        return list(raw?.origin_country);
-      } catch (error) {
-        if ((error as TmdbError).code === 'not_found') return [];
-        throw error;
-      }
+    // Every language that TMDB knows, in alphabetical order.
+    async languages(): Promise<LanguageName[]> {
+      return namesOf(await get('/configuration/languages', {}, LIST_TTL), 'iso_639_1');
     },
 
     // The watch providers of a country for one media type, in the order of priority of TMDB.

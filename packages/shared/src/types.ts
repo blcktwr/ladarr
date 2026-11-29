@@ -85,6 +85,9 @@ export type DiscoveryGenre = { name: string; movie: number | null; tv: number | 
 // A country of the watch providers, named as TMDB names it.
 export type WatchRegion = { code: string; name: string };
 
+// A language, with its English name in TMDB.
+export type LanguageName = { code: string; name: string };
+
 // A streaming service of a country. The logo is a path of the TMDB image host.
 export type WatchProvider = { id: number; name: string; logoPath: string | null };
 
@@ -328,7 +331,7 @@ export type SettingsData = {
   audio: { language: string; strict: boolean } | null;
   naming: { movie: string; episode: string };
   cache: Record<CacheKind, boolean>;
-  bannedCountries: string[];
+  bannedLanguages: string[];
 };
 
 export type SettingsResponse = {

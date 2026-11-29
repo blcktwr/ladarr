@@ -4,13 +4,13 @@ import { safeEqual } from '../core/auth.ts';
 import { db } from '../core/db.ts';
 import { onError } from '../core/errors.ts';
 import { inbound } from '../core/log.ts';
-import { isBannedOrigin, withoutBanned } from '../helpers/banned.ts';
+import { isBanned } from '../helpers/banned.ts';
 import { isMonitored, seriesCounts } from '../library/library.ts';
 import { AddError, addTitle } from '../library/tools/add.ts';
 import { TmdbError } from '../metadata/tmdb.ts';
 import { restoreGate } from '../system/restore.ts';
 import { clock, firstProfileId, isObject, presentFile } from './common.ts';
-import type { CompatDeps, Db, SeerrOptions, SeerrRequest, Title, Tmdb } from '../types.ts';
+import type { CompatDeps, Db, SeerrOptions, SeerrRequest, Title } from '../types.ts';
 
 const UNKNOWN = 1;
 const PROCESSING = 3;
@@ -25,6 +25,9 @@ const ACTIVE_STAGES = new Set(['fetching', 'waiting_slot', 'sending', 'downloadi
 const fail = (res: Response, status: number, message: string) => void res.status(status).json({ status, message });
 const unsupported = (message: string): RequestHandler => (_req, res) => fail(res, 501, message);
 const list = (value: unknown) => (Array.isArray(value) ? value : []);
+// Leaves out the movies in a banned language. A list of one media type can leave the type of its items out.
+const shown = (items: unknown, fallbackType?: MediaType) =>
+  list(items).filter((item) => !(isObject(item) && isBanned(item.media_type || fallbackType, item.original_language)));
 const iso = (ms: number) => new Date(ms).toISOString();
 
 function tmdbFailure(res: Response, error: unknown) {
@@ -370,7 +373,7 @@ function personResult(item: Record<string, unknown>): Record<string, unknown> {
     profilePath: textOrNull(item.profile_path),
     adult: Boolean(item.adult),
     mediaType: 'person',
-    knownFor: list(item.known_for).flatMap((known) => (isObject(known) ? [resultItem(known)] : [])),
+    knownFor: shown(item.known_for).flatMap((known) => (isObject(known) ? [resultItem(known)] : [])),
   };
 }
 
@@ -495,21 +498,13 @@ function resultItem(item: unknown, fallbackType?: MediaType): unknown {
   return item;
 }
 
-// The TMDB ID of an item that is a movie. A list of one media type can leave the type of its items out.
-const movieIdOf = (fallbackType?: MediaType) => (item: unknown) =>
-  isObject(item) && (textValue(item.media_type) || fallbackType) === 'movie' && typeof item.id === 'number' ? item.id : undefined;
-
-async function pageResource(tmdb: Tmdb, raw: unknown, fallbackType?: MediaType) {
+function pageResource(raw: unknown, fallbackType?: MediaType) {
   const data = isObject(raw) ? raw : {};
-  const shown = await withoutBanned(tmdb, list(data.results), movieIdOf(fallbackType));
-  // A person lists the titles that they are known for.
-  const results = await Promise.all(shown.map(async (item) =>
-    isObject(item) && item.media_type === 'person' ? { ...item, known_for: await withoutBanned(tmdb, list(item.known_for), movieIdOf()) } : item));
   return {
     page: typeof data.page === 'number' ? data.page : 1,
     totalPages: typeof data.total_pages === 'number' ? data.total_pages : 1,
     totalResults: typeof data.total_results === 'number' ? data.total_results : 0,
-    results: results.map((item) => resultItem(item, fallbackType)),
+    results: shown(data.results, fallbackType).map((item) => resultItem(item, fallbackType)),
   };
 }
 
@@ -605,7 +600,7 @@ export function seerrRouter(deps: CompatDeps) {
     if (!query) return fail(res, 400, 'The query is missing.');
     if (!deps.tmdb) return tmdbMissing(res);
     try {
-      res.json(await pageResource(deps.tmdb, await deps.tmdb.searchPage(query, Number(pageOf(req.query.page)), languageOf(req.query))));
+      res.json(pageResource(await deps.tmdb.searchPage(query, Number(pageOf(req.query.page)), languageOf(req.query))));
     } catch (error) {
       tmdbFailure(res, error);
     }
@@ -615,7 +610,7 @@ export function seerrRouter(deps: CompatDeps) {
     if (!deps.tmdb) return tmdbMissing(res);
     try {
       const params = discoverParams(req.query as Record<string, unknown>, mediaType);
-      res.json(await pageResource(deps.tmdb, await deps.tmdb.discover(mediaType, params), mediaType));
+      res.json(pageResource(await deps.tmdb.discover(mediaType, params), mediaType));
     } catch (error) {
       tmdbFailure(res, error);
     }
@@ -627,7 +622,7 @@ export function seerrRouter(deps: CompatDeps) {
   router.get('/discover/trending', async (req, res) => {
     if (!deps.tmdb) return tmdbMissing(res);
     try {
-      res.json(await pageResource(deps.tmdb, await deps.tmdb.trending('all', 'day', Number(pageOf(req.query.page)), languageOf(req.query))));
+      res.json(pageResource(await deps.tmdb.trending('all', 'day', Number(pageOf(req.query.page)), languageOf(req.query))));
     } catch (error) {
       tmdbFailure(res, error);
     }
@@ -638,7 +633,7 @@ export function seerrRouter(deps: CompatDeps) {
     try {
       const params = discoverParams(req.query as Record<string, unknown>, 'movie');
       params['primary_release_date.gte'] = new Date().toISOString().slice(0, 10);
-      res.json(await pageResource(deps.tmdb, await deps.tmdb.discover('movie', params), 'movie'));
+      res.json(pageResource(await deps.tmdb.discover('movie', params), 'movie'));
     } catch (error) {
       tmdbFailure(res, error);
     }
@@ -649,7 +644,7 @@ export function seerrRouter(deps: CompatDeps) {
     try {
       const params = discoverParams(req.query as Record<string, unknown>, 'tv');
       params['first_air_date.gte'] = new Date().toISOString().slice(0, 10);
-      res.json(await pageResource(deps.tmdb, await deps.tmdb.discover('tv', params), 'tv'));
+      res.json(pageResource(await deps.tmdb.discover('tv', params), 'tv'));
     } catch (error) {
       tmdbFailure(res, error);
     }
@@ -684,7 +679,7 @@ export function seerrRouter(deps: CompatDeps) {
     try {
       const raw = await deps.tmdb.detailsRaw(mediaType, id, languageOf(req.query));
       if (!isObject(raw)) return fail(res, 503, 'TMDB is not available.');
-      if (mediaType === 'movie' && isBannedOrigin(list(raw.origin_country))) return fail(res, 404, 'Not found.');
+      if (isBanned(mediaType, raw.original_language)) return fail(res, 404, 'Not found.');
       res.json(mediaType === 'movie' ? movieDetailsOf(raw) : tvDetailsOf(raw));
     } catch (error) {
       tmdbFailure(res, error);
@@ -704,7 +699,7 @@ export function seerrRouter(deps: CompatDeps) {
       const page = Number(pageOf(req.query.page));
       const language = languageOf(req.query);
       const raw = kind === 'similar' ? await deps.tmdb.similar(mediaType, id, page, language) : await deps.tmdb.recommendationsPage(mediaType, id, page, language);
-      res.json(await pageResource(deps.tmdb, raw, mediaType));
+      res.json(pageResource(raw, mediaType));
     } catch (error) {
       tmdbFailure(res, error);
     }
@@ -722,23 +717,18 @@ export function seerrRouter(deps: CompatDeps) {
     try {
       const raw = await deps.tmdb.personCredits(id, languageOf(req.query));
       const data = isObject(raw) ? raw : {};
-      const [cast, crew] = await Promise.all([data.cast, data.crew].map((credits) => withoutBanned(deps.tmdb!, list(credits), movieIdOf())));
-      res.json({ id, cast: cast!.map((item) => personCreditOf(item)), crew: crew!.map((item) => personCreditOf(item)) });
+      res.json({ id, cast: shown(data.cast).map((item) => personCreditOf(item)), crew: shown(data.crew).map((item) => personCreditOf(item)) });
     } catch (error) {
       tmdbFailure(res, error);
     }
   });
 
-  router.get('/request', async (_req, res) => {
-    // Without TMDB, the country of a movie is not known.
-    if (!deps.tmdb && db.data.settings.bannedCountries.length) return tmdbMissing(res);
-    try {
-      const saved = Object.values(db.data.seerr.requests).sort((a, b) => b.id - a.id);
-      const records = await withoutBanned(deps.tmdb!, saved, (record) => (record.mediaType === 'movie' ? record.tmdbId : undefined));
-      res.json({ pageInfo: { page: 1, pages: 1, results: records.length }, results: records.map((record) => requestResource(record)) });
-    } catch (error) {
-      tmdbFailure(res, error);
-    }
+  router.get('/request', (_req, res) => {
+    // The language of a request comes from its library title.
+    const records = Object.values(db.data.seerr.requests)
+      .filter(({ mediaType, tmdbId }) => !isBanned(mediaType, db.data.titles[`${mediaType}:${tmdbId}`]?.meta.originalLanguage))
+      .sort((a, b) => b.id - a.id);
+    res.json({ pageInfo: { page: 1, pages: 1, results: records.length }, results: records.map((record) => requestResource(record)) });
   });
 
   router.post('/request', async (req, res) => {

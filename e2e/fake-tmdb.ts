@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 // A small TMDB for tests. It knows one movie and one series, and it speaks the part of API v3 that ladarr uses.
 // The benchmark also asks for movies 900001 to 900026. Each one is a movie with a name from this list.
 const MOVIE = { id: 2, title: 'Movie Name', original_title: 'Movie Name', release_date: '2019-06-01', overview: 'A movie for the end-to-end tests.', original_language: 'en', poster_path: '/movie-poster.svg', backdrop_path: '/movie-backdrop.svg', genre_ids: [28] };
-const SERIES = { id: 1, name: 'Show Name', original_name: 'Show Name', first_air_date: '2020-01-01', overview: 'A series for the end-to-end tests.', original_language: 'en', poster_path: null, genre_ids: [35], origin_country: ['IN'] };
+const SERIES = { id: 1, name: 'Show Name', original_name: 'Show Name', first_air_date: '2020-01-01', overview: 'A series for the end-to-end tests.', original_language: 'en', poster_path: null, genre_ids: [35] };
 const TWO_SEASONS = { id: 3, name: 'Two Seasons', original_name: 'Two Seasons', first_air_date: '2021-01-01', overview: 'A series with two seasons for the end-to-end tests.', original_language: 'en', poster_path: null };
 // The picture of every image path, at any size.
 const IMAGE = '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="3"/>';
@@ -32,7 +32,7 @@ export async function startFakeTmdb() {
     // The image host.
     if (path.startsWith('/t/p/')) return void res.writeHead(200, { 'content-type': 'image/svg+xml' }).end(IMAGE);
     if (path === '/configuration') return send({});
-    if (path === '/configuration/countries') return send([{ iso_3166_1: 'US', english_name: 'United States' }, { iso_3166_1: 'ES', english_name: 'Spain' }, { iso_3166_1: 'IN', english_name: 'India' }]);
+    if (path === '/configuration/languages') return send([{ iso_639_1: 'en', english_name: 'English', name: 'English' }, { iso_639_1: 'es', english_name: 'Spanish', name: 'Español' }, { iso_639_1: 'hi', english_name: 'Hindi', name: 'हिन्दी' }]);
     if (path === '/search/multi') {
       const query = (url.searchParams.get('query') ?? '').toLowerCase();
       return send({
@@ -78,8 +78,7 @@ export async function startFakeTmdb() {
     const id = Number(/^\/movie\/(\d+)$/.exec(path)?.[1]);
     const movie = id === 2 ? MOVIE : benchMovie(id);
     if (movie) {
-      // As with TMDB, only the details of a movie have its country.
-      return send({ ...movie, ...(id === 2 ? { origin_country: ['IN'] } : {}), status: 'Released', runtime: 100, vote_count: id === 2 ? 10 : 0, vote_average: 7.5, external_ids: { imdb_id: 'tt0000002' }, release_dates: { results: [{ iso_3166_1: 'US', release_dates: [{ type: 4, release_date: '2019-06-01T00:00:00.000Z' }] }] } });
+      return send({ ...movie, status: 'Released', runtime: 100, vote_count: id === 2 ? 10 : 0, vote_average: 7.5, external_ids: { imdb_id: 'tt0000002' }, release_dates: { results: [{ iso_3166_1: 'US', release_dates: [{ type: 4, release_date: '2019-06-01T00:00:00.000Z' }] }] } });
     }
     if (path === '/tv/1') {
       return send({ ...SERIES, status: 'Returning Series', episode_run_time: [45], vote_count: 10, vote_average: 8.1, external_ids: { tvdb_id: 55, imdb_id: 'tt0000001' }, seasons: [{ season_number: 1, episode_count: EPISODES.length, air_date: '2020-01-01' }] });

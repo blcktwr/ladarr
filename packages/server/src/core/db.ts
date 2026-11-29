@@ -38,7 +38,7 @@ export const emptyData = (): Data => ({
     audio: null,
     naming: { ...DEFAULT_NAMING },
     cache: { images: true, data: true },
-    bannedCountries: [],
+    bannedLanguages: [],
   },
   profiles: defaultProfiles(),
   profileOrder: ['p1080', 'p2160'],
@@ -103,8 +103,10 @@ export function rememberTorrent(data: Data, entry: QueueEntry, state: QueueState
 // A file from an older version can lack a collection that a newer version added.
 export function withDefaults(data: Data): Data {
   const empty = emptyData();
-  const loaded = { ...empty.settings, ...data.settings } as Settings & { maxAliases?: number; aliasLanguages?: string[] | null; upgrades?: { enabled: boolean; stopAt: string }; defaultPreset?: string; recentDays?: number; recoveryDays?: number; region?: string; keepQueueLogs?: boolean };
+  const loaded = { ...empty.settings, ...data.settings } as Settings & { maxAliases?: number; aliasLanguages?: string[] | null; upgrades?: { enabled: boolean; stopAt: string }; defaultPreset?: string; recentDays?: number; recoveryDays?: number; region?: string; keepQueueLogs?: boolean; bannedCountries?: string[] };
   delete loaded.keepQueueLogs;
+  // The ban is by original language now.
+  delete loaded.bannedCountries;
   // The movie release region is gone from the settings.
   delete loaded.region;
   // An older file has the number of aliases. The search asks for every alias now.

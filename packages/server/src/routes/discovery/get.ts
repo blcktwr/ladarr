@@ -1,6 +1,6 @@
 import type { DiscoveryGenre, DiscoveryPage, DiscoveryRow, DiscoverySort } from '@ladarr/shared/types';
 import type { RequestHandler } from 'express';
-import { movieOf, withoutBanned } from '../../helpers/banned.ts';
+import { withoutBanned } from '../../helpers/banned.ts';
 import { inLibrary, MAX_QUERY, searchById } from '../../helpers/search.ts';
 import { discoveryGenres } from './genres.ts';
 import type { MediaType } from '@ladarr/shared/enums';
@@ -74,13 +74,13 @@ export function discoveryGet(tmdb: Tmdb | undefined): RequestHandler {
       const { results, people, totalPages } = match
         ? { results: page === 1 ? match.results : [], people: [], totalPages: 1 }
         : await source.page(query, page);
-      const candidates = await withoutBanned(tmdb, results.filter((item) => {
+      const candidates = withoutBanned(results).filter((item) => {
         const genreId = genre?.[item.mediaType];
         return (!type || item.mediaType === type) &&
           (!from || (item.date && item.date >= from)) && (!to || (item.date && item.date <= to)) &&
           (!hasRating || (item.rating !== null && item.rating > 0 && item.rating >= ratingMin && item.rating <= ratingMax)) &&
           (!genre || (genreId != null && item.genreIds.includes(genreId)));
-      }), movieOf);
+      });
       // TMDB gives the watch providers per title. Only the titles that pass the other filters need this request.
       const matches = region && providers.length ? (await Promise.all(candidates.map(async (item) => {
         const services = await source.providers(item.mediaType, item.tmdbId, region);
@@ -113,13 +113,10 @@ export function discoveryGet(tmdb: Tmdb | undefined): RequestHandler {
       ...(genre?.[mediaType] ? { with_genres: String(genre[mediaType]) } : {}),
       ...(providers.length ? { with_watch_providers: providers.join('|'), watch_region: region } : {}),
     });
-    const answers = await Promise.all(lists.map(async (mediaType) => {
-      const answer = await tmdb.discoverResults(mediaType, params(mediaType));
-      return { ...answer, results: await withoutBanned(tmdb, answer.results, movieOf) };
-    }));
+    const answers = await Promise.all(lists.map((mediaType) => tmdb.discoverResults(mediaType, params(mediaType))));
     const rows: DiscoveryRow[] = lists.map((mediaType, index) => ({
       id: mediaType === 'movie' ? 'movies' : 'series',
-      results: map(answers[index]!.results),
+      results: map(withoutBanned(answers[index]!.results)),
     }));
     const body: DiscoveryPage = { page, totalPages: Math.max(...answers.map((answer) => answer.totalPages)), rows };
     res.json(body);
