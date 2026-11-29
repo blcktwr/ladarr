@@ -328,6 +328,7 @@ export type SettingsData = {
   audio: { language: string; strict: boolean } | null;
   naming: { movie: string; episode: string };
   cache: Record<CacheKind, boolean>;
+  bannedCountries: string[];
 };
 
 export type SettingsResponse = {

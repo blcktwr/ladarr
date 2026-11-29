@@ -38,6 +38,7 @@ export const emptyData = (): Data => ({
     audio: null,
     naming: { ...DEFAULT_NAMING },
     cache: { images: true, data: true },
+    bannedCountries: [],
   },
   profiles: defaultProfiles(),
   profileOrder: ['p1080', 'p2160'],

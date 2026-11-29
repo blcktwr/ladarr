@@ -1,5 +1,6 @@
 import type { SearchResult } from '@ladarr/shared/types';
 import type { RequestHandler } from 'express';
+import { movieOf, withoutBanned } from '../../helpers/banned.ts';
 import { inLibrary, MAX_QUERY, newestFirst, searchById } from '../../helpers/search.ts';
 import type { Tmdb } from '../../types.ts';
 
@@ -15,6 +16,7 @@ export function searchGet(tmdb: Tmdb | undefined): RequestHandler {
     const type = req.query.type === 'movie' || req.query.type === 'tv' ? req.query.type : undefined;
     if (typed && !type) return void res.status(400).json({ error: 'media_type_required' });
     const match = await searchById<SearchResult>(query, typed ? type : undefined, tmdb);
-    res.json({ ...match, results: map(newestFirst(match?.results ?? await tmdb.search(query))) });
+    const results = await withoutBanned(tmdb, match?.results ?? await tmdb.search(query), movieOf);
+    res.json({ ...match, results: map(newestFirst(results)) });
   };
 }

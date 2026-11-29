@@ -52,6 +52,7 @@ import { discoveryGet } from './routes/discovery/get.ts';
 import { discoveryProvidersGet } from './routes/discovery/providers/get.ts';
 import { searchTarget } from './helpers/search.ts';
 import { settingsCompleteSetup } from './routes/settings/complete-setup/post.ts';
+import { settingsCountriesGet } from './routes/settings/countries/get.ts';
 import { settingsGet } from './routes/settings/get.ts';
 import { settingsPatch } from './routes/settings/patch.ts';
 import { librarySearchStart } from './routes/library/search/post.ts';
@@ -223,6 +224,7 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
   api.patch('/library/:key/episodes/:season/:number', titleParam(), libraryEpisodeUpdate({ events }));
   api.delete('/library/:key/episodes/:season/:number', titleParam(), libraryEpisodeDiscard({ events, queue: services?.queue, enqueue }));
   api.get('/settings', settingsGet());
+  api.get('/settings/countries', settingsCountriesGet(tmdb));
   api.patch('/settings', settingsPatch());
   api.post('/settings/complete-setup', settingsCompleteSetup());
   api.get('/quality', qualityGet());

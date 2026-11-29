@@ -15,6 +15,7 @@ import { Indexers } from './indexer-settings.tsx';
 import { FolderSettings, GeneralSettings } from './library-settings.tsx';
 import { Qualities } from './quality-settings.tsx';
 import { Backups, CacheSettings, SystemVersion } from './system-settings.tsx';
+import { BannedSettings } from './banned-settings.tsx';
 import { Webhook } from './webhook-settings.tsx';
 import { Bridges, copy, Help } from './help-settings.tsx';
 
@@ -226,6 +227,9 @@ const categories = [
         </Pane>
         <Pane>
           <FolderSettings />
+        </Pane>
+        <Pane>
+          <BannedSettings />
         </Pane>
       </>
     ),

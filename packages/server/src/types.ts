@@ -36,6 +36,8 @@ export type Settings = {
   naming: NamingTemplates;
   // The caches that the server reads and writes.
   cache: Record<CacheKind, boolean>;
+  // The ISO 3166-1 codes of the countries whose movies are hidden.
+  bannedCountries: string[];
 };
 // One title from a Sonarr or Radarr import. The ledger keeps the result, so a second import skips what is done.
 export type LedgerEntry = {

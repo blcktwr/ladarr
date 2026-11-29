@@ -31,6 +31,16 @@ const numberOrNull = (value: unknown) => (typeof value === 'number' && Number.is
 const yearOf = (date: string | null) => (date && /^\d{4}-/.test(date) ? Number(date.slice(0, 4)) : null);
 const list = (value: unknown): TmdbRaw[] => (Array.isArray(value) ? value : []);
 
+// The countries of a TMDB list, in alphabetical order.
+const regionsOf = (value: unknown): WatchRegion[] =>
+  list(value)
+    .flatMap((region) => {
+      const code = text(region?.iso_3166_1);
+      const name = text(region?.english_name);
+      return code && name ? [{ code, name }] : [];
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+
 function searchResult(raw: TmdbRaw, mediaType: MediaType): SearchResult {
   const id = numberOrNull(raw?.id);
   if (id === null) throw new TmdbError('unavailable', 'TMDB sent an answer without an ID');
@@ -353,13 +363,23 @@ export function createTmdb({
     // The countries that have watch providers, in alphabetical order.
     async watchRegions(): Promise<WatchRegion[]> {
       const raw = (await get('/watch/providers/regions', {}, LIST_TTL)) as TmdbRaw;
-      return list(raw?.results)
-        .flatMap((region) => {
-          const code = text(region?.iso_3166_1);
-          const name = text(region?.english_name);
-          return code && name ? [{ code, name }] : [];
-        })
-        .sort((a, b) => a.name.localeCompare(b.name));
+      return regionsOf(raw?.results);
+    },
+
+    // Every country that TMDB knows, in alphabetical order.
+    async countries(): Promise<WatchRegion[]> {
+      return regionsOf(await get('/configuration/countries', {}, LIST_TTL));
+    },
+
+    // The countries of origin of a movie. The lists of TMDB do not give them. A movie that TMDB does not have has none.
+    async originCountries(id: number): Promise<string[]> {
+      try {
+        const raw = (await get(`/movie/${id}`)) as TmdbRaw;
+        return list(raw?.origin_country);
+      } catch (error) {
+        if ((error as TmdbError).code === 'not_found') return [];
+        throw error;
+      }
     },
 
     // The watch providers of a country for one media type, in the order of priority of TMDB.

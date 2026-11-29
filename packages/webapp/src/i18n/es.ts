@@ -1088,4 +1088,7 @@ export const es: Record<string, string> = {
   'Cache': 'Caché',
   'Images': 'Imágenes',
   'Movies / TVs': 'Movies / TVs',
+  'Banned countries': 'Países baneados',
+  'Select country': 'Seleccionar país',
+  'Content from these countries does not show.': 'No aparecerá contenido de estos países.',
 };

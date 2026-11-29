@@ -37,6 +37,8 @@ function parseChanges(body: unknown): Partial<Settings> | { invalid: string } {
       changes.audio = { language: value.language, strict: value.strict };
     } else if (key === 'cache' && isObject(value) && Object.entries(value).every(([kind, on]) => (kind === 'images' || kind === 'data') && typeof on === 'boolean')) {
       changes.cache = { ...db.data.settings.cache, ...(value as Partial<Settings['cache']>) };
+    } else if (key === 'bannedCountries' && Array.isArray(value) && value.every((code) => typeof code === 'string' && /^[A-Z]{2}$/.test(code))) {
+      changes.bannedCountries = value;
     } else if (key === 'defaultRoots' && isObject(value)) {
       const roots = { ...db.data.settings.defaultRoots };
       for (const type of ['movie', 'tv'] as const) {

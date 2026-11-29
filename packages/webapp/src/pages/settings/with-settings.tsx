@@ -10,5 +10,6 @@ export function WithSettings({ children }: { children: (data: SettingsResponse, 
   const { data, error, isFetching: loading, refetch: reload } = useQuery<SettingsResponse>({ queryKey: ['/settings'] });
   if (error && !data) return <LoadFailed onRetry={reload} />;
   if (loading && !data) return <Spinner label={t('Loading')} />;
-  return <Fragment key={JSON.stringify(data!.settings)}>{children(data!, reload)}</Fragment>;
+  // A banned country changes no card, so it does not clear what a person typed in one.
+  return <Fragment key={JSON.stringify({ ...data!.settings, bannedCountries: undefined })}>{children(data!, reload)}</Fragment>;
 }
