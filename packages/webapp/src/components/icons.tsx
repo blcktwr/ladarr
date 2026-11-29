@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { t } from '../i18n/index.ts';
 
 // Filled icons for the sections. They take the color of the text, and the navbar gives them their size.
 function Icon({ children }: { children: ReactNode }) {
@@ -34,15 +33,6 @@ export function CalendarIcon() {
         d="M6 4.5h12a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-11a3 3 0 0 1 3-3zM6.5 11.5v3h3v-3zM10.5 11.5v3h3v-3zM14.5 11.5v3h3v-3zM6.5 16v3h3v-3zM10.5 16v3h3v-3z"
       />
     </Icon>
-  );
-}
-
-// The Alerts section shows only this icon, so the icon carries the name of its link.
-export function AlertsIcon() {
-  return (
-    <svg role="img" aria-label={t('Alerts')} viewBox="0 0 24 24" fill="currentColor">
-      <path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1z" />
-    </svg>
   );
 }
 

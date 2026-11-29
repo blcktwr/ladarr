@@ -5,8 +5,7 @@ import { Check, Compass, Pause } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useHref, useLocation, useNavigate } from 'react-router';
 import { AuthGate } from './pages/auth/auth.tsx';
-import { AlertsFeed, AlertsIcon, CatalogIcon, LoadFailed, SettingsIcon } from './components/index.ts';
-import { Alerts } from './pages/alerts/alerts.tsx';
+import { AlertsFeed, CatalogIcon, LoadFailed, SettingsIcon } from './components/index.ts';
 import { Discovery } from './pages/discovery/discovery.tsx';
 import { Library } from './pages/library/library.tsx';
 import { Activity } from './pages/activity/activity.tsx';
@@ -23,7 +22,6 @@ const sections = [
   { path: '/discovery', label: 'Discovery', icon: <Compass />, page: <Discovery /> },
   { path: '/catalog', label: 'Catalog', icon: <CatalogIcon />, page: <Library /> },
   { path: '/settings', label: 'Settings', icon: <SettingsIcon />, page: <Settings /> },
-  { path: '/alerts', label: '', icon: <AlertsIcon />, page: <Alerts /> },
 ];
 
 // The page of a title opens under the address of the catalog.
@@ -111,9 +109,9 @@ function Shell() {
   const section = onTitle ? undefined : sections.find((s) => pathname.startsWith(s.path))?.path;
   const lastSection = useRef('/catalog');
   useEffect(() => {
-    if (section && section !== '/alerts') lastSection.current = section;
+    if (section) lastSection.current = section;
   }, [section]);
-  const selected = onActivity || pathname.startsWith('/alerts') ? '' : (section ?? (onTitle ? lastSection.current : '/catalog'));
+  const selected = onActivity ? '' : (section ?? (onTitle ? lastSection.current : '/catalog'));
 
   return (
     <>

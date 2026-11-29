@@ -59,10 +59,4 @@ test('tells the person what blocks the app, and updates when a setting is fixed'
   await page.reload();
   await expect(notices.getByText('No download client is set.')).toBeVisible();
   await expect(notices.getByText('No indexer is set.')).toHaveCount(0);
-
-  // The Alerts page lists the current alerts: the indexer problem ended, and the download client problem stays.
-  await page.getByRole('link', { name: 'Alerts' }).click();
-  const table = page.getByRole('table', { name: 'Alerts' });
-  await expect(table.getByText('No download client is set.')).toBeVisible();
-  await expect(table.getByText('No indexer is set.')).toHaveCount(0);
 });
