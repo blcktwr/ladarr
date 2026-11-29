@@ -1091,4 +1091,7 @@ export const es: Record<string, string> = {
   'Banned languages': 'Idiomas baneados',
   'Select language': 'Seleccionar idioma',
   'Content in these languages does not show.': 'No aparecerá contenido en estos idiomas.',
+  'Ban': 'Banear',
+  'Ban {name}': 'Banear {name}',
+  'Ban {name}?': '¿Banear {name}?',
 };

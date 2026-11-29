@@ -103,6 +103,7 @@ export function detail(title: Title): TitleDetail {
     runtime: meta.runtime,
     genres: meta.genres ?? [],
     certification: meta.certification ?? null,
+    originalLanguage: meta.originalLanguage,
     imdbId: meta.imdbId,
     tvdbId: meta.tvdbId,
     backdropPath: meta.backdropPath,

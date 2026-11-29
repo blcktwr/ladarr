@@ -179,9 +179,12 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 let tmdbDown = false;
 // The episodes of season 1 of tv:1396 that the fake TMDB leaves out of its answer. A test sets them and clears them.
 let droppedEpisodes: number[] = [];
+// The path of each request that the fake TMDB gets.
+const requests: string[] = [];
 const fakeFetch = (async (input: URL | string) => {
   const url = new URL(String(input));
   const path = url.pathname.replace('/3', '');
+  requests.push(path);
   if (tmdbDown) return json({}, 503);
   if (path === '/movie/603') {
     return json({
@@ -264,6 +267,28 @@ describe('library API', () => {
     expect((await app.get('/search/tv/1396')).body.title).toMatchObject({ tvdbId: 81189 });
     expect((await app.get('/search/movie/999')).status).toBe(404);
     expect((await app.get('/search/book/1')).status).toBe(404);
+  });
+
+  it('gives the original language and no country in the TMDB facts of a title, with no extra request', async () => {
+    const start = requests.length;
+    const { title } = (await app.get('/search/movie/603')).body;
+    expect(title).toMatchObject({ originalLanguage: 'en' });
+    expect(title).not.toHaveProperty('country');
+    expect(requests.slice(start)).toEqual(['/movie/603']);
+  });
+
+  it('gives the saved original language of a title in the library and no country, with no TMDB request', async () => {
+    const { meta } = app.db.data.titles['movie:603']!;
+    const start = requests.length;
+    // The saved language differs from the one of TMDB, so the answer comes from the saved facts.
+    for (const originalLanguage of ['ja', '']) {
+      meta.originalLanguage = originalLanguage;
+      const { title } = (await app.get('/library/movie:603')).body;
+      expect(title).toMatchObject({ originalLanguage });
+      expect(title).not.toHaveProperty('country');
+    }
+    meta.originalLanguage = 'en';
+    expect(requests.slice(start)).toEqual([]);
   });
 
   it('gives every season and its episodes for a series that is not in the library', async () => {

@@ -1,8 +1,8 @@
 import type { LibraryType } from '@ladarr/shared/enums';
-import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, PersonCredits, PlanRequest, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, TitleDetail, TitlePreview, TitleSummary, TorrentUploadPreview, UpgradeQuality } from '@ladarr/shared/types';
+import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, PersonCredits, PlanRequest, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, SettingsResponse, TitleDetail, TitlePreview, TitleSummary, TorrentUploadPreview, UpgradeQuality } from '@ladarr/shared/types';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowLeft, ChevronDown, ChevronUp, Download, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Ban, ChevronDown, ChevronUp, Download, Plus, Trash2 } from 'lucide-react';
 import { Link as RouterLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { api, ApiError, upload } from '../../lib/api.ts';
 import { ResultItem } from '../search/result-item.tsx';
@@ -457,7 +457,7 @@ function PreviewSeasons({ tmdbId, onAddSeason, pending }: { tmdbId: number; onAd
 }
 
 // The facts that the header of a title shows. A title in the library and a title that is not in it both have them.
-type Header = { title: string; year: number | null; overview: string; posterPath: string | null; backdropPath: string | null; rating: number | null; runtime: number | null; genres: string[]; certification: string | null; imdbId: string | null; tvdbId: number | null; date: string | null };
+type Header = { title: string; year: number | null; overview: string; posterPath: string | null; backdropPath: string | null; rating: number | null; runtime: number | null; genres: string[]; certification: string | null; originalLanguage: string; imdbId: string | null; tvdbId: number | null; date: string | null };
 
 // The row over the backdrop: the back button, and at the right the button that adds the title or the buttons of its actions.
 function Controls({ children }: { children?: ReactNode }) {
@@ -493,6 +493,56 @@ function TitleLinks({ imdbId, tmdbId, mediaType }: { imdbId: string | null; tmdb
 // A TMDB date is a day with no time zone. UTC keeps the browser from moving it to the day before.
 const formatDate = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString(getLanguage(), { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' });
 
+// The original language of a title. A click on the badge asks and bans it. A click on a banned language removes the ban.
+function LanguageBadge({ code }: { code: string }) {
+  const { data, refetch: reload } = useQuery<SettingsResponse>({ queryKey: ['/settings'] });
+  const [asking, setAsking] = useState(false);
+  const [message, setMessage] = useState('');
+  if (!data) return null;
+  const banned = data.settings.bannedLanguages;
+  const isBanned = banned.includes(code);
+  const name = new Intl.DisplayNames(getLanguage(), { type: 'language' }).of(code) ?? code;
+
+  async function save(bannedLanguages: string[]) {
+    setAsking(false);
+    setMessage('');
+    try {
+      await api('/settings', { method: 'PATCH', body: { bannedLanguages } });
+      await reload();
+    } catch (err) {
+      setMessage(describeError(err));
+    }
+  }
+
+  return (
+    // The row keeps the badge at its own width.
+    <div className="flex">
+      <Badge
+        tone={isBanned ? 'danger' : 'neutral'}
+        label={isBanned ? `${t('Remove')}: ${name}` : t('Ban {name}', { name })}
+        onClick={() => (isBanned ? void save(banned.filter((item) => item !== code)) : setAsking(true))}
+      >
+        {isBanned && <Ban aria-hidden="true" />}
+        {name}
+      </Badge>
+      <Modal
+        open={asking}
+        onOpenChange={setAsking}
+        title={t('Ban {name}?', { name })}
+        actions={
+          <>
+            <Button variant="ghost" onClick={() => setAsking(false)}>{t('Cancel')}</Button>
+            <Button onClick={() => void save([...banned, code])}>{t('Ban')}</Button>
+          </>
+        }
+      >
+        <Text>{t('Content in these languages does not show.')}</Text>
+      </Modal>
+      {message && <Alert tone="danger">{message}</Alert>}
+    </div>
+  );
+}
+
 // The facts under the title: the certification, the runtime of a movie, and the genres. The runtime of a series is the
 // one of its episodes, so the title does not show it.
 const factsOf = (header: Header, mediaType?: string) =>
@@ -526,6 +576,7 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities
             {header.overview && <Text>{header.overview}</Text>}
             {mediaType !== undefined && tmdbId !== undefined && <TitleLinks imdbId={header.imdbId} tmdbId={tmdbId} mediaType={mediaType} />}
             {header.date && <Text variant="small">{formatDate(header.date)}</Text>}
+            {header.originalLanguage && <LanguageBadge code={header.originalLanguage} />}
             {qualities && qualities.length > 0 && (
               <div className="mt-4 flex items-center gap-2">
                 {qualities.map((quality) => (
@@ -1037,7 +1088,7 @@ function PersonPage() {
     <>
       {data ? (
         <TitleHeader
-          header={{ title: data.person.name, year: null, overview: data.person.alsoKnownAs.length > 0 ? t('Also known as: {names}', { names: data.person.alsoKnownAs.join(', ') }) : '', posterPath: data.person.profilePath, backdropPath: null, rating: null, runtime: null, genres: [], certification: null, imdbId: null, tvdbId: null, date: null }}
+          header={{ title: data.person.name, year: null, overview: data.person.alsoKnownAs.length > 0 ? t('Also known as: {names}', { names: data.person.alsoKnownAs.join(', ') }) : '', posterPath: data.person.profilePath, backdropPath: null, rating: null, runtime: null, genres: [], certification: null, originalLanguage: '', imdbId: null, tvdbId: null, date: null }}
           posterSize="h632"
         >
           {data.person.popularity !== null && <Badge>{t('Popularity {value}', { value: data.person.popularity.toFixed(1) })}</Badge>}

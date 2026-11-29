@@ -6,6 +6,11 @@ import type { AddressInfo } from 'node:net';
 const MOVIE = { id: 2, title: 'Movie Name', original_title: 'Movie Name', release_date: '2019-06-01', overview: 'A movie for the end-to-end tests.', original_language: 'en', poster_path: '/movie-poster.svg', backdrop_path: '/movie-backdrop.svg', genre_ids: [28] };
 const SERIES = { id: 1, name: 'Show Name', original_name: 'Show Name', first_air_date: '2020-01-01', overview: 'A series for the end-to-end tests.', original_language: 'en', poster_path: null, genre_ids: [35] };
 const TWO_SEASONS = { id: 3, name: 'Two Seasons', original_name: 'Two Seasons', first_air_date: '2021-01-01', overview: 'A series with two seasons for the end-to-end tests.', original_language: 'en', poster_path: null };
+// A movie in Japanese, from Spain, with French audio too. No list of the fake has it.
+const FOREIGN_MOVIE = { ...MOVIE, id: 6, title: 'Foreign Movie', original_title: 'Foreign Movie', original_language: 'ja', genres: [{ id: 28, name: 'Action' }], origin_country: ['ES'], production_countries: [{ iso_3166_1: 'ES', name: 'Spain' }], spoken_languages: [{ iso_639_1: 'ja', english_name: 'Japanese' }, { iso_639_1: 'fr', english_name: 'French' }], status: 'Released', runtime: 100, release_dates: { results: [{ iso_3166_1: 'ES', release_dates: [{ type: 4, release_date: '2019-06-01T00:00:00.000Z', certification: '16' }] }] } };
+// A movie and a series with no original language.
+const NO_LANGUAGE_MOVIE = { ...MOVIE, id: 7, title: 'Silent Movie', original_title: 'Silent Movie', original_language: '', status: 'Released' };
+const NO_LANGUAGE_SERIES = { ...TWO_SEASONS, id: 7, name: 'Silent Show', original_name: 'Silent Show', original_language: '', status: 'Ended', seasons: [] };
 // The picture of every image path, at any size.
 const IMAGE = '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="3"/>';
 const ACTOR = { id: 11, media_type: 'person', known_for_department: 'Acting', name: 'Actor One', profile_path: '/actor-one.jpg' };
@@ -32,7 +37,7 @@ export async function startFakeTmdb() {
     // The image host.
     if (path.startsWith('/t/p/')) return void res.writeHead(200, { 'content-type': 'image/svg+xml' }).end(IMAGE);
     if (path === '/configuration') return send({});
-    if (path === '/configuration/languages') return send([{ iso_639_1: 'en', english_name: 'English', name: 'English' }, { iso_639_1: 'es', english_name: 'Spanish', name: 'Español' }, { iso_639_1: 'hi', english_name: 'Hindi', name: 'हिन्दी' }]);
+    if (path === '/configuration/languages') return send([{ iso_639_1: 'en', english_name: 'English', name: 'English' }, { iso_639_1: 'es', english_name: 'Spanish', name: 'Español' }, { iso_639_1: 'hi', english_name: 'Hindi', name: 'हिन्दी' }, { iso_639_1: 'ja', english_name: 'Japanese', name: '日本語' }]);
     if (path === '/search/multi') {
       const query = (url.searchParams.get('query') ?? '').toLowerCase();
       return send({
@@ -75,6 +80,9 @@ export async function startFakeTmdb() {
     if (path === '/person/11') return send({ id: 11, name: 'Actor One', also_known_as: ['Actor 1', 'Primer Actor'], popularity: 12.34, combined_credits: { cast: [{ ...MOVIE, media_type: 'movie' }, { ...SERIES, media_type: 'tv' }] } });
     if (path === '/movie/2/recommendations') return send({ results: [{ ...benchMovie(BENCH_MOVIE_ID + 1), media_type: 'movie' }] });
     if (path === '/tv/1/recommendations') return send({ results: [] });
+    if (path === '/movie/6') return send(FOREIGN_MOVIE);
+    if (path === '/movie/7') return send(NO_LANGUAGE_MOVIE);
+    if (path === '/tv/7') return send(NO_LANGUAGE_SERIES);
     const id = Number(/^\/movie\/(\d+)$/.exec(path)?.[1]);
     const movie = id === 2 ? MOVIE : benchMovie(id);
     if (movie) {

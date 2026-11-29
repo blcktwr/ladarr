@@ -148,6 +148,7 @@ export type TitleDetail = TitleSummary & {
   runtime: number | null;
   genres: string[];
   certification: string | null;
+  originalLanguage: string;
   imdbId: string | null;
   tvdbId: number | null;
   backdropPath: string | null;
