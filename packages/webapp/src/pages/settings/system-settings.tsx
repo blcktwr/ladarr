@@ -85,9 +85,12 @@ export function SystemVersion({ children }: { children: ReactNode }) {
     <Section
       title={t('System')}
       action={
-        <Button pending={pending} disabled={!data} onClick={() => void check()}>
-          {t('Check updates')}
-        </Button>
+        <>
+          {result && !result.available && <Text variant="body" className="text-success">{t('You have the latest version.')}</Text>}
+          <Button pending={pending} disabled={!data} onClick={() => void check()}>
+            {t('Check updates')}
+          </Button>
+        </>
       }
     >
       {error && !data ? (
@@ -97,7 +100,6 @@ export function SystemVersion({ children }: { children: ReactNode }) {
       ) : (
         <Details items={[{ label: t('Installed version'), value: data?.version ?? '' }]} />
       )}
-      {result && !result.available && <Text variant="body" className="w-full text-center text-success">{t('You have the latest version.')}</Text>}
       {failed && !updateOpen && <Alert tone="danger">{t('The request did not complete.')}</Alert>}
       <Divider />
       {children}
