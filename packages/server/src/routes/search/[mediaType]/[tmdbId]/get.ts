@@ -9,7 +9,7 @@ export function searchTitle(tmdb: Tmdb | undefined): RequestHandler {
   return async (_req, res) => {
     const { mediaType, id } = res.locals.target;
     const meta = await tmdb!.details(mediaType, id);
-    if (isBanned(mediaType, meta.originalLanguage)) return void res.status(404).json({ error: 'not_found' });
+    if (isBanned(meta.originalLanguage)) return void res.status(404).json({ error: 'not_found' });
     res.json({
       title: {
         ...inLibrary()([meta])[0],

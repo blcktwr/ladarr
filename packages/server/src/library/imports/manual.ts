@@ -3,6 +3,7 @@ import type { FolderFile, FolderPlan } from '@ladarr/shared/types';
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, parse, sep } from 'node:path';
 import { db } from '../../core/db.ts';
+import { visibleTitle } from '../../helpers/banned.ts';
 import { inside, listVideos } from './importer.ts';
 import { keyOf, PlanError, presentFile, readableRoot } from './plan.ts';
 import { episodePath, folderName, moviePath } from '../naming.ts';
@@ -139,7 +140,7 @@ export async function planFiles(input: PlanInput): Promise<FolderPlan & { steps:
 
 // Reads the folder of a title in the catalog and decides what an import would do with each file. It changes nothing.
 export async function planFolder(input: { titleKey: string; path: unknown; replace: boolean; configDir?: string }): Promise<FolderPlan & { steps: JournalStep[]; real: string }> {
-  const title = db.data.titles[input.titleKey];
+  const title = visibleTitle(input.titleKey);
   if (!title) throw new PlanError('title_not_found');
   const rootReal = await readableRoot(db.data.roots[title.rootId]);
 

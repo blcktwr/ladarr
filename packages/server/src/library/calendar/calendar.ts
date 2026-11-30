@@ -1,6 +1,7 @@
 import type { CalendarEvent, CalendarUndated } from '@ladarr/shared/types';
 import { db } from '../../core/db.ts';
 import { episodeEligibleAt, isDateOnly, releaseInstant } from '../../core/dates.ts';
+import { isBanned } from '../../helpers/banned.ts';
 import { availability, isMonitored } from '../library.ts';
 import type { CalendarQuery, Db, Title } from '../../types.ts';
 
@@ -34,7 +35,7 @@ export function calendarEvents({ from, to, type, monitored, limit = MAX_EVENTS }
   const undated: CalendarUndated[] = [];
 
   for (const title of Object.values(db.data.titles)) {
-    if (type && title.mediaType !== type) continue;
+    if ((type && title.mediaType !== type) || isBanned(title.meta.originalLanguage)) continue;
     const base = { titleKey: title.key, mediaType: title.mediaType, title: title.meta.title, year: title.meta.year };
     const paused = title.paused;
 

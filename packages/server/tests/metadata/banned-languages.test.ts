@@ -1,18 +1,24 @@
-import { statSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
-import { emptyData, withDefaults } from '../../src/core/db.ts';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { emptyData, set, withDefaults } from '../../src/core/db.ts';
+import { createEvents } from '../../src/core/events.ts';
+import { enqueue } from '../../src/core/jobs.ts';
+import { createRottenTomatoes } from '../../src/metadata/rotten-tomatoes.ts';
 import { createTmdb } from '../../src/metadata/tmdb.ts';
+import { seerr as seerrPort } from '../../src/proxy/seerr.ts';
 import { startTestApp } from '../helpers/test-app.ts';
 import { tempCacheDir } from '../helpers/test-cache.ts';
 import { movie, title } from '../helpers/test-fixtures.ts';
+import { blockOutside, createRtFixture } from '../helpers/test-rotten-tomatoes.ts';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-// With these two languages, the movies 101 and 103 are banned.
+// With these two languages, the movies 101 and 103 and the series 101 are banned.
 const BANNED = ['hi', 'zh'];
 
 // The original language and the country of each movie. The country has no effect, and movie 104 has no language.
-// Movie 100 is not in a list: it is the source of the related lists.
+// Movie 100 and series 100 are not in a list: they are the sources of the related lists.
 const FACTS: Record<number, { language?: string; country: string }> = {
   100: { language: 'en', country: 'US' },
   101: { language: 'hi', country: 'US' },
@@ -26,11 +32,15 @@ const FACTS: Record<number, { language?: string; country: string }> = {
 const listMovie = (id: number) => ({ id, title: `Movie ${id}`, original_title: `Movie ${id}`, original_language: FACTS[id]!.language, overview: '', release_date: `2020-01-0${id - 99}`, poster_path: null, genre_ids: [], vote_average: 7 });
 const MOVIES = [101, 102, 103, 104].map(listMovie);
 const MIXED_MOVIES = MOVIES.map((item) => ({ ...item, media_type: 'movie' }));
-// The series is in a banned language, and it has the ID of a banned movie.
-const SERIES = { id: 101, name: 'Show Name', original_name: 'Show Name', original_language: 'hi', overview: '', first_air_date: '2019-01-01', poster_path: null, genre_ids: [], origin_country: ['IN'] };
-const MIXED_SERIES = { ...SERIES, media_type: 'tv' };
+// Series 101 is in a banned language, and it has the ID of a banned movie. Series 106 is open.
+const listShow = (id: number, name: string, language: string, country: string) => ({ id, name, original_name: name, original_language: language, overview: '', first_air_date: '2019-01-01', poster_path: null, genre_ids: [], origin_country: [country] });
+const SERIES = listShow(101, 'Show Name', 'hi', 'IN');
+const OPEN_SERIES = listShow(106, 'Open Show', 'en', 'IN');
+const SOURCE_SERIES = listShow(100, 'Source Show', 'en', 'US');
+const ALL_SERIES = [SERIES, OPEN_SERIES];
+const MIXED_SERIES = ALL_SERIES.map((item) => ({ ...item, media_type: 'tv' }));
 // TMDB gives no language for a person. This one has a banned language, so an answer must go by the media type.
-const PERSON = { id: 103, media_type: 'person', name: 'Actor One', original_language: 'zh', known_for_department: 'Acting', profile_path: null, known_for: [...MIXED_MOVIES, MIXED_SERIES] };
+const PERSON = { id: 103, media_type: 'person', name: 'Actor One', original_language: 'zh', known_for_department: 'Acting', profile_path: null, known_for: [...MIXED_MOVIES, ...MIXED_SERIES] };
 
 // The name of a language in its own script is not the name that ladarr shows.
 const LANGUAGES = [
@@ -49,23 +59,33 @@ function fakeTmdb() {
   const calls: string[] = [];
   const page = (results: unknown[]) => ({ page: 1, total_pages: 1, total_results: results.length, results });
   const credits = {
-    cast: [...MIXED_MOVIES, MIXED_SERIES].map((item) => ({ ...item, character: 'Lead' })),
-    crew: [...MIXED_MOVIES, MIXED_SERIES].map((item) => ({ ...item, job: 'Director', department: 'Directing' })),
+    cast: [...MIXED_MOVIES, ...MIXED_SERIES].map((item) => ({ ...item, character: 'Lead' })),
+    crew: [...MIXED_MOVIES, ...MIXED_SERIES].map((item) => ({ ...item, job: 'Director', department: 'Directing' })),
   };
   const routes: Record<string, unknown> = {
-    '/search/multi': page([...MIXED_MOVIES, MIXED_SERIES, PERSON]),
+    '/search/multi': page([...MIXED_MOVIES, ...MIXED_SERIES, PERSON]),
     '/discover/movie': page(MOVIES),
-    '/discover/tv': page([SERIES]),
-    '/trending/all/day': page([...MIXED_MOVIES, MIXED_SERIES]),
-    '/movie/100/similar': page(MOVIES),
-    '/movie/100/recommendations': page(MOVIES),
-    '/tv/101/similar': page([SERIES]),
-    '/tv/101/recommendations': page([SERIES]),
+    '/discover/tv': page(ALL_SERIES),
+    '/trending/all/day': page([...MIXED_MOVIES, ...MIXED_SERIES]),
     '/person/103': { id: 103, name: 'Actor One', combined_credits: credits },
     '/person/103/combined_credits': { id: 103, ...credits },
-    '/tv/101': { ...SERIES, status: 'Ended', external_ids: {}, seasons: [] },
+    '/find/5501': { tv_results: [SERIES] },
+    '/find/5506': { tv_results: [OPEN_SERIES] },
     '/configuration/languages': LANGUAGES,
   };
+  for (const show of [...ALL_SERIES, SOURCE_SERIES]) {
+    routes[`/tv/${show.id}`] = { ...show, status: 'Ended', external_ids: {}, seasons: [{ season_number: 1, episode_count: 1, air_date: '2019-01-01' }] };
+    routes[`/tv/${show.id}/season/1`] = { episodes: [{ id: show.id * 10, episode_number: 1, name: 'One', air_date: '2019-01-01', runtime: 45 }] };
+  }
+  // Each title has its related lists and its cast, so a route of a banned title has an answer to give.
+  for (const id of [100, 101, 102]) {
+    for (const kind of ['similar', 'recommendations']) routes[`/movie/${id}/${kind}`] = page(MOVIES);
+    routes[`/movie/${id}/credits`] = { cast: [{ id: 11, name: 'Actor Two', character: 'Lead' }] };
+  }
+  for (const id of [100, 101, 106]) {
+    for (const kind of ['similar', 'recommendations']) routes[`/tv/${id}/${kind}`] = page(ALL_SERIES);
+    routes[`/tv/${id}/credits`] = { cast: [{ id: 11, name: 'Actor Two', character: 'Lead' }] };
+  }
   for (const [id, { country }] of Object.entries(FACTS)) {
     routes[`/movie/${id}`] = {
       ...listMovie(Number(id)),
@@ -86,8 +106,14 @@ function fakeTmdb() {
 }
 
 const apps: Awaited<ReturnType<typeof startTestApp>>[] = [];
+const servers: Server[] = [];
+beforeAll(blockOutside);
 afterEach(() => {
   for (const app of apps.splice(0)) app.close();
+  for (const server of servers.splice(0)) {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 async function startApp(options: Parameters<typeof startTestApp>[0] = {}) {
@@ -96,29 +122,42 @@ async function startApp(options: Parameters<typeof startTestApp>[0] = {}) {
   return app;
 }
 
+// The Seerr bridge has two addresses: the path of the app, and a port of its own.
+const MOUNTS = ['path', 'port'] as const;
+type Mount = (typeof MOUNTS)[number];
+
+// The hits of the Rotten Tomatoes fake, so a title of the fake has scores to give.
+const hit = (title: string, releaseYear: number) => ({ title, releaseYear, vanity: 'vanity', rottenTomatoes: { criticsScore: 90, audienceScore: 80, certifiedFresh: true } });
+
 // A new app, fake, and cache for each call, so no answer comes from an earlier test.
-async function start(banned: string[] = BANNED, { withTmdb = true } = {}) {
+async function start(banned: string[] = BANNED, { withTmdb = true, mount = 'path' as Mount } = {}) {
   const fake = fakeTmdb();
   const tmdb = createTmdb({ apiKey: 'k', fetch: fake.send, baseUrl: 'https://tmdb.test/3', spacingMs: 0, cacheDir: tempCacheDir() });
-  const app = await startApp(withTmdb ? { tmdb } : {});
+  const rt = createRtFixture();
+  rt.state.hits = [hit('Movie 101', 2020), hit('Movie 102', 2020), hit('Show Name', 2019), hit('Open Show', 2019)];
+  const rottenTomatoes = createRottenTomatoes({ fetch: rt.fetch, url: 'https://rt.test/queries', cacheDir: tempCacheDir() });
+  const options = { ...(withTmdb ? { tmdb } : {}), rottenTomatoes };
+  const app = await startApp(options);
   Object.assign(app.db.data.settings, { bannedLanguages: banned });
-  const root = app.base.replace(/\/api$/, '');
-  // A call to a bridge, with the API key.
-  async function bridge(method: string, path: string, body?: unknown) {
-    const res = await fetch(`${root}${path}`, {
-      method,
-      headers: { 'x-api-key': app.db.data.apiKey!, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+  let seerrBase = `${app.base.replace(/\/api$/, '')}/seerr/api/v1`;
+  if (mount === 'port') {
+    const server = seerrPort({ events: createEvents(), enqueue: (input) => enqueue(input), ...options }).listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    servers.push(server);
+    seerrBase = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
+  }
+  async function seerr(path: string) {
+    set(app.db);
+    const res = await fetch(`${seerrBase}${path}`, { headers: { 'x-api-key': app.db.data.apiKey! } });
     return { status: res.status, body: (await res.json().catch(() => undefined)) as any };
   }
-  const seerr = (path: string) => bridge('GET', `/seerr/api/v1${path}`);
-  return { ...app, fake, bridge, seerr };
+  return { ...app, fake, seerr };
 }
 
 const ALL_MOVIES = ['movie:101', 'movie:102', 'movie:103', 'movie:104'];
 const OPEN_MOVIES = ['movie:102', 'movie:104'];
 const SHOW = 'tv:101';
+const OPEN_SHOW = 'tv:106';
 // A movie with a request, and without a title in the library.
 const UNSAVED = 'movie:105';
 
@@ -211,44 +250,54 @@ describe('the languages of the setting', () => {
   });
 });
 
-const WEB_LISTS: { name: string; path: string; read: (body: any) => any[]; series: string[]; tmdb: string[] }[] = [
-  { name: 'a search by name', path: '/search?query=Movie', read: (body) => body.results, series: [SHOW], tmdb: ['/search/multi'] },
-  { name: 'the discovery lists', path: '/discovery', read: rowsOf, series: [SHOW], tmdb: ['/discover/movie', '/discover/tv'] },
-  { name: 'a discovery search', path: '/discovery?q=Movie', read: rowsOf, series: [SHOW], tmdb: ['/search/multi'] },
-  { name: 'the credits of a person', path: '/search/person/103', read: (body) => body.credits, series: [SHOW], tmdb: ['/person/103'] },
-  { name: 'the recommendations of a movie', path: '/search/movie/100/recommendations', read: (body) => body.results, series: [], tmdb: ['/movie/100/recommendations'] },
+// `source` is the detail request of the title that a related list comes from. ladarr can need it for the language.
+const WEB_LISTS: { name: string; path: string; read: (body: any) => any[]; keys: string[]; tmdb: string[]; source?: string }[] = [
+  { name: 'a search by name', path: '/search?query=Movie', read: (body) => body.results, keys: [...OPEN_MOVIES, OPEN_SHOW], tmdb: ['/search/multi'] },
+  { name: 'the discovery lists', path: '/discovery', read: rowsOf, keys: [...OPEN_MOVIES, OPEN_SHOW], tmdb: ['/discover/movie', '/discover/tv'] },
+  { name: 'the discovery list of the series', path: '/discovery?type=tv', read: rowsOf, keys: [OPEN_SHOW], tmdb: ['/discover/tv'] },
+  { name: 'a discovery search', path: '/discovery?q=Movie', read: rowsOf, keys: [...OPEN_MOVIES, OPEN_SHOW], tmdb: ['/search/multi'] },
+  { name: 'a discovery search for series', path: '/discovery?q=Movie&type=tv', read: rowsOf, keys: [OPEN_SHOW], tmdb: ['/search/multi'] },
+  { name: 'the credits of a person', path: '/search/person/103', read: (body) => body.credits, keys: [...OPEN_MOVIES, OPEN_SHOW], tmdb: ['/person/103'] },
+  { name: 'the recommendations of a movie', path: '/search/movie/100/recommendations', read: (body) => body.results, keys: OPEN_MOVIES, tmdb: ['/movie/100/recommendations'], source: '/movie/100' },
+  { name: 'the recommendations of a series', path: '/search/tv/100/recommendations', read: (body) => body.results, keys: [OPEN_SHOW], tmdb: ['/tv/100/recommendations'], source: '/tv/100' },
+];
+
+// The routes that address one title.
+const TITLE_ROUTES = [
+  ...['', '/cast', '/ratings', '/recommendations'].map((rest) => ({ mediaType: 'movie', banned: 101, open: 102, rest })),
+  ...['', '/seasons', '/cast', '/ratings', '/recommendations'].map((rest) => ({ mediaType: 'tv', banned: 101, open: 106, rest })),
 ];
 
 describe('banned languages in the web API', () => {
   // Movie 102 is from a country that speaks a banned language, and movie 104 has no language. Both stay.
-  it.each(WEB_LISTS)('leaves the banned movies out of $name, with no other TMDB request', async ({ path, read, series, tmdb }) => {
+  it.each(WEB_LISTS)('leaves the banned titles out of $name, with no other TMDB request', async ({ path, read, keys, tmdb, source }) => {
     const { get, fake } = await start();
     const res = await get(path);
     expect(res.status).toBe(200);
-    expect(keysOf(read(res.body))).toEqual([...OPEN_MOVIES, ...series]);
-    expect([...fake.calls].sort()).toEqual(tmdb);
+    expect(keysOf(read(res.body))).toEqual(keys);
+    expect(fake.calls.filter((call) => call !== source).sort()).toEqual(tmdb);
   });
 
-  it('keeps the recommendations of a series', async () => {
+  it.each(['/search?query=101', '/search?query=103', '/discovery?q=101', '/discovery?q=103'])('does not find a banned title with the bare ID of %s', async (path) => {
     const { get } = await start();
-    const res = await get('/search/tv/101/recommendations');
+    const res = await get(path);
     expect(res.status).toBe(200);
-    expect(keysOf(res.body.results)).toEqual([SHOW]);
+    const keys = keysOf(res.body.results ?? rowsOf(res.body));
+    for (const key of ['movie:101', 'movie:103', SHOW]) expect(keys).not.toContain(key);
   });
 
   it.each([
-    ['/search?query=101', 101],
-    ['/search?query=103', 103],
-    ['/search?query=tmdb:101&type=movie', 101],
-    ['/discovery?q=101', 101],
-    ['/discovery?q=103', 103],
-    ['/discovery?q=tmdb:101&type=movie', 101],
-  ])('does not find a banned movie with %s, after one detail request', async (path, id) => {
-    const { get, fake } = await start();
+    '/search?query=tmdb:101&type=movie',
+    '/search?query=tmdb:101&type=tv',
+    '/search?query=tvdb:5501',
+    '/discovery?q=tmdb:101&type=movie',
+    '/discovery?q=tmdb:101&type=tv',
+    '/discovery?q=tvdb:5501',
+  ])('does not find a banned title with %s', async (path) => {
+    const { get } = await start();
     const res = await get(path);
     expect(res.status).toBe(200);
-    expect(keysOf(res.body.results ?? rowsOf(res.body))).not.toContain(`movie:${id}`);
-    expect(fake.calls).toEqual([`/movie/${id}`]);
+    expect(keysOf(res.body.results ?? rowsOf(res.body))).toEqual([]);
   });
 
   it.each([
@@ -256,8 +305,9 @@ describe('banned languages in the web API', () => {
     ['/search?query=tmdb:102&type=movie', 'movie:102'],
     ['/discovery?q=102', 'movie:102'],
     ['/search?query=104', 'movie:104'],
-    ['/search?query=tmdb:101&type=tv', SHOW],
-    ['/discovery?q=tmdb:101&type=tv', SHOW],
+    ['/search?query=tmdb:106&type=tv', OPEN_SHOW],
+    ['/search?query=tvdb:5506', OPEN_SHOW],
+    ['/discovery?q=tmdb:106&type=tv', OPEN_SHOW],
   ])('still answers %s with %s', async (path, key) => {
     const { get } = await start();
     const res = await get(path);
@@ -271,39 +321,60 @@ describe('banned languages in the web API', () => {
     expect((await get('/search/person/103')).body.person).toMatchObject({ id: 103, name: 'Actor One' });
   });
 
-  it.each([101, 103])('answers 404 for the page of banned movie %i, after one detail request', async (id) => {
+  it.each([
+    ['movie', 101],
+    ['movie', 103],
+    ['tv', 101],
+  ])('answers 404 for the page of banned %s %i, after the detail request only', async (mediaType, id) => {
     const { get, fake } = await start();
-    expect(await get(`/search/movie/${id}`)).toEqual({ status: 404, body: { error: 'not_found' } });
-    expect(fake.calls).toEqual([`/movie/${id}`]);
+    expect(await get(`/search/${mediaType}/${id}`)).toEqual({ status: 404, body: { error: 'not_found' } });
+    expect([...new Set(fake.calls)]).toEqual([`/${mediaType}/${id}`]);
+  });
+
+  it.each(TITLE_ROUTES)('answers the search route of the banned $mediaType with "$rest" like a title that does not exist', async ({ mediaType, banned, open, rest }) => {
+    const { get } = await start();
+    const unknown = await get(`/search/${mediaType}/999${rest}`);
+    expect(unknown.status).toBe(404);
+    expect(await get(`/search/${mediaType}/${banned}${rest}`)).toEqual(unknown);
+    expect((await get(`/search/${mediaType}/${open}${rest}`)).status).toBe(200);
   });
 
   it.each([
     ['movie', 102],
     ['movie', 104],
-    ['tv', 101],
+    ['tv', 106],
   ])('shows the page of %s %i', async (mediaType, tmdbId) => {
     const { get } = await start();
     expect(await get(`/search/${mediaType}/${tmdbId}`)).toMatchObject({ status: 200, body: { title: { mediaType, tmdbId } } });
   });
 });
 
-const SEERR_LISTS: { name: string; path: string; read: (body: any) => any[]; others: string[]; tmdb: string[] }[] = [
-  { name: 'the search', path: '/search?query=Movie', read: (body) => body.results, others: ['person:103', SHOW], tmdb: ['/search/multi'] },
-  { name: 'the discover movies', path: '/discover/movies', read: (body) => body.results, others: [], tmdb: ['/discover/movie'] },
-  { name: 'the upcoming movies', path: '/discover/movies/upcoming', read: (body) => body.results, others: [], tmdb: ['/discover/movie'] },
-  { name: 'the trending list', path: '/discover/trending', read: (body) => body.results, others: [SHOW], tmdb: ['/trending/all/day'] },
-  { name: 'the similar movies', path: '/movie/100/similar', read: (body) => body.results, others: [], tmdb: ['/movie/100/similar'] },
-  { name: 'the recommended movies', path: '/movie/100/recommendations', read: (body) => body.results, others: [], tmdb: ['/movie/100/recommendations'] },
-  { name: 'the cast credits of a person', path: '/person/103/combined_credits', read: (body) => body.cast, others: [SHOW], tmdb: ['/person/103/combined_credits'] },
-  { name: 'the crew credits of a person', path: '/person/103/combined_credits', read: (body) => body.crew, others: [SHOW], tmdb: ['/person/103/combined_credits'] },
-  { name: 'the known titles of a person', path: '/search?query=Movie', read: (body) => body.results.find((result: any) => result.mediaType === 'person').knownFor, others: [SHOW], tmdb: ['/search/multi'] },
+const SEERR_LISTS: { name: string; path: string; read: (body: any) => any[]; keys: string[]; tmdb: string[]; source?: string }[] = [
+  { name: 'the search', path: '/search?query=Movie', read: (body) => body.results, keys: [...OPEN_MOVIES, 'person:103', OPEN_SHOW], tmdb: ['/search/multi'] },
+  { name: 'the discover movies', path: '/discover/movies', read: (body) => body.results, keys: OPEN_MOVIES, tmdb: ['/discover/movie'] },
+  { name: 'the upcoming movies', path: '/discover/movies/upcoming', read: (body) => body.results, keys: OPEN_MOVIES, tmdb: ['/discover/movie'] },
+  { name: 'the discover series', path: '/discover/tv', read: (body) => body.results, keys: [OPEN_SHOW], tmdb: ['/discover/tv'] },
+  { name: 'the upcoming series', path: '/discover/tv/upcoming', read: (body) => body.results, keys: [OPEN_SHOW], tmdb: ['/discover/tv'] },
+  { name: 'the trending list', path: '/discover/trending', read: (body) => body.results, keys: [...OPEN_MOVIES, OPEN_SHOW], tmdb: ['/trending/all/day'] },
+  { name: 'the similar movies', path: '/movie/100/similar', read: (body) => body.results, keys: OPEN_MOVIES, tmdb: ['/movie/100/similar'], source: '/movie/100' },
+  { name: 'the recommended movies', path: '/movie/100/recommendations', read: (body) => body.results, keys: OPEN_MOVIES, tmdb: ['/movie/100/recommendations'], source: '/movie/100' },
+  { name: 'the similar series', path: '/tv/100/similar', read: (body) => body.results, keys: [OPEN_SHOW], tmdb: ['/tv/100/similar'], source: '/tv/100' },
+  { name: 'the recommended series', path: '/tv/100/recommendations', read: (body) => body.results, keys: [OPEN_SHOW], tmdb: ['/tv/100/recommendations'], source: '/tv/100' },
+  { name: 'the cast credits of a person', path: '/person/103/combined_credits', read: (body) => body.cast, keys: [...OPEN_MOVIES, OPEN_SHOW], tmdb: ['/person/103/combined_credits'] },
+  { name: 'the crew credits of a person', path: '/person/103/combined_credits', read: (body) => body.crew, keys: [...OPEN_MOVIES, OPEN_SHOW], tmdb: ['/person/103/combined_credits'] },
+  { name: 'the known titles of a person', path: '/search?query=Movie', read: (body) => body.results.find((result: any) => result.mediaType === 'person').knownFor, keys: [...OPEN_MOVIES, OPEN_SHOW], tmdb: ['/search/multi'] },
+];
+
+const SEERR_TITLE_ROUTES = [
+  ...['', '/ratings', '/similar', '/recommendations'].map((rest) => ({ mediaType: 'movie', banned: 101, open: 102, rest })),
+  ...['', '/ratings', '/similar', '/recommendations'].map((rest) => ({ mediaType: 'tv', banned: 101, open: 106, rest })),
 ];
 
 // A request for each title of the fake. Each one has a title in the library, but the request for movie 105.
 function addRequests(db: Awaited<ReturnType<typeof start>>['db']) {
   const saved = [
     ...[101, 102, 103, 104].map((id) => movie({ key: `movie:${id}`, tmdbId: id, meta: { ...movie().meta, tmdbId: id, originalLanguage: FACTS[id]!.language ?? '' } })),
-    title({ key: SHOW, tmdbId: 101, meta: { ...title().meta, tmdbId: 101, originalLanguage: 'hi' } }),
+    ...ALL_SERIES.map(({ id, original_language }) => title({ key: `tv:${id}`, tmdbId: id, meta: { ...title().meta, tmdbId: id, originalLanguage: original_language } })),
   ];
   db.data.titles = Object.fromEntries(saved.map((item) => [item.key, item]));
   const wanted = [...saved, { mediaType: 'movie' as const, tmdbId: 105 }];
@@ -313,116 +384,103 @@ function addRequests(db: Awaited<ReturnType<typeof start>>['db']) {
   db.data.seerr.requestSeq = wanted.length;
 }
 
-describe('banned languages in the Seerr bridge', () => {
-  it.each(SEERR_LISTS)('leaves the banned movies out of $name, with no other TMDB request', async ({ path, read, others, tmdb }) => {
-    const { seerr, fake } = await start();
+describe.each(MOUNTS)('banned languages in the Seerr bridge on its %s', (mount) => {
+  const startSeerr = (options: { withTmdb?: boolean; banned?: string[] } = {}) => start(options.banned ?? BANNED, { withTmdb: options.withTmdb ?? true, mount });
+
+  it.each(SEERR_LISTS)('leaves the banned titles out of $name, with no other TMDB request', async ({ path, read, keys, tmdb, source }) => {
+    const { seerr, fake } = await startSeerr();
     const res = await seerr(path);
     expect(res.status).toBe(200);
-    expect(seerrKeys(read(res.body))).toEqual([...OPEN_MOVIES, ...others]);
-    expect(fake.calls).toEqual(tmdb);
+    expect(seerrKeys(read(res.body))).toEqual(keys);
+    expect(fake.calls.filter((call) => call !== source)).toEqual(tmdb);
   });
 
-  it.each(['/discover/tv', '/discover/tv/upcoming', '/tv/101/similar', '/tv/101/recommendations'])('keeps the series of %s', async (path) => {
-    const { seerr } = await start();
-    const res = await seerr(path);
-    expect(res.status).toBe(200);
-    expect(seerrKeys(res.body.results)).toEqual([SHOW]);
+  it.each(SEERR_TITLE_ROUTES)('answers the route of the banned $mediaType with "$rest" like a title that does not exist', async ({ mediaType, banned, open, rest }) => {
+    const { seerr } = await startSeerr();
+    const unknown = await seerr(`/${mediaType}/999${rest}`);
+    // A caller reads the ratings of a title with no scores as an empty object.
+    expect(unknown).toMatchObject(rest === '/ratings' ? { status: 200, body: {} } : { status: 404 });
+    expect(await seerr(`/${mediaType}/${banned}${rest}`)).toEqual(unknown);
+    const answer = await seerr(`/${mediaType}/${open}${rest}`);
+    expect(answer.status).toBe(200);
+    expect(answer.body).not.toEqual({});
   });
 
   it.each([
     { name: 'with TMDB', withTmdb: true },
     { name: 'without TMDB', withTmdb: false },
-  ])('leaves the requests for banned movies out $name, and counts the requests that it returns', async ({ withTmdb }) => {
-    const { db, seerr, fake } = await start(BANNED, { withTmdb });
+  ])('leaves the requests for banned titles out $name, and counts the requests that it returns', async ({ withTmdb }) => {
+    const { db, seerr, fake } = await startSeerr({ withTmdb });
     addRequests(db);
     const res = await seerr('/request');
     expect(res.status).toBe(200);
-    expect(requestKeys(res.body)).toEqual([...OPEN_MOVIES, UNSAVED, SHOW]);
+    expect(requestKeys(res.body)).toEqual([...OPEN_MOVIES, UNSAVED, OPEN_SHOW]);
     expect(res.body.pageInfo).toEqual({ page: 1, pages: 1, results: 4 });
     expect(fake.calls).toEqual([]);
     // A ban only hides, so the saved requests stay.
-    expect(Object.keys(db.data.seerr.requests)).toHaveLength(6);
+    expect(Object.keys(db.data.seerr.requests)).toHaveLength(7);
+  });
+
+  it('leaves the banned titles out of the request count of the user', async () => {
+    const { db, seerr, patch } = await startSeerr();
+    addRequests(db);
+    const counts = async () => [
+      (await seerr('/auth/me')).body.requestCount,
+      ...new Set((await seerr('/request')).body.results.map((request: any) => request.requestedBy.requestCount)),
+    ];
+    expect(await counts()).toEqual([4, 4]);
+    expect((await patch('/settings', { bannedLanguages: [] })).status).toBe(200);
+    expect(await counts()).toEqual([7, 7]);
   });
 
   it('takes the language of a request from the title in the library', async () => {
-    const { db, seerr, fake } = await start();
+    const { db, seerr, fake } = await startSeerr();
     addRequests(db);
     // The saved languages differ from the answers of TMDB.
     db.data.titles['movie:101']!.meta.originalLanguage = 'en';
     db.data.titles['movie:102']!.meta.originalLanguage = 'hi';
+    db.data.titles[SHOW]!.meta.originalLanguage = '';
+    db.data.titles[OPEN_SHOW]!.meta.originalLanguage = 'zh';
     expect(requestKeys((await seerr('/request')).body)).toEqual(['movie:101', 'movie:104', UNSAVED, SHOW]);
     expect(fake.calls).toEqual([]);
-  });
-
-  it.each([101, 103])('answers 404 for banned movie %i, after one detail request', async (id) => {
-    const { seerr, fake } = await start();
-    expect((await seerr(`/movie/${id}`)).status).toBe(404);
-    expect(fake.calls).toEqual([`/movie/${id}`]);
   });
 
   it.each([
     ['movie', 102],
     ['movie', 104],
-    ['tv', 101],
+    ['tv', 106],
   ])('shows the details of %s %i', async (mediaType, id) => {
-    const { seerr } = await start();
+    const { seerr } = await startSeerr();
     expect(await seerr(`/${mediaType}/${id}`)).toMatchObject({ status: 200, body: { id } });
   });
-});
 
-describe('a change of the banned languages', () => {
-  it('acts on the next request', async () => {
-    const { db, get, patch, seerr } = await start([]);
+  it('acts on the next request after a change of the banned languages', async () => {
+    const { db, get, patch, seerr } = await startSeerr({ banned: [] });
     addRequests(db);
     const read = async () => ({
       search: keysOf((await get('/search?query=Movie')).body.results),
       page: (await get('/search/movie/101')).status,
+      seriesPage: (await get('/search/tv/101')).status,
       seerrPage: (await seerr('/movie/101')).status,
+      seerrSeriesPage: (await seerr('/tv/101')).status,
       requests: requestKeys((await seerr('/request')).body),
     });
-    const shown = (movies: string[], status: number) => ({ search: [...movies, SHOW], page: status, seerrPage: status, requests: [...movies, UNSAVED, SHOW] });
+    const shown = (movies: string[], series: string[], movieStatus: number, seriesStatus: number) => ({
+      search: [...movies, ...series],
+      page: movieStatus,
+      seriesPage: seriesStatus,
+      seerrPage: movieStatus,
+      seerrSeriesPage: seriesStatus,
+      requests: [...movies, UNSAVED, ...series],
+    });
+    const every = shown(ALL_MOVIES, [SHOW, OPEN_SHOW], 200, 200);
 
-    expect(await read()).toEqual(shown(ALL_MOVIES, 200));
+    expect(await read()).toEqual(every);
     expect((await patch('/settings', { bannedLanguages: ['hi'] })).status).toBe(200);
-    expect(await read()).toEqual(shown(['movie:102', 'movie:103', 'movie:104'], 404));
+    expect(await read()).toEqual(shown(['movie:102', 'movie:103', 'movie:104'], [OPEN_SHOW], 404, 404));
     expect((await patch('/settings', { bannedLanguages: ['zh'] })).status).toBe(200);
-    expect(await read()).toEqual(shown(['movie:101', 'movie:102', 'movie:104'], 200));
+    expect(await read()).toEqual(shown(['movie:101', 'movie:102', 'movie:104'], [SHOW, OPEN_SHOW], 200, 200));
     expect((await patch('/settings', { bannedLanguages: [] })).status).toBe(200);
-    expect(await read()).toEqual(shown(ALL_MOVIES, 200));
-  });
-});
-
-describe('a ban only hides', () => {
-  async function startWithFolder() {
-    const rig = await start();
-    // The root can be any empty folder, and this one is removed after the tests.
-    const path = tempCacheDir();
-    rig.db.data.roots = { movie: { id: 'movie', path, mediaType: 'movie', dev: statSync(path).dev } };
-    rig.db.data.settings.defaultRoots = { movie: 'movie', tv: null };
-    return { ...rig, path };
-  }
-
-  it('adds a banned movie that the Seerr bridge requests, and leaves the request out of the list', async () => {
-    const { db, bridge, seerr } = await startWithFolder();
-    const res = await bridge('POST', '/seerr/api/v1/request', { mediaType: 'movie', mediaId: 101 });
-    expect(res).toMatchObject({ status: 201, body: { type: 'movie', media: { tmdbId: 101 } } });
-    expect(db.data.titles['movie:101']).toBeDefined();
-    expect((await seerr('/request')).body).toMatchObject({ pageInfo: { results: 0 }, results: [] });
-    expect(Object.keys(db.data.seerr.requests)).toHaveLength(1);
-  });
-
-  it('looks up and adds a banned movie on the Radarr bridge', async () => {
-    const { db, bridge, path } = await startWithFolder();
-    expect(await bridge('GET', '/radarr/api/v3/movie/lookup?term=tmdb:101')).toMatchObject({ status: 200, body: [{ tmdbId: 101, title: 'Movie 101' }] });
-    const res = await bridge('POST', '/radarr/api/v3/movie', { tmdbId: 101, qualityProfileId: 1, rootFolderPath: path, monitored: true });
-    expect(res).toMatchObject({ status: 201, body: { tmdbId: 101 } });
-    expect(db.data.titles['movie:101']).toBeDefined();
-  });
-
-  it('adds and shows a banned movie in the library', async () => {
-    const { get, post } = await startWithFolder();
-    expect((await post('/library', { mediaType: 'movie', tmdbId: 101, add: 'paused' })).status).toBe(201);
-    expect((await get('/library')).body).toMatchObject({ total: 1, items: [{ key: 'movie:101' }] });
-    expect((await get('/library/movie:101')).status).toBe(200);
+    expect(await read()).toEqual(every);
   });
 });

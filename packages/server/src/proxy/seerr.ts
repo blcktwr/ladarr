@@ -4,7 +4,7 @@ import { safeEqual } from '../core/auth.ts';
 import { db } from '../core/db.ts';
 import { onError } from '../core/errors.ts';
 import { inbound } from '../core/log.ts';
-import { isBanned } from '../helpers/banned.ts';
+import { bannedId, bannedKey, isBanned } from '../helpers/banned.ts';
 import { isMonitored, seriesCounts } from '../library/library.ts';
 import { AddError, addTitle } from '../library/tools/add.ts';
 import { TmdbError } from '../metadata/tmdb.ts';
@@ -25,9 +25,8 @@ const ACTIVE_STAGES = new Set(['fetching', 'waiting_slot', 'sending', 'downloadi
 const fail = (res: Response, status: number, message: string) => void res.status(status).json({ status, message });
 const unsupported = (message: string): RequestHandler => (_req, res) => fail(res, 501, message);
 const list = (value: unknown) => (Array.isArray(value) ? value : []);
-// Leaves out the movies in a banned language. A list of one media type can leave the type of its items out.
-const shown = (items: unknown, fallbackType?: MediaType) =>
-  list(items).filter((item) => !(isObject(item) && isBanned(item.media_type || fallbackType, item.original_language)));
+// Leaves out the titles in a banned language. A person is never banned.
+const shown = (items: unknown) => list(items).filter((item) => !(isObject(item) && item.media_type !== 'person' && isBanned(item.original_language)));
 const iso = (ms: number) => new Date(ms).toISOString();
 
 function tmdbFailure(res: Response, error: unknown) {
@@ -128,6 +127,9 @@ function seasonRows(title: Title) {
   }));
 }
 
+// The language of a request comes from its library title.
+const visibleRequests = () => Object.values(db.data.seerr.requests).filter(({ mediaType, tmdbId }) => !bannedKey(`${mediaType}:${tmdbId}`));
+
 function userResource() {
   const createdAt = db.data.owner?.createdAt ?? Date.now();
   return {
@@ -138,7 +140,7 @@ function userResource() {
     permissions: PERMISSIONS,
     createdAt: iso(createdAt),
     updatedAt: iso(createdAt),
-    requestCount: Object.keys(db.data.seerr.requests).length,
+    requestCount: visibleRequests().length,
   };
 }
 
@@ -504,7 +506,7 @@ function pageResource(raw: unknown, fallbackType?: MediaType) {
     page: typeof data.page === 'number' ? data.page : 1,
     totalPages: typeof data.total_pages === 'number' ? data.total_pages : 1,
     totalResults: typeof data.total_results === 'number' ? data.total_results : 0,
-    results: shown(data.results, fallbackType).map((item) => resultItem(item, fallbackType)),
+    results: shown(data.results).map((item) => resultItem(item, fallbackType)),
   };
 }
 
@@ -679,7 +681,7 @@ export function seerrRouter(deps: CompatDeps) {
     try {
       const raw = await deps.tmdb.detailsRaw(mediaType, id, languageOf(req.query));
       if (!isObject(raw)) return fail(res, 503, 'TMDB is not available.');
-      if (isBanned(mediaType, raw.original_language)) return fail(res, 404, 'Not found.');
+      if (isBanned(raw.original_language)) return fail(res, 404, 'Not found.');
       res.json(mediaType === 'movie' ? movieDetailsOf(raw) : tvDetailsOf(raw));
     } catch (error) {
       tmdbFailure(res, error);
@@ -694,7 +696,8 @@ export function seerrRouter(deps: CompatDeps) {
     const id = positiveId(req.params.id);
     if (!id || !deps.tmdb || !deps.rottenTomatoes) return void res.json({});
     try {
-      res.json((await deps.rottenTomatoes.ratings(await deps.tmdb.details(mediaType, id))) ?? {});
+      const title = await deps.tmdb.details(mediaType, id);
+      res.json((isBanned(title.originalLanguage) ? null : await deps.rottenTomatoes.ratings(title)) ?? {});
     } catch (error) {
       if (!(error instanceof TmdbError)) throw error;
       res.json({});
@@ -709,6 +712,7 @@ export function seerrRouter(deps: CompatDeps) {
     if (!id) return fail(res, 404, 'Not found.');
     if (!deps.tmdb) return tmdbMissing(res);
     try {
+      if (await bannedId(deps.tmdb, mediaType, id)) return fail(res, 404, 'Not found.');
       const page = Number(pageOf(req.query.page));
       const language = languageOf(req.query);
       const raw = kind === 'similar' ? await deps.tmdb.similar(mediaType, id, page, language) : await deps.tmdb.recommendationsPage(mediaType, id, page, language);
@@ -737,10 +741,7 @@ export function seerrRouter(deps: CompatDeps) {
   });
 
   router.get('/request', (_req, res) => {
-    // The language of a request comes from its library title.
-    const records = Object.values(db.data.seerr.requests)
-      .filter(({ mediaType, tmdbId }) => !isBanned(mediaType, db.data.titles[`${mediaType}:${tmdbId}`]?.meta.originalLanguage))
-      .sort((a, b) => b.id - a.id);
+    const records = visibleRequests().sort((a, b) => b.id - a.id);
     res.json({ pageInfo: { page: 1, pages: 1, results: records.length }, results: records.map((record) => requestResource(record)) });
   });
 
@@ -755,6 +756,9 @@ export function seerrRouter(deps: CompatDeps) {
     if (seasons === null) return fail(res, 400, 'The seasons must be a list of numbers.');
 
     const key = `${mediaType}:${(tmdbId as number)}`;
+    // A banned title is a title that TMDB does not have.
+    const unknown = () => fail(res, 400, 'The media does not exist.');
+    if (bannedKey(key)) return unknown();
     let title = db.data.titles[key];
     let created = false;
 
@@ -764,9 +768,10 @@ export function seerrRouter(deps: CompatDeps) {
       try {
         meta = await deps.tmdb.details(mediaType, tmdbId as number);
       } catch (error) {
-        if (error instanceof TmdbError && error.code === 'not_found') return fail(res, 400, 'The media does not exist.');
+        if (error instanceof TmdbError && error.code === 'not_found') return unknown();
         return tmdbFailure(res, error);
       }
+      if (isBanned(meta.originalLanguage)) return unknown();
       const root = rootOf(mediaType);
       if (!root) return fail(res, 400, 'No root folder is set for this media type.');
       const requested = mediaType === 'tv' ? (seasons.length ? seasons : meta.seasons.map((season) => season.seasonNumber).filter((season) => season !== 0)) : [];

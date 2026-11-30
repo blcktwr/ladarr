@@ -10,6 +10,7 @@ import { emptyData, open } from '../../src/core/db.ts';
 import { createEvents } from '../../src/core/events.ts';
 import { enqueue as enqueueJob } from '../../src/core/jobs.ts';
 import { closeLog, logToFile, recentLogs } from '../../src/core/log.ts';
+import { addTitles, BANNED, film, show } from '../helpers/test-banned.ts';
 import { episode, movie, NOW, title } from '../helpers/test-fixtures.ts';
 import { startTestApp } from '../helpers/test-app.ts';
 import { MIB, startPipeline, until } from '../helpers/test-pipeline.ts';
@@ -163,6 +164,70 @@ describe('events', () => {
     for (let i = 0; i < 1_000; i++) enqueueJob({ type: 'webhook.deliver', payload: {} });
     move(queue, queue.ensure('movie:2', null, null), { stage: 'available' }, 'imported');
     expect(jobsOf(db)).toHaveLength(1_000);
+  });
+});
+
+describe('banned titles', () => {
+  // A banned movie and series, an open one of each, and a worker that the test starts.
+  async function start() {
+    const receiver = await startReceiver();
+    closers.push(receiver.close);
+    const app = await startTestApp();
+    closers.push(app.close);
+    app.db.data.webhooks = [
+      { id: 'available-webhook', type: 'available', url: receiver.url },
+      { id: 'stuck-webhook', type: 'stuck', url: receiver.url },
+    ];
+    addTitles(app.db, film(101, 'hi', 'Hindi Film'), show(201, 'zh', 'Chinese Show'), film(102, 'en', 'Open Movie'), show(202, '', 'Silent Show'));
+    const worker = createWorker(async () => {}, webhookDeliverHandler({}), { tickMs: 15 });
+    closers.push(() => worker.stop());
+    const webhooks = createWebhooks({ enqueue: (input) => worker.enqueue(input) });
+    const queue = createQueue(createEvents(), () => {}, webhooks.onState);
+    // One event of each type for each title. The banned titles come first.
+    const move2 = (ids: number[]) => {
+      for (const id of ids) {
+        const entry = id < 200 ? queue.ensure(`movie:${id}`, null, null) : queue.ensure(`tv:${id}`, 1, 1);
+        move(queue, entry, { reason: { code: 'file_not_found' } }, 'import blocked');
+        move(queue, entry, { stage: 'available' }, 'imported');
+      }
+    };
+    const ban = async (bannedLanguages = BANNED) => expect((await app.patch('/settings', { bannedLanguages })).status).toBe(200);
+    const received = () => receiver.state.seen.map(({ body }) => `${body.type} ${body.title!.key}`).sort();
+    // Waits for the events of the open titles, then for the time of more deliveries.
+    const delivered = async (count: number) => {
+      await until(() => receiver.state.seen.length >= count);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return received();
+    };
+    return { receiver, worker, queue, move: move2, ban, delivered };
+  }
+
+  const OPEN_EVENTS = ['available movie:102', 'available tv:202', 'stuck movie:102', 'stuck tv:202'];
+
+  it('sends no event about a banned title', async () => {
+    const { worker, move, ban, delivered } = await start();
+    await ban();
+    worker.start();
+    move([101, 201, 102, 202]);
+    expect(await delivered(4)).toEqual(OPEN_EVENTS);
+  });
+
+  it('does not send an event that waited in the job queue before the ban', async () => {
+    const { worker, move, ban, delivered } = await start();
+    await worker.pause();
+    move([101, 201, 102, 202]);
+    await ban();
+    worker.resume();
+    expect(await delivered(4)).toEqual(OPEN_EVENTS);
+  });
+
+  it('sends the events of a title again when the ban goes', async () => {
+    const { worker, move, ban, delivered } = await start();
+    worker.start();
+    await ban();
+    await ban([]);
+    move([101, 201]);
+    expect(await delivered(4)).toEqual(['available movie:101', 'available tv:201', 'stuck movie:101', 'stuck tv:201']);
   });
 });
 

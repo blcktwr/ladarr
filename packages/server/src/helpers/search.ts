@@ -5,6 +5,7 @@ import { db } from '../core/db.ts';
 import { availability, seriesCounts, titleKey } from '../library/library.ts';
 import { clock } from '../library/tools/api.ts';
 import { queueStatusOf } from '../library/tools/queue-status.ts';
+import { bannedId } from './banned.ts';
 import { TmdbError } from '../metadata/tmdb.ts';
 import type { Db, Tmdb } from '../types.ts';
 
@@ -69,5 +70,14 @@ export const searchTarget =
     if (!tmdb) return void res.status(503).json({ error: 'metadata_unavailable' });
     if ((mediaType !== 'movie' && mediaType !== 'tv') || !/^[1-9]\d*$/.test(tmdbId)) return void res.status(404).json({ error: 'not_found' });
     res.locals.target = { mediaType, id: Number(tmdbId) };
+    next();
+  };
+
+// A route about one title answers for a banned title as for an ID that TMDB does not have.
+export const openTarget =
+  (tmdb: Tmdb | undefined): RequestHandler<{ mediaType: string; tmdbId: string }> =>
+  async (_req, res, next) => {
+    const { mediaType, id } = res.locals.target;
+    if (await bannedId(tmdb!, mediaType, id)) throw new TmdbError('not_found', 'The title is banned.');
     next();
   };

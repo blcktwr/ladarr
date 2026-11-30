@@ -122,7 +122,16 @@ type Options = {
   onState?: StateHook;
   onAcquisition?: (event: AcquisitionEvent) => void;
   // More job handlers, for a test that needs the metadata or the first search.
-  handlers?: (context: { db: Db; events: ReturnType<typeof createEvents>; queue: ReturnType<typeof createQueue>; finder: ReturnType<typeof createFinder> }) => Record<string, Handler>;
+  handlers?: (context: {
+    db: Db;
+    events: ReturnType<typeof createEvents>;
+    queue: ReturnType<typeof createQueue>;
+    finder: ReturnType<typeof createFinder>;
+    indexers: ReturnType<typeof createIndexerService>;
+    clients: ReturnType<typeof createClients>;
+    importStatus: ReturnType<typeof createImportStatus>;
+    enqueue: Parameters<typeof createFinder>[0]['enqueue'];
+  }) => Record<string, Handler>;
 };
 
 type AcquisitionEvent = TrackerEvent | { type: 'magnet' | 'add'; hash: string | null };
@@ -184,7 +193,7 @@ export async function startPipeline(options: Options = {}) {
     }),
     'import.resume': importResumeHandler(),
     'import.local': importLocalHandler({ queue, clients }),
-    ...options.handlers?.({ db, events, queue, finder }),
+    ...options.handlers?.({ db, events, queue, finder, indexers, clients, importStatus, enqueue: (input) => real.enqueue(input) }),
   };
   real = createWorker(save, handlers, { tickMs: 15 });
   const poller = createPoller({ queue, events, clients, enqueue: (input) => real.enqueue(input), intervalMs: 20 });

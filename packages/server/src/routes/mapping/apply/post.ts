@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
 import { db } from '../../../core/db.ts';
 import { withTitleLock } from '../../../core/title-lock.ts';
+import { bannedKey } from '../../../helpers/banned.ts';
 import { mappingOf, titleOf } from '../../../helpers/mapping.ts';
 import { fail } from '../../../helpers/rename.ts';
 import { correctionJournal, correctionOf, prepareCorrection, recoverCorrection } from '../../../library/mapping.ts';
@@ -20,6 +21,7 @@ export function mappingApply({ persist, events, queue, enqueue }: ApplyDeps): Re
     if (req.body.version === undefined) return void res.status(409).json({ error: 'preview_required' });
     try {
       await withTitleLock(titleKey, async () => {
+        if (bannedKey(titleKey)) throw new PlanError('title_not_found');
         const correction = correctionOf(titleKey, entries, ids);
         if (req.body.version !== correction.version) throw new PlanError('mapping_stale');
         if (titleBusy(titleKey)) throw new PlanError('title_busy');

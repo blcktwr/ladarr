@@ -1,6 +1,7 @@
 import { db } from '../core/db.ts';
 import { JobError } from '../core/jobs.ts';
 import { log } from '../core/log.ts';
+import { bannedKey } from '../helpers/banned.ts';
 import { DELIVER, MAX_ATTEMPTS, send } from '../core/webhook.ts';
 import type { Db, DeliveryPayload, Handler } from '../types.ts';
 
@@ -17,8 +18,8 @@ export function webhookDeliverHandler({ timeoutMs }: { timeoutMs?: number }): Re
       async run(job, { signal }) {
         const { webhookId, event } = job.payload as DeliveryPayload;
         const webhook = db.data.webhooks.find((item) => item.id === webhookId);
-        // The user removed the webhook, so the event has no receiver.
-        if (!webhook) return;
+        // The user removed the webhook, so the event has no receiver. An event of a banned title goes to none.
+        if (!webhook || (event.title && bannedKey(event.title.key))) return;
         const result = await send(webhook.url, event, { signal, timeoutMs });
         if (result.ok) return;
         if (signal.aborted) throw new Error('stopped');

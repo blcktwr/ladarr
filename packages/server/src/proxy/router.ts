@@ -5,6 +5,7 @@ import { isObject, notFound, notSupported, parseId, profiles, refuse, rootNumber
 import { radarrRoutes } from './radarr.ts';
 import { sonarrRoutes } from './sonarr.ts';
 import { db } from '../core/db.ts';
+import { bannedKey, visibleTitle } from '../helpers/banned.ts';
 import { APP_MEDIA } from '../library/grab/indexers.ts';
 import type { CompatCommand, CompatDeps, Db, QueueEntry, SearchPayload } from '../types.ts';
 import type { IndexerApp } from '@ladarr/shared/enums';
@@ -88,7 +89,7 @@ export function compatRouter(app: IndexerApp, deps: CompatDeps) {
     const page = parseId(req.query.page) ?? 1;
     const pageSize = parseId(req.query.pageSize);
     const withEpisode = req.query.includeEpisode === 'true';
-    const entries = Object.values(db.data.queue).filter((entry) => QUEUE_STAGES.includes(entry.state.kind) && entry.state.kind !== 'cancelled' && db.data.titles[entry.titleKey]?.mediaType === mediaType);
+    const entries = Object.values(db.data.queue).filter((entry) => QUEUE_STAGES.includes(entry.state.kind) && entry.state.kind !== 'cancelled' && visibleTitle(entry.titleKey)?.mediaType === mediaType);
     const records = entries.map((entry) => {
       const title = db.data.titles[entry.titleKey]!;
       const transfer = entry.transferHash ? poller?.transfer(entry.transferHash) : undefined;
@@ -152,7 +153,7 @@ export function compatRouter(app: IndexerApp, deps: CompatDeps) {
         return refuse(res, [[app === 'radarr' ? 'movieIds' : 'seriesId', app === 'radarr' ? 'Send a list of movie IDs.' : 'Send a series ID.']]);
       }
       const keys = ids.map((id) => `${mediaType}:${id}`);
-      const missing = keys.findIndex((key) => !db.data.titles[key]);
+      const missing = keys.findIndex((key) => !visibleTitle(key));
       if (missing >= 0) return notFound(res, `No ${app === 'radarr' ? 'movie' : 'series'} has the ID ${ids[missing]}.`);
       // A series without episodes has nothing to search. The command would end without a search, so ladarr refuses it.
       if (keys.some((key) => mediaType === 'tv' && !db.data.titles[key]!.episodesLoadedAt)) {
@@ -172,11 +173,15 @@ export function compatRouter(app: IndexerApp, deps: CompatDeps) {
     res.status(201).json(commandResource(command));
   });
 
-  router.get('/command', (_req, res) => void res.json(Object.values(db.data.compat.commands).map((command) => commandResource(command))));
+  // A command that names a banned title does not show.
+  const hidden = ({ body }: CompatCommand) =>
+    [...(Array.isArray(body.movieIds) ? body.movieIds.map((id) => `movie:${id}`) : []), `tv:${body.seriesId}`].some(bannedKey);
+
+  router.get('/command', (_req, res) => void res.json(Object.values(db.data.compat.commands).filter((command) => !hidden(command)).map((command) => commandResource(command))));
 
   router.get('/command/:id', (req, res) => {
     const command = db.data.compat.commands[parseId(req.params.id) ?? 0];
-    if (!command) return notFound(res, 'No command has this ID.');
+    if (!command || hidden(command)) return notFound(res, 'No command has this ID.');
     res.json(commandResource(command));
   });
 

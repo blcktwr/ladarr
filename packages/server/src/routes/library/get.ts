@@ -1,5 +1,6 @@
 import { db } from '../../core/db.ts';
 import type { RequestHandler } from 'express';
+import { isBanned } from '../../helpers/banned.ts';
 import { libraryFilter, libraryType, matchesType } from '../../library/tools/filters.ts';
 import { summarize } from '../../library/tools/api.ts';
 
@@ -15,7 +16,7 @@ export function libraryGet(): RequestHandler {
     const offset = Math.max(Math.trunc(Number(req.query.offset)) || 0, 0);
 
     const matches = Object.values(db.data.titles)
-      .filter((title) => matchesType(title, type))
+      .filter((title) => !isBanned(title.meta.originalLanguage) && matchesType(title, type))
       .filter((title) => !q || title.meta.title.toLowerCase().includes(q) || title.meta.aliases.some((alias) => alias.toLowerCase().includes(q)))
       .filter(filter.test)
       .reverse()

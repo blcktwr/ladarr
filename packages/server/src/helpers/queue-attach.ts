@@ -2,6 +2,7 @@ import type { AttachCandidates, QueueClientDetail } from '@ladarr/shared/types';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { db } from '../core/db.ts';
+import { visibleTitle } from './banned.ts';
 import { inside, torrentVideos } from '../library/imports/importer.ts';
 import { titleFiles } from '../library/imports/local.ts';
 import { entryId, isActive, itemFor, newEntry, phaseOfEntry } from '../library/downloads/queue.ts';
@@ -22,7 +23,7 @@ export function matchEntry(id: string, hash: unknown) {
   const entry = db.data.queue[id];
   if (entry && shown(entry)) return entry;
   if (typeof hash !== 'string' || !HASH.test(hash)) return;
-  const title = db.data.titles[id.slice(0, id.lastIndexOf(':'))];
+  const title = visibleTitle(id.slice(0, id.lastIndexOf(':')));
   const episode = title?.episodes.find((point) => entryId(title.key, point.season, point.number) === id);
   // A catalog episode enters the queue only when the user applies its mapping.
   if (title && episode) return entry ?? newEntry(title.key, episode.season, episode.number, 0);

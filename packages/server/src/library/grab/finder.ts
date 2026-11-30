@@ -1,4 +1,5 @@
 import { db, profilesFor } from '../../core/db.ts';
+import { isBanned } from '../../helpers/banned.ts';
 import { randomUUID } from 'node:crypto';
 import { languageOfRegion } from '../../core/languages.ts';
 import { episodeEligibleAt } from '../../core/dates.ts';
@@ -253,7 +254,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
   // Returns the entries that the request started.
   function requestSearch(titleKey: string, { season, number, reason = 'search requested', fresh = false, manual = false, only, remapped = false }: { season?: number; number?: number; reason?: string; fresh?: boolean; manual?: boolean; only?: ReadonlySet<string>; remapped?: boolean } = {}): QueueEntry[] {
     const title = db.data.titles[titleKey];
-    if (!title) return [];
+    if (!title || isBanned(title.meta.originalLanguage)) return [];
     const started: QueueEntry[] = [];
     const bySeason = new Map<number, QueueEntry[]>();
 
@@ -635,7 +636,8 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     const members = item.entryIds.map(queue.get).filter((entry): entry is QueueEntry =>
       !!entry && eligibleEntry(entry) && (!manualIds || manualIds.has(entry.id)));
     if (!members.length) return;
-    const alive = () => db.data.titles[title.key] === title && !title.paused && queue.getItem(item.id) === item &&
+    // A ban stops the search before it asks an indexer. The files and the retried downloads that are there still reach the title.
+    const alive = () => db.data.titles[title.key] === title && !title.paused && !isBanned(title.meta.originalLanguage) && queue.getItem(item.id) === item &&
       numberingOf(title).revision === revision && (item.state.kind === 'searching' || item.state.kind === 'fetching');
     const targets = () => members.filter((entry) => queue.get(entry.id) === entry && eligibleEntry(entry));
     const missing = () => targets().filter((entry) => !prepared(item, entry.id));
@@ -1313,6 +1315,8 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
   // Looks for a release of the chosen quality for one file. It makes no queue entry until it finds a release to take.
   async function upgradeTarget(target: ReturnType<typeof manualUpgradeTargets>[number], quality: string, signal: AbortSignal) {
     const { title, season, number } = target;
+    // A ban can arrive while the search of an earlier file runs.
+    if (isBanned(title.meta.originalLanguage)) return;
     const numbering = numberingOf(title);
     const point = season === null ? null : releasePoint(numbering, { season, number: number! });
     if (season !== null && !point) return;
@@ -1354,7 +1358,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     // The library titles that have a target to fill, found by each of their names.
     const byName = new Map<string, Set<Slot>>();
     for (const title of Object.values(db.data.titles)) {
-      if (title.paused) continue;
+      if (title.paused || isBanned(title.meta.originalLanguage)) continue;
       const wants: Slot['wants'] = [];
       const numbering = numberingOf(title);
       if (title.mediaType === 'movie') {
@@ -1453,7 +1457,8 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       if (!title || title.paused || (item.clientHold && !clients.next())) continue;
       if (item.state.kind === 'fetching' || item.state.kind === 'downloading' ||
         (item.state.kind === 'blocked' && Object.values(item.selected).some((source) => source.sendMapped))) sendPrepared(item);
-      if (!['queued', 'waiting', 'searching', 'fetching'].includes(item.state.kind)) continue;
+      // A banned title gets no search. Its send still runs above, so a torrent that the client has is found.
+      if (isBanned(title.meta.originalLanguage) || !['queued', 'waiting', 'searching', 'fetching'].includes(item.state.kind)) continue;
       const entryIds = item.entryIds.filter((id) => {
         const entry = queue.get(id);
         return entry && eligibleEntry(entry) && !prepared(item, id);

@@ -5,6 +5,7 @@ import type { PlanAction, PlanSkip } from '@ladarr/shared/enums';
 import type { PlanFile, PlanPreview, PlanRequest, PlanResult, PlanTitle } from '@ladarr/shared/types';
 import { Router } from 'express';
 import { db } from '../../core/db.ts';
+import { visibleTitle } from '../../helpers/banned.ts';
 import { inspectCoverage } from '../coverage.ts';
 import { inside, listFiles } from '../imports/folder-files.ts';
 import { filesByTitle } from './files.ts';
@@ -107,7 +108,7 @@ export function libraryPlansRouter({ tmdb, events, enqueue, queue, cancelJob, cl
   async function preview(request: PlanRequest): Promise<Stored | Failure> {
     const titles = [];
     for (const key of request.keys) {
-      const title = db.data.titles[key];
+      const title = visibleTitle(key);
       if (!title) return fail(404, 'not_found', { key });
       titles.push(title);
     }
@@ -187,7 +188,7 @@ export function libraryPlansRouter({ tmdb, events, enqueue, queue, cancelJob, cl
     const changed = new Set<string>();
     const groups = filesByTitle();
     for (const row of plan.titles) {
-      const title = db.data.titles[row.key];
+      const title = visibleTitle(row.key);
       if (!title) {
         changed.add(row.key);
         continue;
@@ -255,7 +256,7 @@ export function libraryPlansRouter({ tmdb, events, enqueue, queue, cancelJob, cl
     const season = request.action === 'remove' ? request.season : undefined;
 
     for (const row of stored.preview.titles) {
-      const title = db.data.titles[row.key];
+      const title = visibleTitle(row.key);
       if (!title) {
         skip(row.key, 'title_gone');
         continue;
@@ -343,7 +344,7 @@ export function libraryPlansRouter({ tmdb, events, enqueue, queue, cancelJob, cl
     // The plan is spent at once, so the same plan cannot run twice.
     plans.delete(req.params.id);
     const { numberingRevision, keys: titles } = stored.preview.request;
-    if (numberingRevision !== undefined && normalizeNumbering(db.data.titles[titles[0]!]?.numbering).revision !== numberingRevision) return void res.status(409).json({ error: 'plan_changed', keys: titles });
+    if (numberingRevision !== undefined && normalizeNumbering(visibleTitle(titles[0]!)?.numbering).revision !== numberingRevision) return void res.status(409).json({ error: 'plan_changed', keys: titles });
     const keys = destructive(stored.preview.request) ? await changedSince(stored) : [];
     if (keys.length) return void res.status(409).json({ error: 'plan_changed', keys });
     res.json(await apply(stored));

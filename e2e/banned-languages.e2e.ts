@@ -13,7 +13,7 @@ test.beforeAll(async () => {
 test.afterAll(() => stack.stop());
 
 // The movie and the series of the fake TMDB are in English.
-test('a banned language hides its movies from discovery until it is removed', async ({ page, context }) => {
+test('a banned language hides its movies and series from discovery until it is removed', async ({ page, context }) => {
   await context.addCookies([{ ...cookie, url: URL_BASE }]);
   const main = page.getByRole('main');
   const movie = main.getByRole('link', { name: /Movie Name/ });
@@ -57,8 +57,9 @@ test('a banned language hides its movies from discovery until it is removed', as
   await expect.poll(saved).toEqual(['en']);
 
   await page.goto(`${URL_BASE}/discovery`);
-  await expect(series).toBeVisible();
+  await expect(main.getByText('No titles.', { exact: true })).toBeVisible();
   await expect(movie).toHaveCount(0);
+  await expect(series).toHaveCount(0);
 
   await page.goto(`${URL_BASE}/settings#media`);
   await expect(row).toBeVisible();

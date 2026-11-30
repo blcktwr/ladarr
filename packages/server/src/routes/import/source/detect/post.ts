@@ -9,6 +9,7 @@ import { PlanError } from '../../../../library/imports/plan.ts';
 import { readFolder } from '../../../../library/imports/manual.ts';
 import { parseEpisodes } from '../../../../library/parse.ts';
 import { fail } from '../../../../helpers/import-source.ts';
+import { withoutBanned } from '../../../../helpers/banned.ts';
 import type { Tmdb } from '../../../../types.ts';
 
 // The folder, the title that its name suggests, and the TMDB results of that name.
@@ -24,10 +25,10 @@ export function importSourceDetect({ tmdb, configDir }: { tmdb?: Tmdb; configDir
       // The folder name first. The name of its biggest file comes second, because a download folder often has the
       // name of the download ("inbox") and not the name of the title.
       let guess = guessTitle(basename(real));
-      let results = await tmdb.search(guess.title);
+      let results = withoutBanned(await tmdb.search(guess.title));
       if (!results.length) {
         const file = titleFromFile(biggestFirst(videos)[0]!.rel);
-        const found = file ? await tmdb.search(file.title) : [];
+        const found = file ? withoutBanned(await tmdb.search(file.title)) : [];
         if (file && found.length) {
           guess = file;
           results = found;

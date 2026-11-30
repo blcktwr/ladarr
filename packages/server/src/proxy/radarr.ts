@@ -1,6 +1,7 @@
 import { join, posix } from 'node:path';
 import express, { Router } from 'express';
 import { db } from '../core/db.ts';
+import { bannedId, isBanned, visibleTitle } from '../helpers/banned.ts';
 import { onError } from '../core/errors.ts';
 import { inbound } from '../core/log.ts';
 import { candidate, clock, firstProfileId, hasFiles, isObject, noTmdb, notFound, notFoundPath, notSupported, parseId, presentFile, profileId, readOptions, readPlacement, refuse, tmdbProblem } from './common.ts';
@@ -43,12 +44,12 @@ const MINIMUM = ['released', 'announced'];
 
 export function radarrRoutes(deps: CompatDeps) {
   const router = Router();
-  const own = (id: number | undefined) => (id === undefined ? undefined : db.data.titles[`movie:${id}`]);
+  const own = (id: number | undefined) => (id === undefined ? undefined : visibleTitle(`movie:${id}`));
 
   router.get('/movie', (req, res) => {
     const wanted = req.query.tmdbId === undefined ? undefined : parseId(req.query.tmdbId);
     if (req.query.tmdbId !== undefined && wanted === undefined) return void res.json([]);
-    const titles = Object.values(db.data.titles).filter((title) => title.mediaType === 'movie' && (wanted === undefined || title.tmdbId === wanted));
+    const titles = Object.values(db.data.titles).filter((title) => title.mediaType === 'movie' && !isBanned(title.meta.originalLanguage) && (wanted === undefined || title.tmdbId === wanted));
     res.json(titles.map((title) => movieResource(title, true)));
   });
 
@@ -60,7 +61,8 @@ export function radarrRoutes(deps: CompatDeps) {
     if (known) return void res.json([movieResource(known, true)]);
     if (!deps.tmdb) return noTmdb(res);
     try {
-      res.json([movieResource(candidate(await deps.tmdb.details('movie', id)), false)]);
+      const meta = await deps.tmdb.details('movie', id);
+      res.json(isBanned(meta.originalLanguage) ? [] : [movieResource(candidate(meta), false)]);
     } catch (error) {
       if (error instanceof TmdbError && error.code === 'not_found') return void res.json([]);
       tmdbProblem(res, error);
@@ -88,12 +90,15 @@ export function radarrRoutes(deps: CompatDeps) {
     if (errors.length) return refuse(res, errors);
     const { preset, root, monitored } = placement as Exclude<typeof placement, { errors: unknown }>;
 
+    // A banned movie is a movie that TMDB does not have.
+    const unknown = () => refuse(res, [['tmdbId', 'TMDB has no movie with this ID.']]);
     let title: Title;
     try {
+      if (await bannedId(deps.tmdb, 'movie', tmdbId as number)) return unknown();
       ({ title } = await addTitle({ tmdb: deps.tmdb, enqueue: deps.enqueue }, { mediaType: 'movie', tmdbId: tmdbId as number, mode: monitored ? 'all' : 'paused', seriesType: 'standard', preset, rootId: root.id, source: 'the Radarr API' }));
     } catch (error) {
       if (error instanceof AddError) return refuse(res, [['tmdbId', 'This movie has already been added.']]);
-      if (error instanceof TmdbError && error.code === 'not_found') return refuse(res, [['tmdbId', 'TMDB has no movie with this ID.']]);
+      if (error instanceof TmdbError && error.code === 'not_found') return unknown();
       return tmdbProblem(res, error);
     }
     title.manualRelease = availabilityNeed === 'announced';

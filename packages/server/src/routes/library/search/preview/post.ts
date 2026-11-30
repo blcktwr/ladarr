@@ -2,6 +2,7 @@ import { db } from '../../../../core/db.ts';
 import { randomUUID } from 'node:crypto';
 import type { SearchPlan } from '@ladarr/shared/types';
 import type { RequestHandler } from 'express';
+import { isBanned, visibleTitle } from '../../../../helpers/banned.ts';
 import { upgradeQualities } from '../../../../library/grab/upgrades.ts';
 import { libraryFilter, libraryType, matchesType } from '../../../../library/tools/filters.ts';
 import { isObject, MAX_KEYS, MAX_PLANS, plans, SAMPLE, startable } from '../plans.ts';
@@ -18,12 +19,12 @@ export function librarySearchPreview(finder: Finder): RequestHandler {
     let titles: Title[];
     if (body.keys !== undefined) {
       if (!Array.isArray(body.keys) || body.keys.length > MAX_KEYS || !body.keys.every((key) => typeof key === 'string')) return void res.status(400).json({ error: 'invalid_selection' });
-      titles = [...new Set<string>(body.keys)].flatMap((key) => db.data.titles[key] ?? []);
+      titles = [...new Set<string>(body.keys)].flatMap((key) => visibleTitle(key) ?? []);
     } else {
       const filter = libraryFilter(body.filter);
       if ('error' in filter) return void res.status(400).json({ error: filter.error });
       const type = libraryType(body.type);
-      titles = Object.values(db.data.titles).filter((title) => matchesType(title, type) && filter.test(title));
+      titles = Object.values(db.data.titles).filter((title) => !isBanned(title.meta.originalLanguage) && matchesType(title, type) && filter.test(title));
     }
 
     // The chosen quality must be one that the profile chain of a requested title defines above a file.
@@ -36,7 +37,7 @@ export function librarySearchPreview(finder: Finder): RequestHandler {
     let planId: string | null = null;
     if (counted.length) {
       planId = randomUUID();
-      plans.set(planId, { keys: counted.map((item) => item.title.key), targets, kind, quality: quality as string, jobId: null });
+      plans.set(planId, { keys: counted.map((item) => item.title.key), counts: Object.fromEntries(counted.map((item) => [item.title.key, item.targets])), kind, quality: quality as string, jobId: null });
       while (plans.size > MAX_PLANS) plans.delete(plans.keys().next().value!);
     }
     const plan: SearchPlan = {

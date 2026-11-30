@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { configure, startStack, URL_BASE, type Stack } from './stack.ts';
 
@@ -16,8 +16,9 @@ test.beforeEach(async ({ context }) => {
 });
 // Each test starts with an empty catalog, no banned language, and the app in English.
 test.afterEach(async () => {
-  for (const { key } of (await stack.call('GET', '/library')).body.items) await stack.call('DELETE', `/library/${key}`);
+  // The list of the catalog leaves the banned titles out, so the ban goes first.
   await stack.call('PATCH', '/settings', { language: 'en', bannedLanguages: [] });
+  for (const { key } of (await stack.call('GET', '/library')).body.items) await stack.call('DELETE', `/library/${key}`);
 });
 test.afterAll(() => stack.stop());
 
@@ -155,8 +156,8 @@ for (const { name, mediaType, tmdbId, heading, language } of [MOVIE, SERIES]) {
       await expect(dialog).toBeHidden();
       await expectBanned(page, removeName, language.en);
       await expect.poll(saved).toEqual(['hi', language.code].sort());
-      // The preview of a banned movie answers 404 from now on. A series is never hidden.
-      expect((await stack.call('GET', `/search/${mediaType}/${tmdbId}`)).status).toBe(mediaType === 'movie' ? 404 : 200);
+      // The preview of a banned title answers 404 from now on.
+      expect((await stack.call('GET', `/search/${mediaType}/${tmdbId}`)).status).toBe(404);
       // A late read must not take the title away.
       await page.waitForTimeout(1000);
       await expectTitle();
@@ -174,24 +175,24 @@ for (const { name, mediaType, tmdbId, heading, language } of [MOVIE, SERIES]) {
   }
 }
 
-test('shows a banned language as banned when the page opens', async ({ page }) => {
-  await ban(['en', 'hi', 'ja']);
-  // The page of a banned movie opens only from the catalog. A series is never hidden.
+test('has no page for a banned title until the ban goes', async ({ page }) => {
+  const main = page.getByRole('main');
   await add('movie', 6);
+  await ban(['en', 'hi', 'ja']);
 
+  // The movie is in the catalog and the series is not.
+  for (const path of ['movie/6', 'tv/1']) {
+    await page.goto(`${URL_BASE}/catalog/${path}`);
+    await expect(main.getByText('No title matches.', { exact: true })).toBeVisible();
+    await expect(badges(page)).toHaveCount(0);
+  }
+  await page.goto(`${URL_BASE}/catalog`);
+  await expect(main.getByText('Your catalog is empty. Search for a title to add it.', { exact: true })).toBeVisible();
+
+  await ban(['hi']);
   await open(page, 'movie', 6, true);
-  await expectBanned(page, 'Remove: Japanese', 'Japanese');
-  await expectPlace(page, MOVIE.heading, MOVIE.facts, 'Remove: Japanese');
-  await button(page, 'Remove: Japanese').click();
-  await expect.poll(saved).toEqual(['en', 'hi']);
   await expectNotBanned(page, 'Ban Japanese', 'Japanese');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-
-  await open(page, 'tv', 1, false);
-  await expectBanned(page, 'Remove: English', 'English');
-  await button(page, 'Remove: English').click();
-  await expect.poll(saved).toEqual(['hi']);
-  await expectNotBanned(page, 'Ban English', 'English');
+  await expectPlace(page, MOVIE.heading, MOVIE.facts, 'Ban Japanese');
 });
 
 test('bans and removes the ban in Spanish', async ({ page }) => {
@@ -214,9 +215,9 @@ test('bans and removes the ban in Spanish', async ({ page }) => {
 test('shows an alert and keeps the badge when the save does not complete', async ({ page }) => {
   const failure = page.getByRole('region', { name: 'Notifications' }).getByText('The request did not complete.');
   await ban(['hi']);
-  await page.route(`${URL_BASE}/api/settings`, (route) =>
-    route.request().method() === 'PATCH' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }) : route.continue(),
-  );
+  const refuseSave = (route: Route) =>
+    route.request().method() === 'PATCH' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }) : route.continue();
+  await page.route(`${URL_BASE}/api/settings`, refuseSave);
   await open(page, 'movie', 6, false);
   await button(page, 'Ban Japanese').click();
   await banDialog(page, 'Ban Japanese?').getByRole('button', { name: 'Ban', exact: true }).click();
@@ -225,11 +226,16 @@ test('shows an alert and keeps the badge when the save does not complete', async
   await expectNotBanned(page, 'Ban Japanese', 'Japanese');
   expect(await saved()).toEqual(['hi']);
 
-  // The removal of a ban fails the same way. The new load removes the first alert.
+  // The removal of a ban fails the same way. A banned title has no page, so the ban starts on the open page. The new
+  // load removes the first alert.
+  await page.unroute(`${URL_BASE}/api/settings`);
   await add('movie', 6);
-  await ban(['hi', 'ja']);
   await open(page, 'movie', 6, true);
   await expect(failure).toHaveCount(0);
+  await button(page, 'Ban Japanese').click();
+  await banDialog(page, 'Ban Japanese?').getByRole('button', { name: 'Ban', exact: true }).click();
+  await expectBanned(page, 'Remove: Japanese', 'Japanese');
+  await page.route(`${URL_BASE}/api/settings`, refuseSave);
   await button(page, 'Remove: Japanese').click();
   await expect(failure).toBeVisible();
   await expectBanned(page, 'Remove: Japanese', 'Japanese');
@@ -254,30 +260,31 @@ test('shows in Settings the list that the page of a title changes', async ({ pag
     await page.goBack();
     await expect(page).toHaveURL(`${URL_BASE}/catalog/movie/6`);
   };
-  const banHere = async () => {
+  const banHere = async (list: string[]) => {
     await button(page, 'Ban Japanese').click();
     await banDialog(page, 'Ban Japanese?').getByRole('button', { name: 'Ban', exact: true }).click();
-    await expect.poll(saved).toEqual(['hi', 'ja']);
+    await expect.poll(saved).toEqual(list);
   };
   await ban(['hi']);
   await add('movie', 6);
   await open(page, 'movie', 6, true);
-  await banHere();
+  await banHere(['hi', 'ja']);
 
   await openSettings();
   await expect(row('Hindi')).toBeVisible();
   await expect(row('Japanese')).toBeVisible();
+  // The page of a banned title does not open, so the card removes the ban of this title before the way back.
   await card.getByRole('button', { name: 'Remove: Japanese', exact: true }).click();
   await expect(row('Japanese')).toHaveCount(0);
   await back();
   await expectNotBanned(page, 'Ban Japanese', 'Japanese');
 
-  await banHere();
   await openSettings();
   await card.getByRole('button', { name: 'Remove: Hindi', exact: true }).click();
   await expect(row('Hindi')).toHaveCount(0);
   await back();
   // The save of the title page must not bring back the language that the card removed.
+  await banHere(['ja']);
   await expectBanned(page, 'Remove: Japanese', 'Japanese');
   await button(page, 'Remove: Japanese').click();
   await expect.poll(saved).toEqual([]);
@@ -308,10 +315,12 @@ for (const { name, mediaType, date } of [
 
 test('shows no badge on the page of a person', async ({ page }) => {
   const main = page.getByRole('main');
+  // A person is never banned. Every title of this one is in the banned language, so the page lists none.
   await ban(['en']);
   await page.goto(`${URL_BASE}/catalog/person/11`);
   await expect(main.getByRole('heading', { name: 'Actor One', exact: true })).toBeVisible();
-  await expect(main.getByRole('link', { name: /Show Name/ })).toBeVisible();
+  await expect(main.getByText('No movies or series.', { exact: true })).toBeVisible();
+  await expect(main.getByRole('link', { name: /Show Name|Movie Name/ })).toHaveCount(0);
   await expect(badges(page)).toHaveCount(0);
   await expect(main.getByText('English', { exact: true })).toHaveCount(0);
 });

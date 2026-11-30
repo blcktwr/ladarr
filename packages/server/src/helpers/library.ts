@@ -4,6 +4,7 @@ import { db, profilesInOrder } from '../core/db.ts';
 import { clock, summarize } from '../library/tools/api.ts';
 import { seriesCounts } from '../library/library.ts';
 import { downloadedQuality } from '../library/grab/upgrades.ts';
+import { visibleTitle } from './banned.ts';
 import type { Db, Episode, Events, Title } from '../types.ts';
 import { normalizeNumbering, releasePoint, seasonRevision } from '@ladarr/shared/numbering';
 import type { Override } from '@ladarr/shared/enums';
@@ -41,10 +42,10 @@ export const changed = async (events: Events, key: string) => {
   events.publish('library.changed', { key });
 };
 
-// A request for a key outside the library, or with a bad key, gets 404.
+// A request for a key outside the library, with a bad key, or for a banned title, gets 404.
 export function titleParam(): RequestHandler<{ key: string }> {
   return (req, res, next) => {
-    const title = KEY.test(req.params.key) ? db.data.titles[req.params.key] : undefined;
+    const title = KEY.test(req.params.key) ? visibleTitle(req.params.key) : undefined;
     if (!title) return void res.status(404).json({ error: 'not_found' });
     res.locals.title = title;
     next();

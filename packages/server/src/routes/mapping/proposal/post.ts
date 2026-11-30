@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import type { RequestHandler } from 'express';
 import { db } from '../../../core/db.ts';
+import { visibleTitle } from '../../../helpers/banned.ts';
 import { titleOf } from '../../../helpers/mapping.ts';
 import { fail } from '../../../helpers/rename.ts';
 import { evidenceOf, matchContent } from '../../../library/content.ts';
@@ -15,7 +16,7 @@ export function mappingProposal({ probe = probeFile }: ProposalDeps = {}): Reque
   return async (req, res) => {
     const titleKey = titleOf(req.body);
     if (!titleKey) return void res.status(400).json({ error: 'invalid_title' });
-    const title = db.data.titles[titleKey];
+    const title = visibleTitle(titleKey);
     if (!title) return void res.status(404).json({ error: 'title_not_found' });
     if (title.mediaType !== 'tv') return void res.status(409).json({ error: 'not_a_series' });
     try {

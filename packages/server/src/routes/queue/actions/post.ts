@@ -1,4 +1,5 @@
 import { db } from '../../../core/db.ts';
+import { bannedKey, visibleTitle } from '../../../helpers/banned.ts';
 import { normalizeNumbering, releasePoint, releaseSeasons } from '@ladarr/shared/numbering';
 import type { QueueActionName } from '@ladarr/shared/enums';
 import type { WorkPhase } from '@ladarr/shared/queue';
@@ -78,11 +79,11 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
   // The entries that the action changes. Pause and resume of a download act on the whole transfer.
   function scope(action: Action, entry: QueueEntry) {
     // The torrent goes for all targets that point at it.
-    if (action === 'remove_torrent') return Object.values(db.data.queue).filter((other) => other.transferHash === entry.transferHash && (!entry.release?.uploadPath || other.clientId === entry.clientId));
+    if (action === 'remove_torrent') return Object.values(db.data.queue).filter((other) => other.transferHash === entry.transferHash && (!entry.release?.uploadPath || other.clientId === entry.clientId) && !bannedKey(other.titleKey));
     if ((action === 'pause' || action === 'resume') && entry.state.kind === 'downloading' && entry.transferHash) {
       const matching = action === 'pause' ? 'downloading' : 'paused';
       return Object.values(db.data.queue).filter(
-        (other) => other.transferHash === entry.transferHash && (other.state.kind === 'downloading' || other.state.kind === 'paused') && other.state.kind === matching,
+        (other) => other.transferHash === entry.transferHash && (other.state.kind === 'downloading' || other.state.kind === 'paused') && other.state.kind === matching && !bannedKey(other.titleKey),
       );
     }
     return [entry];
@@ -311,7 +312,7 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
     // The search of the other seasons needs the saved numbering of the season. The map is a decision of the user, so a
     // missing one opens the editor instead of guessing from the files of a pack.
     if (action === 'search_other_seasons' && group && typeof group.titleKey === 'string') {
-      const title = db.data.titles[group.titleKey];
+      const title = visibleTitle(group.titleKey);
       const season = group.season ?? null;
       // The map names the seasons of TMDB. A queue item can hold episodes of a season of TMDB with another number.
       const mapped = title && season !== null && [season, ...picked.map((entry) => entry.season!)].some((catalog) =>

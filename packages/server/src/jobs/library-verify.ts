@@ -1,6 +1,7 @@
 import { db } from '../core/db.ts';
 import { JobError } from '../core/jobs.ts';
 import { withTitleLock } from '../core/title-lock.ts';
+import { isBanned } from '../helpers/banned.ts';
 import { attachTorrent } from '../library/downloads/attach.ts';
 import * as steps from '../library/downloads/steps.ts';
 import { ClientError } from '../library/downloads/qbittorrent.ts';
@@ -35,7 +36,8 @@ export function libraryVerifyHandler({ queue, clients, finder, events, enqueue }
       delete db.data.verifications[key];
       return;
     }
-    if (!state) return;
+    // The work of a banned title stays pending, and it runs after the ban goes.
+    if (!state || isBanned(title.meta.originalLanguage)) return;
 
     // The facts of the title come from the refresh job. The verification waits for them and keeps its work.
     if (title.mediaType === 'tv' && title.episodesLoadedAt === null) throw new JobError('outage', 'The episodes are not loaded yet.');

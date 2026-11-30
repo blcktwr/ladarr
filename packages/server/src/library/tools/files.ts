@@ -2,6 +2,7 @@ import { realpath, stat } from 'node:fs/promises';
 import type { FileDetails, FileRow } from '@ladarr/shared/types';
 import { Router } from 'express';
 import { db } from '../../core/db.ts';
+import { visibleTitle } from '../../helpers/banned.ts';
 import { inside } from '../imports/folder-files.ts';
 import { seeFile } from './remove.ts';
 import { ffprobeRaw } from '../probe.ts';
@@ -85,7 +86,7 @@ export function libraryFilesRouter({ probe = ffprobeRaw }: FilesDeps = {}) {
   let running = 0;
 
   router.param('key', (_req, res, next, key) => {
-    const title = KEY.test(key) ? db.data.titles[key] : undefined;
+    const title = KEY.test(key) ? visibleTitle(key) : undefined;
     if (!title) return void res.status(404).json({ error: 'not_found' });
     res.locals.title = title;
     next();

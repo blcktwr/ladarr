@@ -1,6 +1,7 @@
 import { JobError } from '../core/jobs.ts';
 import { withTitleLock } from '../core/title-lock.ts';
 import { db } from '../core/db.ts';
+import { isBanned } from '../helpers/banned.ts';
 import { isActive } from '../library/downloads/queue.ts';
 import * as steps from '../library/downloads/steps.ts';
 import { movieEligibleAt } from '../library/library.ts';
@@ -25,7 +26,7 @@ export function queueInitialHandler({ queue, finder }: { queue: Queue; finder: F
     run: async (job) => {
       const { key, reason = 'title added' } = job.payload as { key: string; reason?: string };
       const title = db.data.titles[key];
-      if (!title || title.paused) return;
+      if (!title || title.paused || isBanned(title.meta.originalLanguage)) return;
       // A title that entered the queue first waits for the facts that the search needs.
       const waits = title.mediaType === 'movie' ? title.metaLoadedAt === null : !title.episodesLoadedAt;
       if (waits) {

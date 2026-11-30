@@ -1,6 +1,7 @@
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { db } from '../../../../core/db.ts';
+import { visibleTitle } from '../../../../helpers/banned.ts';
 import type { QueueGroupPage, QueueMappingEpisode } from '@ladarr/shared/types';
 import type { RequestHandler } from 'express';
 import { preparedMapping } from '../../../../helpers/queue-attach.ts';
@@ -106,8 +107,8 @@ export function queueGroupGet(poller: Poller, importStatus: ImportStatus | undef
       if (!transfer) continue;
       download = download === null ? transfer.progress : Math.min(download, transfer.progress);
     }
-    const summary = groupAggregate(items, season !== null ? findItem(req.params.titleKey, season) : undefined);
-    const title = db.data.titles[req.params.titleKey];
+    const title = visibleTitle(req.params.titleKey);
+    const summary = groupAggregate(items, title && season !== null ? findItem(req.params.titleKey, season) : undefined);
     // Read before the await below, so the numbering, the catalog, and the revision agree.
     const numbering = normalizeNumbering(title?.numbering);
     const catalog = title?.episodes.map(({ season, number }) => ({ season, number })) ?? [];

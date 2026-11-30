@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import type { QueueGroupRow, QueuePage, QueueRejectedRelease, QueueResolution, QueueRow, QueueSelection } from '@ladarr/shared/types';
 import { normalizeNumbering, releasePoint, seasonRevision } from '@ladarr/shared/numbering';
 import { db } from '../core/db.ts';
+import { bannedKey, isBanned, visibleTitle } from './banned.ts';
 import { redact } from '../core/log.ts';
 import { reasonInfo, type ReasonScope } from '../core/reasons.ts';
 import { availability } from '../library/library.ts';
@@ -175,7 +176,7 @@ export function pendingTitleKeys() {
     if (typeof key === 'string') keys.add(key);
   }
   for (const key of [...keys]) {
-    const title = db.data.titles[key];
+    const title = visibleTitle(key);
     const target = Object.values(db.data.queue).some((entry) => entry.titleKey === key && shown(entry) && !entry.clearedAt);
     if (!title || title.mediaType !== 'tv' || title.paused || target) keys.delete(key);
   }
@@ -200,7 +201,11 @@ export const showsSearch = (job: Job) => {
 };
 
 export const titleOf = (entry: QueueEntry): Title | undefined => db.data.titles[entry.titleKey];
-export const shown = (entry: QueueEntry) => Boolean(titleOf(entry)) && (entry.attempt > 0 || Boolean(itemFor(entry)?.entryIds.includes(entry.id)));
+// The pages show a target of a title that is not banned, with an attempt or a queue item.
+export const shown = (entry: QueueEntry) => {
+  const title = titleOf(entry);
+  return Boolean(title) && !isBanned(title!.meta.originalLanguage) && (entry.attempt > 0 || Boolean(itemFor(entry)?.entryIds.includes(entry.id)));
+};
 export const titleName = (title: Title) => `${title.meta.title}${title.meta.year ? ` (${title.meta.year})` : ''}`;
 
 export function queueEpisode(entry: QueueEntry) {
@@ -258,13 +263,19 @@ export function jobLabel(job: Job): string | null {
   return title ? titleName(title) : null;
 }
 
+// A job of a banned title: the title of its targets or its key, or else the title of its import.
+export function bannedJob(job: Job) {
+  const hash = (job.payload as { hash?: string } | null)?.hash;
+  return bannedKey(jobTitle(job)?.key ?? Object.values(db.data.imports).find((journal) => journal.hash === hash)?.titleKey ?? '');
+}
+
 // The jobs of the item flow that run now or wait for the worker, in the order that the page shows them. A running
 // job comes first, because it is the current work of the Activity page. Then the waiting jobs follow in the order
 // that the worker starts them.
 export function itemJobs() {
   const now = Date.now();
   const list = Object.values(db.data.jobs)
-    .filter((job) => (job.state === 'waiting' || job.state === 'running') && isItemJob(job) && showsSearch(job))
+    .filter((job) => (job.state === 'waiting' || job.state === 'running') && isItemJob(job) && showsSearch(job) && !bannedJob(job))
     .sort((a, b) => {
       if (a.state !== b.state) return a.state === 'running' ? -1 : 1;
       if (a.priority !== null || b.priority !== null) {
@@ -305,7 +316,7 @@ export function indexerWaitOf(finder: Finder, job: Job): number {
 export const jobEta = (finder: Finder, job: Job) => Math.max(job.runAt, Date.now(), job.type === 'queue.search' ? jobItem(job)?.nextAt ?? 0 : 0, indexerWaitOf(finder, job));
 
 export function lanePositions() {
-  const lane = Object.values(db.data.queue).filter((entry) => entry.priority !== null && isActive(entry) && entry.attempt > 0);
+  const lane = Object.values(db.data.queue).filter((entry) => entry.priority !== null && isActive(entry) && entry.attempt > 0 && !bannedKey(entry.titleKey));
   lane.sort((a, b) => a.priority! - b.priority!);
   return new Map(lane.map((entry, index) => [entry.id, index + 1]));
 }

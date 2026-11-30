@@ -1,6 +1,8 @@
 import type { MediaType, RootProblem } from '@ladarr/shared/enums';
 import { basename, extname } from 'node:path';
 import { db } from '../../core/db.ts';
+import { isBanned, visibleTitle } from '../../helpers/banned.ts';
+import { TmdbError } from '../../metadata/tmdb.ts';
 import { PlanError, readableRoot } from './plan.ts';
 import { mergeEpisodes, titleKey } from '../library.ts';
 import { guessTitle } from '../tools/folders.ts';
@@ -42,6 +44,7 @@ async function episodesOf(tmdb: Tmdb, tmdbId: number, meta: TitleMeta): Promise<
 // A title that is not in the catalog yet. The preview plans against it, and the start adds it. It is never saved here.
 export async function draftTitle(tmdb: Tmdb, mediaType: MediaType, tmdbId: number, rootId: string): Promise<{ title: Title; episodes: EpisodeMeta[] }> {
   const meta = await tmdb.details(mediaType, tmdbId);
+  if (isBanned(meta.originalLanguage)) throw new TmdbError('not_found', 'The title is banned.');
   const episodes = mediaType === 'tv' ? await episodesOf(tmdb, tmdbId, meta) : [];
   const now = Date.now();
   const title: Title = {
@@ -79,7 +82,7 @@ export async function prepare(tmdb: Tmdb | undefined, configDir: string | undefi
   const { real, videos } = await readFolder({ path: input.path, configDir });
 
     const key = titleKey(input.mediaType, input.tmdbId);
-    const existing = db.data.titles[key];
+    const existing = visibleTitle(key);
     const rootId = existing ? existing.rootId : db.data.settings.defaultRoots[input.mediaType];
     const root = rootId ? db.data.roots[rootId] : undefined;
     if (!rootId || !root || root.mediaType !== input.mediaType) throw new PlanError('root_required');

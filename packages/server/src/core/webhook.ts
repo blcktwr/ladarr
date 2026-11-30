@@ -2,6 +2,7 @@ import type { WebhookTestResult } from '@ladarr/shared/types';
 import { randomUUID } from 'node:crypto';
 import type { MediaType, WebhookEventType } from '@ladarr/shared/enums';
 import { db } from './db.ts';
+import { bannedKey } from '../helpers/banned.ts';
 import { outboundFetch } from './http.ts';
 import { log } from './log.ts';
 import type { QueueState } from '@ladarr/shared/queue';
@@ -72,6 +73,7 @@ export function createWebhooks({ enqueue, now = Date.now }: WebhookDeps) {
       // second one either.
       const blocked = entry.state.kind === 'blocked' && before.kind !== 'blocked' && before.kind !== 'paused';
       if (!imported && !blocked) return;
+      if (bannedKey(entry.titleKey)) return;
       const title = db.data.titles[entry.titleKey];
       const [mediaType, tmdbId] = entry.titleKey.split(':') as [MediaType, string];
       const fields = {

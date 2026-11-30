@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { db } from '../../core/db.ts';
 import { JobError } from '../../core/jobs.ts';
+import { bannedKey } from '../../helpers/banned.ts';
 import { inspectCoverage } from '../coverage.ts';
 import { ClientError } from '../downloads/qbittorrent.ts';
 import { forgetSource, getItem, isActive, phaseOfEntry } from '../downloads/queue.ts';
@@ -11,6 +12,9 @@ import { matchMovie } from './match.ts';
 import { hashOfMagnet, torrentManifest } from './source.ts';
 import { IndexerError } from './torznab.ts';
 import type { ClientHandle, EnqueueInput, GrabberDeps, Job, QueueEntry, QueueTorrent, QueueTurn, Torrent } from '../../types.ts';
+
+// How long a started upload of a banned title waits before it reads the client again.
+const BANNED_WAIT_MS = 60_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -240,6 +244,8 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
       }
     }
     if (claimed()) return stop('torrent_in_use', 'another title uses this torrent');
+    // A banned title gets no new torrent. The reads above took the torrent that the client has already.
+    if (bannedKey(item.titleKey)) return;
 
     const entries = targets();
     const saved = db.data.torrents[hash];
@@ -297,7 +303,7 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
       reset();
       throw error;
     }
-    if (stopped()) {
+    if (stopped() || bannedKey(item.titleKey)) {
       reset();
       await save();
       return;
@@ -343,6 +349,12 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
     if (uploadInUse(leader.titleKey, hash)) return block(entries, 'torrent_in_use', 'another title uses this torrent');
     if (download && clients.get(download.handle.id) === download.handle) {
       return adopt(entries, download.handle, download.torrent, !uploadOwner(leader.titleKey, hash, download.handle.id));
+    }
+    // The upload of a banned title waits for the ban to go. The worker holds the job of a send that did not start.
+    if (bannedKey(leader.titleKey)) {
+      // No dedupe key: the job that runs now would take the place of the new one, and the upload would be lost.
+      enqueue({ type: 'queue.send', payload: { entryIds: entries.map(({ id }) => id), uploadHash: hash }, runAt: Date.now() + BANNED_WAIT_MS });
+      return;
     }
     if (!connection || clients.get(connection.id) !== connection) {
       if (!clients.next()) steps.writeAll(entries, steps.wait.noClient());

@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
 import { db } from '../../../core/db.ts';
 import { withTitleLock } from '../../../core/title-lock.ts';
+import { bannedKey, visibleTitle } from '../../../helpers/banned.ts';
 import { attachCandidates, attachRefusal, findDownload, HASH, torrentInUse } from '../../../helpers/queue-attach.ts';
 import { inspectCoverage } from '../../../library/coverage.ts';
 import { attachTorrent } from '../../../library/downloads/attach.ts';
@@ -21,7 +22,8 @@ export function libraryAttachGet(clients: Clients): RequestHandler<{ key: string
     const match = KEY.exec(key);
     if (!match || !Number.isSafeInteger(Number(match[2]))) return void res.status(404).json({ error: 'not_found' });
     try {
-      res.json(await attachCandidates(clients.all(), key, true));
+      // A banned title owns no download here, as a key that ladarr does not have.
+      res.json(await attachCandidates(clients.all(), bannedKey(key) ? '' : key, true));
     } catch (error) {
       if (error instanceof ClientError) return void res.status(502).json({ error: 'client_unreachable' });
       throw error;
@@ -35,7 +37,7 @@ export function libraryAttachPost(queue: Queue, clients: Clients, { tmdb, events
     const [, mediaType, rawId] = KEY.exec(key) ?? [];
     const tmdbId = Number(rawId);
     if ((mediaType !== 'movie' && mediaType !== 'tv') || !Number.isSafeInteger(tmdbId)) return void res.status(404).json({ error: 'not_found' });
-    const stored = db.data.titles[key];
+    const stored = visibleTitle(key);
     const { hash } = req.body ?? {};
     if (typeof hash !== 'string' || !HASH.test(hash)) return void res.status(400).json({ error: 'invalid_request' });
     try {

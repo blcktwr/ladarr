@@ -3,6 +3,7 @@ import type { RequestHandler } from 'express';
 import type { QueueTorrent, TorrentUploadFile } from '@ladarr/shared/types';
 import { db } from '../../../core/db.ts';
 import { withTitleLock } from '../../../core/title-lock.ts';
+import { bannedKey, isBanned, visibleTitle } from '../../../helpers/banned.ts';
 import { inspectCoverage } from '../../../library/coverage.ts';
 import { ClientError } from '../../../library/downloads/qbittorrent.ts';
 import { entryId, forgetSource, isActive, phaseOfEntry } from '../../../library/downloads/queue.ts';
@@ -169,7 +170,7 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
     const [, mediaType, rawId] = KEY.exec(req.params.key) ?? [];
     const id = Number(rawId);
     if ((mediaType !== 'movie' && mediaType !== 'tv') || !Number.isSafeInteger(id)) return void res.status(404).json({ error: 'not_found' });
-    const stored = db.data.titles[req.params.key];
+    const stored = visibleTitle(req.params.key);
     if (!req.is('application/x-bittorrent')) return void res.status(415).json({ error: 'invalid_torrent' });
     if (req.query.method !== undefined && req.query.method !== 'folders') return void res.status(400).json({ error: 'invalid_request' });
     let torrent: QueueTorrent;
@@ -204,7 +205,8 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
     const key = req.params.key;
     const { hash, version, files } = req.body ?? {};
     const preview = typeof version === 'string' ? previews.get(version) : undefined;
-    if (!KEY.test(key) || (!db.data.titles[key] && !(preview?.draft && preview.title.key === key))) return void res.status(404).json({ error: 'not_found' });
+    const draft = preview?.draft && preview.title.key === key && !isBanned(preview.title.meta.originalLanguage);
+    if (!KEY.test(key) || bannedKey(key) || (!db.data.titles[key] && !draft)) return void res.status(404).json({ error: 'not_found' });
     if (!preview || preview.title.key !== key || hash !== preview.torrent.hash || preview.expires <= Date.now()) return void res.status(409).json({ error: 'preview_changed' });
     const selections = reviewed(files, preview.paths, preview.title);
     if (!selections) return void res.status(400).json({ error: 'invalid_request' });

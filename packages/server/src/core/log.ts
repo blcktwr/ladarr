@@ -6,6 +6,7 @@ import type { Request, RequestHandler, Response } from 'express';
 import pino from 'pino';
 import { createStream, type RotatingFileStream } from 'rotating-file-stream';
 import { db } from './db.ts';
+import { bannedKey } from '../helpers/banned.ts';
 import { outboundRequests, takeOutboundRequests } from './outbound.ts';
 import type { Db, ItemFields, Level, LogFilter, QueueItem } from '../types.ts';
 
@@ -325,7 +326,12 @@ export function inbound({ quiet = [], seerrPaths = [] }: { quiet?: string[]; see
   };
 }
 
+// A line about a banned title does not show. It names its title in its key, or at the start of its item ID.
+const hidden = (entry: LogEntry) =>
+  [entry.titleKey, entry.key, entry.itemId].some((value) => typeof value === 'string' && bannedKey(value.split(':', 2).join(':')));
+
 const matches = (entry: LogEntry, filter: LogFilter) =>
+  !hidden(entry) &&
   (!filter.type || (entry.type ?? 'system') === filter.type) &&
   (!filter.itemId || entry.itemId === filter.itemId) &&
   (!filter.itemType || entry.itemType === filter.itemType) &&

@@ -1,4 +1,5 @@
 import { db } from '../../../core/db.ts';
+import { visibleTitle } from '../../../helpers/banned.ts';
 import { seasonGroups } from '../../../helpers/library.ts';
 import { entryId } from '../../../library/downloads/queue.ts';
 import type { RequestHandler } from 'express';
@@ -8,7 +9,7 @@ export function queueSearchPost(finder: Finder): RequestHandler {
   return (req, res) => {
     const { titleKey, season, number, numberingRevision } = (req.body ?? {}) as { titleKey?: unknown; season?: unknown; number?: unknown; numberingRevision?: unknown };
     const isNumber = (value: unknown) => value === undefined || (Number.isInteger(value) && (value as number) >= 0);
-    if (typeof titleKey !== 'string' || !db.data.titles[titleKey] || !isNumber(season) || !isNumber(number)) return void res.status(400).json({ error: 'invalid_request' });
+    if (typeof titleKey !== 'string' || !visibleTitle(titleKey) || !isNumber(season) || !isNumber(number)) return void res.status(400).json({ error: 'invalid_request' });
     // A request with a number is a target that the user selected. A movie is a target that the user selected too.
     const manual = number !== undefined || db.data.titles[titleKey]?.mediaType === 'movie';
     let only: Set<string> | undefined;

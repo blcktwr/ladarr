@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import express, { Router } from 'express';
 import { db } from '../core/db.ts';
+import { isBanned, withoutBanned } from '../helpers/banned.ts';
 import { onError } from '../core/errors.ts';
 import { inbound } from '../core/log.ts';
 import { candidate, clock, firstProfileId, hasFiles, isObject, noTmdb, notFound, notFoundPath, notSupported, parseId, presentFile, profileId, readOptions, readPlacement, refuse, tmdbProblem } from './common.ts';
@@ -12,7 +13,7 @@ import { TmdbError } from '../metadata/tmdb.ts';
 import type { AdapterOptions, CompatDeps, Db, Episode, SeasonChoice, SonarrFound, Title, TitleMeta, Tmdb } from '../types.ts';
 
 // A series needs a TVDB ID in the Sonarr shape. A title that TMDB does not link to TVDB has none, and ladarr does not invent one.
-const visible = (title: Title) => title.mediaType === 'tv' && title.meta.tvdbId !== null;
+const visible = (title: Title) => title.mediaType === 'tv' && title.meta.tvdbId !== null && !isBanned(title.meta.originalLanguage);
 
 // A season is monitored when the user chose it, or when its episodes are. Before the episodes load, the policy decides.
 function seasonMonitored(title: Title, season: number) {
@@ -135,14 +136,15 @@ function applySeasons(title: Title, seasons: SeasonChoice[]) {
 // The series of a TVDB ID: the library first, then TMDB. More than one TMDB series with the ID is not a match.
 async function findSeries(tmdb: Tmdb, tvdbId: number): Promise<SonarrFound> {
   const known = Object.values(db.data.titles).find((title) => title.mediaType === 'tv' && title.meta.tvdbId === tvdbId);
-  if (known) return { title: known };
-  const found = await tmdb.findSeriesByTvdb(tvdbId).catch((error: unknown) => {
+  // A banned series is a series that TMDB does not have.
+  if (known) return isBanned(known.meta.originalLanguage) ? { count: 0 } : { title: known };
+  const found = withoutBanned(await tmdb.findSeriesByTvdb(tvdbId).catch((error: unknown) => {
     if (error instanceof TmdbError && error.code === 'not_found') return [];
     throw error;
-  });
+  }));
   if (found.length !== 1) return { count: found.length };
   const meta = await tmdb.details('tv', found[0]!.tmdbId);
-  return meta.tvdbId === tvdbId ? { meta } : { count: 0 };
+  return meta.tvdbId === tvdbId && !isBanned(meta.originalLanguage) ? { meta } : { count: 0 };
 }
 
 export function sonarrRoutes(deps: CompatDeps) {

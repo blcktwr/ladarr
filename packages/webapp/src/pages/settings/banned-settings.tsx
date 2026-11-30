@@ -9,7 +9,7 @@ import { t } from '../../i18n/index.ts';
 import { api } from '../../lib/api.ts';
 import { describeError } from '../../lib/format.ts';
 
-// The original languages whose movies do not show in search, in discovery, or in the Seerr bridge.
+// The original languages whose movies and series do not show anywhere.
 export function BannedSettings() {
   // Not WithSettings: it makes the content again after a save, and the button loses the focus.
   const { data, error, refetch: reload } = useQuery<SettingsResponse>({ queryKey: ['/settings'] });

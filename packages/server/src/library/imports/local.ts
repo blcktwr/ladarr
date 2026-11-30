@@ -3,6 +3,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { EpisodeRef } from '@ladarr/shared/types';
 import { db } from '../../core/db.ts';
+import { isBanned } from '../../helpers/banned.ts';
 import { inspectCoverage } from '../coverage.ts';
 import { attachTorrent, recordTorrent } from '../downloads/attach.ts';
 import { matchPath } from '../downloads/file-evidence.ts';
@@ -93,7 +94,8 @@ async function attachDownloads({ queue, clients }: { queue: Queue; clients: Clie
     for (const torrent of list) {
       const targetsOfTorrent = candidates.filter((entry) => {
         if (entry.retryDownload !== undefined) return entry.retryDownload?.hash === torrent.hash;
-        return !claimed.has(torrent.hash) && matches(title, torrent);
+        // A banned title takes no new torrent by its name.
+        return !isBanned(title.meta.originalLanguage) && !claimed.has(torrent.hash) && matches(title, torrent);
       });
       if (!targetsOfTorrent.length) continue;
       let files: string[];

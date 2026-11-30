@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
 import type { DownloadedQuality, UpgradeQuality } from '@ladarr/shared/types';
 import { db, profilesFor } from '../../core/db.ts';
+import { isBanned } from '../../helpers/banned.ts';
 import { isMonitored } from '../library.ts';
 import { chainFileRank, QUALITIES, RANK_STRIDE, sourceLabel } from './quality.ts';
 import { parseRelease } from './release.ts';
@@ -18,9 +19,9 @@ export function downloadedQuality(file: MediaFile): DownloadedQuality | null {
   return { resolution, label: source === 'unknown' ? `${resolution}p` : `${sourceLabel(source)} ${resolution}p` };
 }
 
-// The files of a title, with the episode of each one. A paused title has none.
+// The files of a title, with the episode of each one. A paused title and a banned title have none.
 function upgradeFiles(title: Title): UpgradeFile[] {
-  if (title.paused) return [];
+  if (title.paused || isBanned(title.meta.originalLanguage)) return [];
   const files: UpgradeFile[] = [];
   const add = (fileId: string | null, season: number | null, number: number | null) => {
     const file = fileId ? db.data.files[fileId] : undefined;

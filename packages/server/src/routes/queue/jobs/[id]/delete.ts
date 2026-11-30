@@ -1,7 +1,7 @@
 import { db } from '../../../../core/db.ts';
 import type { RequestHandler } from 'express';
 import { isActive } from '../../../../library/downloads/queue.ts';
-import { isItemJob } from '../../../../helpers/queue.ts';
+import { bannedJob, isItemJob } from '../../../../helpers/queue.ts';
 import type { Db, Job, Queue, QueueEntry } from '../../../../types.ts';
 
 // The targets of a job, so a job that the user removes does not leave a target that waits for work that is gone.
@@ -17,7 +17,7 @@ function targetsOf(job: Job): QueueEntry[] {
 export function queueJobDelete(queue: Queue, persist: () => void = () => {}): RequestHandler<{ id: string }> {
   return (req, res) => {
     const job = db.data.jobs[req.params.id];
-    if (!job || !isItemJob(job)) return void res.status(404).json({ error: 'not_found' });
+    if (!job || !isItemJob(job) || bannedJob(job)) return void res.status(404).json({ error: 'not_found' });
     if (job.state !== 'waiting') return void res.status(409).json({ error: 'job_not_waiting' });
     const targets = targetsOf(job);
     delete db.data.jobs[job.id];

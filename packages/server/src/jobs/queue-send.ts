@@ -1,6 +1,7 @@
 import { db } from '../core/db.ts';
 import { backoffMs, JobError } from '../core/jobs.ts';
 import { withTitleLock } from '../core/title-lock.ts';
+import { bannedKey } from '../helpers/banned.ts';
 import { getItem, itemFor } from '../library/downloads/queue.ts';
 import * as steps from '../library/downloads/steps.ts';
 import { canSubmit, createGrabber, reasonOf, sendPhase, sendTargets } from '../library/grab/grab.ts';
@@ -60,6 +61,8 @@ export function queueSendHandler(deps: GrabberDeps): Handler {
       const own = new Set(entries.map((entry) => entry.id));
       const leader = entries[0];
       if (!leader) return true;
+      // An upload of a banned title waits. A send that started runs, because the client can have the torrent.
+      if (leader.state.kind === 'waiting_slot' && bannedKey(leader.titleKey)) return false;
       const client = clients.get(leader.clientId) ?? clients.next();
       return ready(entries, client, leader.state.kind === 'sending', own);
     },

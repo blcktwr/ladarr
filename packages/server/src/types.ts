@@ -37,7 +37,7 @@ export type Settings = {
   naming: NamingTemplates;
   // The caches that the server reads and writes.
   cache: Record<CacheKind, boolean>;
-  // The ISO 639-1 codes of the original languages whose movies are hidden.
+  // The ISO 639-1 codes of the original languages whose movies and series are hidden.
   bannedLanguages: string[];
 };
 // One title from a Sonarr or Radarr import. The ledger keeps the result, so a second import skips what is done.
@@ -1270,7 +1270,7 @@ export type LibraryDeps = { tmdb?: Tmdb; events: Events; enqueue: (input: Enqueu
 // A plan of the kind `upgrades` comes from the Upgrade button of a title page. It searches the files below a quality
 // for a release of exactly that quality. Other plans look for the missing files.
 export type Kind = 'search' | 'upgrades';
-export type SearchPlan = { keys: string[]; targets: number; kind: Kind; quality: string; jobId: string | null };
+export type SearchPlan = { keys: string[]; counts: Record<string, number>; kind: Kind; quality: string; jobId: string | null };
 export type ApplyDeps = { persist?: () => void; events?: Events; queue?: Queue; enqueue?: (input: EnqueueInput) => Job };
 export type ProposalDeps = { probe?: typeof probeFile };
 export type ProposalRow = ContentProposal & { fileId: string };
