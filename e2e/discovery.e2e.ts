@@ -188,7 +188,14 @@ test('shows the people of a search in one row, as many as fit in the column of t
     await expect.soft(main.getByText(/more/i)).toHaveCount(0);
     for (const name of [/Movie Name/, /Show Name/, /Two Seasons/]) {
       const poster = (await main.getByRole('link', { name }).locator('img').first().boundingBox())!;
-      expect.soft([poster.width, poster.height], `The size of a poster ${at}`).toEqual([160, 240]);
+      if (size.width < 640) {
+        // On a phone the posters are small.
+        expect.soft(poster.width, `The width of a poster ${at}`).toBeGreaterThanOrEqual(70);
+        expect.soft(poster.width, `The width of a poster ${at}`).toBeLessThanOrEqual(90);
+        expect.soft(Math.abs(poster.height - poster.width * 1.5), `The height of a poster, against its width ${at}`).toBeLessThanOrEqual(1.5);
+      } else {
+        expect.soft([poster.width, poster.height], `The size of a poster ${at}`).toEqual([160, 240]);
+      }
     }
   }
   expect.soft(counts[1], 'A narrow window shows fewer people').toBeLessThan(counts[0]!);

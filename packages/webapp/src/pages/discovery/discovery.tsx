@@ -20,11 +20,20 @@ const column = 'mx-auto w-[min(1200px,calc(100%-40px))] max-sm:w-full';
 // column does not fill goes in equal parts to each side (10rem per thumbnail and 1.5rem between them). On a narrow
 // screen the gallery has its own columns, so the tiles take the whole width.
 const tiles = 'mx-auto w-[calc(round(down,calc(100%+1.5rem),11.5rem)-1.5rem)] max-sm:w-full';
-// The people take one row of the column (6rem per person and 1.5rem between them). Each one hides when the column has
-// no room for it, so it also leaves the Tab order and the screen reader. The widest column has room for 10.
+// The people take one row of the column. Each one hides when the column has no room for it, so it also leaves the Tab
+// order and the screen reader. A person is 6rem wide with 1.5rem between them. On a phone the row is a grid of columns
+// of 4.5rem at least, with 0.5rem between them. The widest column has room for 10.
 const oneRow = [
-  '', '@max-[13.5rem]:hidden', '@max-[21rem]:hidden', '@max-[28.5rem]:hidden', '@max-[36rem]:hidden',
-  '@max-[43.5rem]:hidden', '@max-[51rem]:hidden', '@max-[58.5rem]:hidden', '@max-[66rem]:hidden', '@max-[73.5rem]:hidden',
+  '',
+  'sm:@max-[13.5rem]:hidden max-sm:@max-[9.5rem]:hidden',
+  'sm:@max-[21rem]:hidden max-sm:@max-[14.5rem]:hidden',
+  'sm:@max-[28.5rem]:hidden max-sm:@max-[19.5rem]:hidden',
+  'sm:@max-[36rem]:hidden max-sm:@max-[24.5rem]:hidden',
+  'sm:@max-[43.5rem]:hidden max-sm:@max-[29.5rem]:hidden',
+  'sm:@max-[51rem]:hidden max-sm:@max-[34.5rem]:hidden',
+  'sm:@max-[58.5rem]:hidden max-sm:@max-[39.5rem]:hidden',
+  'sm:@max-[66rem]:hidden max-sm:@max-[44.5rem]:hidden',
+  'sm:@max-[73.5rem]:hidden max-sm:@max-[49.5rem]:hidden',
 ];
 
 // The filters of the panel. An empty value leaves its filter out. The region is the country of origin of the titles.

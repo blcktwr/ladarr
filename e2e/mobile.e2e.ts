@@ -393,6 +393,42 @@ test.describe('phone', () => {
     near(title.left, (await box(posters(page).first())).left, 'left edge of the title', 2);
   });
 
+  test('the people of a search fill one row of the grid, as many as it has columns', async ({ page }) => {
+    // The fake TMDB has one person, so this test puts more of them in the answer.
+    const names = Array.from({ length: 20 }, (_, index) => `Person ${40 - index}`);
+    await page.route(/\/api\/discovery\?/, async (route) => {
+      const response = await route.fetch();
+      const people = names.map((name, index) => ({ id: 100 + index, name, profilePath: null }));
+      await route.fulfill({ response, json: { ...(await response.json()), people } });
+    });
+    await page.goto(`${URL_BASE}/discovery?q=o`);
+    await expect(main(page).getByRole('link', { name: names[0], exact: true })).toBeVisible();
+    // The people on the screen: the ones that show at the left, the center, or the right of their box.
+    const seen = () =>
+      main(page).evaluate((root) =>
+        [...root.querySelectorAll('a[href^="/catalog/person/"]')].flatMap((link) => {
+          const { x, y, width, height, right } = link.getBoundingClientRect();
+          const shows =
+            link.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+            [x + 2, x + width / 2, right - 2].some((point) => document.elementsFromPoint(point, y + height / 2).includes(link));
+          return shows ? [{ x, y, width, right }] : [];
+        }),
+      );
+
+    // The grid has columns of 4.5rem or more, so four fit in the 342px of the column.
+    await expect.poll(async () => (await seen()).length, 'people on the screen').toBe(4);
+    const row = await seen();
+    const left = (await box(main(page).getByRole('heading', { name: 'Discovery', exact: true, level: 1 }))).left;
+    const end = (await view(page)).width - left;
+    for (const [i, person] of row.entries()) {
+      near(person.y, row[0]!.y, `top of person ${i + 1}`);
+      expect(person.width, `width of person ${i + 1}`).toBeGreaterThanOrEqual(70);
+      expect(person.width, `width of person ${i + 1}`).toBeLessThanOrEqual(90);
+    }
+    near(row[0]!.x, left, 'left edge of the first person', 2);
+    expect(row.at(-1)!.right, 'right edge of the last person').toBeLessThanOrEqual(end + 1);
+  });
+
   test('a choice in the sort of discovery goes to the address and closes the list', async ({ page }) => {
     await openDiscovery(page);
     await sortBy(page).click();
