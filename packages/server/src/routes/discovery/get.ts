@@ -60,6 +60,8 @@ export function discoveryGet(tmdb: Tmdb | undefined): RequestHandler {
     const region = regionOf(req.query.region);
     // A watch provider needs the country of its list.
     const providers = region ? providersOf(req.query.providers) : [];
+    // The country of origin of the titles. It can differ from the country of the watch providers.
+    const country = regionOf(req.query.country);
     const genreName = typeof req.query.genre === 'string' ? req.query.genre : '';
     let genre: DiscoveryGenre | undefined;
     if (genreName) {
@@ -81,11 +83,19 @@ export function discoveryGet(tmdb: Tmdb | undefined): RequestHandler {
           (!hasRating || (item.rating !== null && item.rating > 0 && item.rating >= ratingMin && item.rating <= ratingMax)) &&
           (!genre || (genreId != null && item.genreIds.includes(genreId)));
       });
-      // TMDB gives the watch providers per title. Only the titles that pass the other filters need this request.
-      const matches = region && providers.length ? (await Promise.all(candidates.map(async (item) => {
-        const services = await source.providers(item.mediaType, item.tmdbId, region);
-        return services.some((id) => providers.includes(id)) ? item : null;
-      }))).filter((item) => item !== null) : candidates;
+      // TMDB gives the watch providers per title, and the search gives no country of origin for a movie. Only the titles
+      // that pass the other filters need these requests.
+      const matches = (await Promise.all(candidates.map(async (item) => {
+        if (country) {
+          const origins = item.countries.length ? item.countries : (await source.details(item.mediaType, item.tmdbId)).countries;
+          if (!origins.includes(country)) return null;
+        }
+        if (region && providers.length) {
+          const services = await source.providers(item.mediaType, item.tmdbId, region);
+          if (!services.some((id) => providers.includes(id))) return null;
+        }
+        return item;
+      }))).filter((item) => item !== null);
       const direction = order.endsWith('.asc') ? 1 : -1;
       const rows: DiscoveryRow[] = lists.map((mediaType) => {
         const group = matches.filter((item) => item.mediaType === mediaType);
@@ -99,7 +109,7 @@ export function discoveryGet(tmdb: Tmdb | undefined): RequestHandler {
           results: results.sort((a, b) => (a.sortKey ?? Infinity) - (b.sortKey ?? Infinity)),
         };
       });
-      const showPeople = people.length > 0 && !type && !from && !to && !hasRating && !genre && providers.length === 0;
+      const showPeople = people.length > 0 && !type && !from && !to && !hasRating && !genre && !country && providers.length === 0;
       return void res.json({ page, totalPages, rows, ...(showPeople ? { people } : {}), needsMatch: match?.needsMatch } satisfies DiscoveryPage);
     }
     const params = (mediaType: MediaType): Record<string, string> => ({
@@ -111,6 +121,7 @@ export function discoveryGet(tmdb: Tmdb | undefined): RequestHandler {
       ...(hasRating && ratingMin > 0 ? { 'vote_average.gte': String(ratingMin) } : {}),
       ...(hasRating && ratingMax < 10 ? { 'vote_average.lte': String(ratingMax) } : {}),
       ...(genre?.[mediaType] ? { with_genres: String(genre[mediaType]) } : {}),
+      ...(country ? { with_origin_country: country } : {}),
       ...(providers.length ? { with_watch_providers: providers.join('|'), watch_region: region } : {}),
     });
     const answers = await Promise.all(lists.map((mediaType) => tmdb.discoverResults(mediaType, params(mediaType))));

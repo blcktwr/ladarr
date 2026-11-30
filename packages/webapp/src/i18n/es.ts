@@ -666,6 +666,7 @@ export const es: Record<string, string> = {
   'All genres': 'Todos los géneros',
   'Search services': 'Buscar servicios',
   'Country': 'País',
+  'All countries': 'Todos los países',
   'Popularity (asc)': 'Popularidad (asc)',
   'Popularity (desc)': 'Popularidad (desc)',
   'Release date (asc)': 'Fecha de estreno (asc)',

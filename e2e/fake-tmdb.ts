@@ -14,6 +14,9 @@ const FOREIGN_MOVIE = { ...MOVIE, id: 6, title: 'Foreign Movie', original_title:
 // A movie and a series with no original language.
 const NO_LANGUAGE_MOVIE = { ...MOVIE, id: 7, title: 'Silent Movie', original_title: 'Silent Movie', original_language: '', status: 'Released' };
 const NO_LANGUAGE_SERIES = { ...TWO_SEASONS, id: 7, name: 'Silent Show', original_name: 'Silent Show', original_language: '', status: 'Ended', seasons: [] };
+// A movie and a series from Spain. The lists of that country of origin have only these.
+const SPANISH_MOVIE = { ...MOVIE, id: 8, title: 'Spanish Movie', original_title: 'Spanish Movie' };
+const SPANISH_SERIES = { ...SERIES, id: 8, name: 'Spanish Show', original_name: 'Spanish Show' };
 // The picture of every image path, at any size.
 const IMAGE = '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="3"/>';
 const ACTOR = { id: 11, media_type: 'person', known_for_department: 'Acting', name: 'Actor One', profile_path: '/actor-one.jpg' };
@@ -55,12 +58,14 @@ export async function startFakeTmdb() {
       });
     }
     // The discovery page. The movie list has a second page that repeats a title of the first one, the rating has
-    // another movie first, and each filter adds a movie.
+    // another movie first, and the genre and the service filters each add a movie. Without them, the lists of Spain as
+    // the country of origin have only the Spanish titles.
     if (path === '/discover/movie') {
       const page = url.searchParams.get('page') ?? '1';
       const topRated = url.searchParams.get('sort_by') === 'vote_average.desc';
       const providers = url.searchParams.get('with_watch_providers');
       const genre = url.searchParams.get('with_genres');
+      const spanish = url.searchParams.get('with_origin_country') === 'ES';
       const filtered = providers === '8'
         ? { ...MOVIE, id: 4, title: 'Streaming Movie', original_title: 'Streaming Movie', release_date: '2002-01-01' }
         : genre === '28'
@@ -68,15 +73,20 @@ export async function startFakeTmdb() {
           : undefined;
       const results = filtered
         ? [MOVIE, filtered]
-        : page === '2' ? [MOVIE, benchMovie(BENCH_MOVIE_ID + 1)] : topRated ? [MOVIE, benchMovie(BENCH_MOVIE_ID + 2)] : [MOVIE];
-      return send({ page: Number(page), total_pages: filtered ? 1 : 2, results });
+        : spanish ? [SPANISH_MOVIE]
+          : page === '2' ? [MOVIE, benchMovie(BENCH_MOVIE_ID + 1)] : topRated ? [MOVIE, benchMovie(BENCH_MOVIE_ID + 2)] : [MOVIE];
+      return send({ page: Number(page), total_pages: filtered || spanish ? 1 : 2, results });
     }
-    if (path === '/discover/tv') return send({ page: 1, total_pages: 1, results: [SERIES] });
+    if (path === '/discover/tv') return send({ page: 1, total_pages: 1, results: [url.searchParams.get('with_origin_country') === 'ES' ? SPANISH_SERIES : SERIES] });
     // The filters of the discovery page.
     if (path === '/genre/movie/list') return send({ genres: [{ id: 28, name: 'Action' }, { id: 35, name: 'Comedy' }] });
     if (path === '/genre/tv/list') return send({ genres: [{ id: 10759, name: 'Action & Adventure' }, { id: 35, name: 'Comedy' }] });
-    if (path === '/watch/providers/regions') return send({ results: [{ iso_3166_1: 'US', english_name: 'United States' }, { iso_3166_1: 'ES', english_name: 'Spain' }] });
-    if (path === '/watch/providers/movie' || path === '/watch/providers/tv') return send({ results: [{ provider_id: 8, provider_name: 'Netflix', logo_path: null, display_priority: 1 }] });
+    if (path === '/configuration/countries') return send([{ iso_3166_1: 'US', english_name: 'United States', native_name: 'United States' }, { iso_3166_1: 'ES', english_name: 'Spain', native_name: 'España' }]);
+    // Spain has one service more than the other countries.
+    if (path === '/watch/providers/movie' || path === '/watch/providers/tv') {
+      const spain = url.searchParams.get('watch_region') === 'ES';
+      return send({ results: [{ provider_id: 8, provider_name: 'Netflix', logo_path: null, display_priority: 1 }, ...(spain ? [{ provider_id: 9, provider_name: 'Movistar', logo_path: null, display_priority: 2 }] : [])] });
+    }
     if (path === '/movie/2/credits') return send({ cast: [{ id: 11, name: 'Actor One', character: 'Role One', profile_path: null }, { id: 12, name: 'Actor Two', character: 'Role Two', profile_path: null }] });
     // The series has no cast, so its page has no cast section.
     if (path === '/tv/1/credits') return send({ cast: [] });

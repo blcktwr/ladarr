@@ -3,11 +3,11 @@ import type { RequestHandler } from 'express';
 import { discoveryGenres } from '../genres.ts';
 import type { Tmdb } from '../../../types.ts';
 
-// The lists of the filter panel: the genres of both media types and the countries of the watch providers.
+// The lists of the filter panel: the genres of both media types and the countries.
 export function discoveryFiltersGet(tmdb: Tmdb | undefined): RequestHandler {
   return async (_req, res) => {
     if (!tmdb) return void res.status(503).json({ error: 'metadata_unavailable' });
-    const [movies, series, regions] = await Promise.all([tmdb.genreList('movie'), tmdb.genreList('tv'), tmdb.watchRegions()]);
+    const [movies, series, regions] = await Promise.all([tmdb.genreList('movie'), tmdb.genreList('tv'), tmdb.countries()]);
     const body: DiscoveryFilters = { genres: discoveryGenres(movies, series), regions };
     res.json(body);
   };

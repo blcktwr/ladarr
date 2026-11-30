@@ -82,8 +82,8 @@ export type DiscoverySort = 'popularity.asc' | 'popularity.desc' | 'release.asc'
 // A genre of the discovery filter. TMDB names the genres of movies and series differently, so the same genre holds the ID of each list. An ID is null when the list does not have the genre.
 export type DiscoveryGenre = { name: string; movie: number | null; tv: number | null };
 
-// A country of the watch providers, named as TMDB names it.
-export type WatchRegion = { code: string; name: string };
+// A country, named as TMDB names it.
+export type Country = { code: string; name: string };
 
 // A language, with its English name in TMDB.
 export type LanguageName = { code: string; name: string };
@@ -92,7 +92,7 @@ export type LanguageName = { code: string; name: string };
 export type WatchProvider = { id: number; name: string; logoPath: string | null };
 
 // The lists of the filter panel of the discovery page.
-export type DiscoveryFilters = { genres: DiscoveryGenre[]; regions: WatchRegion[] };
+export type DiscoveryFilters = { genres: DiscoveryGenre[]; regions: Country[] };
 
 // The TMDB facts of a title that may not be in the library. The title page shows them for both.
 // The date is the release date of a movie, and the first air date of a series.

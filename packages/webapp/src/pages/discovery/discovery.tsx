@@ -26,7 +26,7 @@ const oneRow = [
   '@max-[43.5rem]:hidden', '@max-[51rem]:hidden', '@max-[58.5rem]:hidden', '@max-[66rem]:hidden', '@max-[73.5rem]:hidden',
 ];
 
-// The filters of the panel. An empty value leaves its filter out. The streaming services start in the United States.
+// The filters of the panel. An empty value leaves its filter out. The region is the country of origin of the titles.
 type Rating = readonly [number, number];
 type Filters = { from: string; to: string; genre: string; rating: Rating; region: string; providers: number[] };
 
@@ -35,6 +35,9 @@ const ratingOf = (value: string | null, fallback: number) => {
   return rating >= 0 && rating <= 10 ? rating : fallback;
 };
 
+// The country of the streaming services when the list has every country.
+const servicesRegion = 'US';
+
 // A country can have hundreds of services, so the panel shows a part of them at a time.
 const servicesShown = 40;
 
@@ -42,7 +45,8 @@ const servicesShown = 40;
 const listsTtl = 24 * 60 * 60_000;
 
 // The filters of the discovery page. The genres of movies and series share one list, and the server maps each one to
-// the genre of the two media types. The streaming services belong to the country of the list.
+// the genre of the two media types. The streaming services belong to the country of the list, or to the United States
+// when the list has every country.
 function FilterPanel({ filters, lists, providers, onChange }: { filters: Filters; lists?: DiscoveryFilters; providers?: WatchProvider[]; onChange: (filters: Filters) => void }) {
   const [search, setSearch] = useState('');
   const [shown, setShown] = useState(servicesShown);
@@ -109,9 +113,12 @@ function FilterPanel({ filters, lists, providers, onChange }: { filters: Filters
           width="full"
           reserve={false}
           value={filters.region}
-          options={(lists?.regions ?? []).map((region) => ({ value: region.code, label: region.name }))}
+          options={[
+            { value: '', label: t('All countries') },
+            ...(lists?.regions ?? []).map((region) => ({ value: region.code, label: region.name })),
+          ]}
           onValueChange={(value) => {
-            onChange({ ...filters, region: value ?? 'US', providers: [] });
+            onChange({ ...filters, region: value ?? '', providers: [] });
             setSearch('');
             setShown(servicesShown);
           }}
@@ -159,7 +166,7 @@ export function Discovery() {
     to: params.get('to') ?? '',
     genre: params.get('genre') ?? '',
     rating: ratingMin <= ratingMax ? [ratingMin, ratingMax] : [0, 10],
-    region: params.get('region') || 'US',
+    region: params.get('region') ?? '',
     providers: (params.get('providers') ?? '').split(',').filter((id) => /^\d+$/.test(id)).map(Number),
   };
   function update(values: Record<string, string>) {
@@ -175,7 +182,7 @@ export function Discovery() {
       from, to, genre,
       ratingMin: min > 0 ? String(min) : '',
       ratingMax: max < 10 ? String(max) : '',
-      region: region !== 'US' || providers.length ? region : '',
+      region,
       providers: providers.join(','),
     });
   }
@@ -183,8 +190,8 @@ export function Discovery() {
   // day, so the page asks for them again only after that.
   const lists = useQuery<DiscoveryFilters>({ queryKey: ['/discovery/filters'], staleTime: listsTtl });
   const providers = useQuery<WatchProvider[]>({
-    queryKey: ['/discovery/providers', filters.region],
-    queryFn: () => api<WatchProvider[]>(`/discovery/providers?region=${encodeURIComponent(filters.region)}`),
+    queryKey: ['/discovery/providers', filters.region || servicesRegion],
+    queryFn: () => api<WatchProvider[]>(`/discovery/providers?region=${encodeURIComponent(filters.region || servicesRegion)}`),
     staleTime: listsTtl,
   });
   const sorts: { value: DiscoverySort; label: string }[] = [
@@ -199,7 +206,10 @@ export function Discovery() {
   const request = new URLSearchParams(params);
   request.delete('page');
   request.set('sort', sort);
-  if (filters.providers.length) request.set('region', filters.region);
+  if (filters.region) request.set('country', filters.region);
+  else request.delete('country');
+  // A service also needs the country where it streams.
+  if (filters.providers.length) request.set('region', filters.region || servicesRegion);
   else request.delete('region');
   const query = `/discovery?${request}`;
   const selection = useSelection();

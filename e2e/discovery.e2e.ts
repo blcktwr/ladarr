@@ -370,3 +370,116 @@ test('the Discovery item opens the page with a row for each list', async ({ page
   await expect(links.nth(0)).toHaveAttribute('aria-current', 'page');
   await expect(links.nth(1)).not.toHaveAttribute('aria-current', 'page');
 });
+
+test('the country filters the titles by origin, apart from the streaming services', async ({ page, context }) => {
+  await context.addCookies([{ ...cookie, url: URL_BASE }]);
+  const requests: URLSearchParams[] = [];
+  // The countries that the page asked the services of.
+  const services = new Set<string | null>();
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/discovery') requests.push(url.searchParams);
+    if (url.pathname === '/api/discovery/providers') services.add(url.searchParams.get('region'));
+  });
+  // The filters of the last request of the lists, and of the address of the page. Null is a filter that is left out.
+  const filtersOf = (query?: URLSearchParams) => query && { country: query.get('country'), region: query.get('region'), providers: query.get('providers') };
+  async function expectFilters(address: { region: string | null; providers: string | null }, request: { country: string | null; region: string | null; providers: string | null }) {
+    await expect.poll(() => filtersOf(requests.at(-1)), 'The request of the lists').toEqual(request);
+    await expect.poll(() => filtersOf(new URL(page.url()).searchParams), 'The address of the page').toMatchObject(address);
+  }
+
+  const main = page.getByRole('main');
+  const link = (name: string) => main.getByRole('link', { name: new RegExp(name) });
+  const filters = page.getByRole('button', { name: 'Filters' });
+  const close = page.getByRole('button', { name: 'Close' });
+  const country = page.getByRole('combobox', { name: 'Country' });
+  const netflix = page.getByRole('button', { name: 'Netflix' });
+  // Only Spain has this service.
+  const movistar = page.getByRole('button', { name: 'Movistar' });
+  async function select(name: string) {
+    await country.click();
+    await page.getByRole('option', { name, exact: true }).click();
+    await expect(country).toContainText(name);
+  }
+
+  // The page starts with every country, and with the services of the United States.
+  await page.goto(`${URL_BASE}/discovery`);
+  await expect(link('Movie Name')).toBeVisible();
+  await expectFilters({ region: null, providers: null }, { country: null, region: null, providers: null });
+  await filters.click();
+  await expect(country).toContainText('All countries');
+  await expect(netflix).toBeVisible();
+  await expect(movistar).toHaveCount(0);
+  expect([...services]).toEqual(['US']);
+  await country.click();
+  await expect(page.getByRole('option').first()).toHaveText('All countries');
+  await page.keyboard.press('Escape');
+
+  // The United States is a country as any other one.
+  await select('United States');
+  await expectFilters({ region: 'US', providers: null }, { country: 'US', region: null, providers: null });
+
+  await select('Spain');
+  await expectFilters({ region: 'ES', providers: null }, { country: 'ES', region: null, providers: null });
+  await expect(movistar).toBeVisible();
+  await close.click();
+  await expect(link('Spanish Movie')).toBeVisible();
+  await expect(link('Spanish Show')).toBeVisible();
+  await expect(link('Movie Name')).toHaveCount(0);
+  await expect(link('Show Name')).toHaveCount(0);
+
+  requests.length = 0;
+  await page.reload();
+  await expect(link('Spanish Movie')).toBeVisible();
+  await expectFilters({ region: 'ES', providers: null }, { country: 'ES', region: null, providers: null });
+  await filters.click();
+  await expect(country).toContainText('Spain');
+
+  // A service of a country keeps the country of origin.
+  await netflix.click();
+  await expectFilters({ region: 'ES', providers: '8' }, { country: 'ES', region: 'ES', providers: '8' });
+
+  // A new country starts with no service.
+  await select('United States');
+  await expect(netflix).toHaveAttribute('aria-pressed', 'false');
+  await expect(movistar).toHaveCount(0);
+  await expectFilters({ region: 'US', providers: null }, { country: 'US', region: null, providers: null });
+  await netflix.click();
+  await expectFilters({ region: 'US', providers: '8' }, { country: 'US', region: 'US', providers: '8' });
+  await netflix.click();
+  await expectFilters({ region: 'US', providers: null }, { country: 'US', region: null, providers: null });
+
+  await select('Spain');
+  await expect(movistar).toBeVisible();
+  await select('All countries');
+  await expectFilters({ region: null, providers: null }, { country: null, region: null, providers: null });
+  await expect(netflix).toBeVisible();
+  await expect(movistar).toHaveCount(0);
+  await close.click();
+  await expect(link('Movie Name')).toBeVisible();
+  await expect(link('Spanish Movie')).toHaveCount(0);
+
+  // With every country, a service is one of the United States, and the address keeps no country.
+  await filters.click();
+  await netflix.click();
+  await expectFilters({ region: null, providers: '8' }, { country: null, region: 'US', providers: '8' });
+  requests.length = 0;
+  await page.reload();
+  await expect(link('Streaming Movie')).toBeVisible();
+  await expectFilters({ region: null, providers: '8' }, { country: null, region: 'US', providers: '8' });
+  await filters.click();
+  await expect(country).toContainText('All countries');
+  await expect(netflix).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('names the choice of all countries in Spanish', async ({ page, context }) => {
+  await context.addCookies([{ ...cookie, url: URL_BASE }]);
+  expect((await stack.call('PATCH', '/settings', { language: 'es' })).status).toBe(200);
+  try {
+    await page.goto(`${URL_BASE}/discovery`);
+    await page.getByRole('button', { name: 'Filtros' }).click();
+    await expect(page.getByRole('combobox', { name: 'País' })).toContainText('Todos los países');
+  } finally {
+    await stack.call('PATCH', '/settings', { language: 'en' });
+  }
+});

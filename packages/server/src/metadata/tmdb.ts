@@ -1,7 +1,7 @@
 import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MediaType } from '@ladarr/shared/enums';
-import type { CacheKind, CastMember, DiscoveryPerson, LanguageName, PersonCredits, SearchResult, WatchProvider, WatchRegion } from '@ladarr/shared/types';
+import type { CacheKind, CastMember, Country, DiscoveryPerson, LanguageName, PersonCredits, SearchResult, WatchProvider } from '@ladarr/shared/types';
 import cacache from 'cacache';
 import { outboundFetch } from '../core/http.ts';
 import { JobError } from '../core/jobs.ts';
@@ -62,6 +62,8 @@ function discoveryResult(raw: TmdbRaw, mediaType: MediaType) {
     ...searchResult(raw, mediaType),
     date: textOrNull(mediaType === 'movie' ? raw.release_date : raw.first_air_date),
     genreIds: list(raw.genre_ids ?? list(raw.genres).map((genre) => genre.id)).filter((id): id is number => typeof id === 'number'),
+    // The countries of origin. A movie of a search or of a list comes without them.
+    countries: list(raw.origin_country),
     popularity: numberOrNull(raw.popularity),
     rating: numberOrNull(raw.vote_average),
   };
@@ -368,10 +370,9 @@ export function createTmdb({
       });
     },
 
-    // The countries that have watch providers, in alphabetical order.
-    async watchRegions(): Promise<WatchRegion[]> {
-      const raw = (await get('/watch/providers/regions', {}, LIST_TTL)) as TmdbRaw;
-      return namesOf(raw?.results, 'iso_3166_1');
+    // Every country that TMDB knows, in alphabetical order.
+    async countries(): Promise<Country[]> {
+      return namesOf(await get('/configuration/countries', {}, LIST_TTL), 'iso_3166_1');
     },
 
     // Every language that TMDB knows, in alphabetical order.

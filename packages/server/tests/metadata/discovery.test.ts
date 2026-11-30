@@ -125,13 +125,14 @@ function discoveryFake() {
           { id: 10765, name: 'Sci-Fi & Fantasy' },
         ],
       }),
-    '/watch/providers/regions': () =>
-      json({
-        results: [
-          { iso_3166_1: 'US', english_name: 'United States of America' },
-          { iso_3166_1: 'ES', english_name: 'Spain' },
-        ],
-      }),
+    // Every country, as a bare list. The order of the names differs from the order of the codes.
+    '/configuration/countries': () =>
+      json([
+        { iso_3166_1: 'US', english_name: 'United States of America', native_name: 'United States' },
+        { iso_3166_1: 'CH', english_name: 'Switzerland', native_name: 'Schweiz' },
+        { iso_3166_1: 'ES', english_name: 'Spain', native_name: 'España' },
+        { iso_3166_1: 'AQ', english_name: 'Antarctica', native_name: 'Antarctica' },
+      ]),
   });
 }
 
@@ -384,6 +385,40 @@ describe('discovery filter params', () => {
     });
   });
 
+  it.each(['country=ES', 'country=es', 'country=ES&providers=8'])('sends the country of origin to both lists, with no watch provider, for %s', async (query) => {
+    await withApp(async ({ base, cookie, calls }) => {
+      const res = await fetch(`${base}/discovery?${query}`, { headers: { cookie } });
+      expect(res.status).toBe(200);
+      for (const mediaType of ['movie', 'tv']) {
+        const params = calls.find((url) => url.pathname === `/3/discover/${mediaType}`)!.searchParams;
+        expect(params.get('with_origin_country')).toBe('ES');
+        expect(params.has('watch_region')).toBe(false);
+        expect(params.has('with_watch_providers')).toBe(false);
+      }
+    });
+  });
+
+  it('sends the country of origin and the watch providers of another country', async () => {
+    await withApp(async ({ base, cookie, calls }) => {
+      await fetch(`${base}/discovery?country=JP&providers=8,9&region=ES`, { headers: { cookie } });
+      for (const mediaType of ['movie', 'tv']) {
+        const params = calls.find((url) => url.pathname === `/3/discover/${mediaType}`)!.searchParams;
+        expect(params.get('with_origin_country')).toBe('JP');
+        expect(params.get('with_watch_providers')).toBe('8|9');
+        expect(params.get('watch_region')).toBe('ES');
+      }
+    });
+  });
+
+  it.each(['region=ES', 'region=ES&providers=8', 'country=', 'country=E', 'country=E1', 'country=Spain'])('sends no country of origin for %s', async (query) => {
+    await withApp(async ({ base, cookie, calls }) => {
+      const res = await fetch(`${base}/discovery?${query}`, { headers: { cookie } });
+      expect(res.status).toBe(200);
+      expect(calls.filter((url) => url.pathname.startsWith('/3/discover/'))).toHaveLength(2);
+      expect(calls.some((url) => url.searchParams.has('with_origin_country'))).toBe(false);
+    });
+  });
+
   it('leaves out a date that is not a date', async () => {
     await withApp(async ({ base, cookie, calls }) => {
       await fetch(`${base}/discovery?from=none&to=2010`, { headers: { cookie } });
@@ -465,6 +500,98 @@ describe('discovery search rating filter', () => {
   });
 });
 
+// A search of TMDB gives the countries of origin of a series, but not of a movie. The details of a title give them.
+function originFake() {
+  const origins = { 'movie:1': ['ES'], 'movie:2': ['US'], 'movie:3': ['US', 'ES'], 'movie:4': [], 'tv:5': ['ES'], 'tv:6': ['US'], 'tv:7': ['JP', 'ES'] };
+  const ratings: Record<string, number> = { 'movie:1': 9, 'movie:2': 9, 'movie:3': 6, 'movie:4': 9, 'tv:5': 6, 'tv:6': 9, 'tv:7': 9 };
+  // The services of each title in the United States.
+  const services: Record<string, number> = { 'movie:1': 8, 'movie:2': 8, 'movie:3': 9, 'movie:4': 8, 'tv:5': 9, 'tv:6': 8, 'tv:7': 8 };
+  const routes: Record<string, () => Response> = {};
+  const hits = Object.entries(origins).map(([key, origin]) => {
+    const [mediaType, id] = key.split(':') as ['movie' | 'tv', string];
+    const hit = { id: Number(id), media_type: mediaType, ...(mediaType === 'movie' ? { title: key } : { name: key }), vote_average: ratings[key] };
+    routes[`/${mediaType}/${id}`] = () => json({ ...hit, origin_country: origin });
+    routes[`/${mediaType}/${id}/watch/providers`] = () => json({ results: { US: { flatrate: [{ provider_id: services[key] }] } } });
+    return mediaType === 'tv' ? { ...hit, origin_country: origin } : hit;
+  });
+  const person = { id: 11, media_type: 'person', known_for_department: 'Acting', name: 'Title Actor', profile_path: null };
+  routes['/search/multi'] = () => json({ total_pages: 1, results: [...hits, person] });
+  routes['/find/55'] = () => json({ tv_results: [hits.find((hit) => hit.id === 5)] });
+  return fakeTmdb(routes);
+}
+
+type SearchBody = DiscoveryBody & { people?: { id: number }[] };
+
+const ALL_ORIGINS = ['movie:1', 'movie:2', 'movie:3', 'movie:4', 'tv:5', 'tv:6', 'tv:7'];
+
+async function withOrigins(run: (app: { search: (query: string) => Promise<SearchBody>; calls: URL[] }) => Promise<void>) {
+  const fake = originFake();
+  const { base, cookie, close } = await start({ tmdb: client(fake.send) });
+  try {
+    const search = async (query: string) => {
+      const res = await fetch(`${base}/discovery?${query}`, { headers: { cookie } });
+      expect(res.status).toBe(200);
+      return (await res.json()) as SearchBody;
+    };
+    await run({ search, calls: fake.calls });
+  } finally {
+    close();
+  }
+}
+
+const keysOf = (body: DiscoveryBody) => body.rows.flatMap((row) => row.results.map((result) => `${result.mediaType}:${result.tmdbId}`)).sort();
+
+describe('discovery search country filter', () => {
+  it('keeps the titles of the country, hides the people, and adds no field to the answer', async () => {
+    await withOrigins(async ({ search, calls }) => {
+      const spain = await search('q=title&country=ES');
+      expect(keysOf(spain)).toEqual(['movie:1', 'movie:3', 'tv:5', 'tv:7']);
+      expect(Object.keys(spain).sort()).toEqual(['page', 'rows', 'totalPages']);
+      for (const result of spain.rows.flatMap((row) => row.results)) {
+        expect(Object.keys(result).sort()).toEqual(['availability', 'counts', 'libraryKey', 'mediaType', 'originalLanguage', 'overview', 'posterPath', 'queueStatus', 'seriesType', 'sortKey', 'title', 'tmdbId', 'year']);
+      }
+      // Only the movies need the details request, because the search gives the countries of a series.
+      expect(calls.map((url) => url.pathname).sort()).toEqual(['/3/movie/1', '/3/movie/2', '/3/movie/3', '/3/movie/4', '/3/search/multi']);
+    });
+  });
+
+  it.each(['', '&region=ES', '&country=Spain'])('keeps every title and the people, with no details request, for the search with "%s"', async (query) => {
+    await withOrigins(async ({ search, calls }) => {
+      const body = await search(`q=title${query}`);
+      expect(keysOf(body)).toEqual(ALL_ORIGINS);
+      expect(body.people).toMatchObject([{ id: 11 }]);
+      expect(calls.map((url) => url.pathname)).toEqual(['/3/search/multi']);
+    });
+  });
+
+  it.each([
+    ['country=es', ['movie:1', 'movie:3', 'tv:5', 'tv:7']],
+    ['country=US', ['movie:2', 'movie:3', 'tv:6']],
+    ['country=ES&type=movie', ['movie:1', 'movie:3']],
+    ['country=ES&ratingMin=8', ['movie:1', 'tv:7']],
+    ['country=ES&providers=8&region=US', ['movie:1', 'tv:7']],
+    ['country=US&providers=9&region=US', ['movie:3']],
+  ])('combines the country with the other filters for %s', async (query, expected) => {
+    await withOrigins(async ({ search }) => {
+      expect(keysOf(await search(`q=title&${query}`))).toEqual(expected);
+    });
+  });
+
+  it.each([
+    ['q=tmdb:1&country=ES', ['movie:1']],
+    ['q=tmdb:1&country=US', []],
+    ['q=3&country=ES', ['movie:3']],
+    ['q=tmdb:5&type=tv&country=ES', ['tv:5']],
+    ['q=tmdb:5&type=tv&country=US', []],
+    ['q=tvdb:55&country=ES', ['tv:5']],
+    ['q=tvdb:55&country=US', []],
+  ])('filters the ID search %s by the country', async (query, expected) => {
+    await withOrigins(async ({ search }) => {
+      expect(keysOf(await search(query))).toEqual(expected);
+    });
+  });
+});
+
 describe('discovery type param', () => {
   it('answers the movie row only for type=movie', async () => {
     await withApp(async ({ base, cookie }) => {
@@ -526,7 +653,7 @@ describe('discovery type param', () => {
 });
 
 describe('discovery filters route', () => {
-  it('merges the genres of the two lists and sorts the countries', async () => {
+  it('merges the genres of the two lists and sorts every country by name', async () => {
     const fake = discoveryFake();
     const { base, cookie, close } = await start({ tmdb: client(fake.send) });
     try {
@@ -541,10 +668,14 @@ describe('discovery filters route', () => {
           { name: 'Kids', movie: null, tv: 10762 },
         ],
         regions: [
+          { code: 'AQ', name: 'Antarctica' },
           { code: 'ES', name: 'Spain' },
+          { code: 'CH', name: 'Switzerland' },
           { code: 'US', name: 'United States of America' },
         ],
       });
+      // The countries of the watch providers are not a request of this route.
+      expect(fake.calls.map((url) => url.pathname).sort()).toEqual(['/3/configuration/countries', '/3/genre/movie/list', '/3/genre/tv/list']);
     } finally {
       close();
     }
