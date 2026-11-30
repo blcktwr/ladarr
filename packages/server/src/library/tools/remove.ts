@@ -40,7 +40,6 @@ export function dropTargets(entries: QueueEntry[]) {
   for (const item of new Set(entries.map(itemFor))) {
     if (!item) continue;
     item.entryIds = item.entryIds.filter((id) => !ids.has(id));
-    for (const id of Object.keys(item.emptySearches)) if (ids.has(id)) delete item.emptySearches[id];
     for (const torrent of Object.values(item.selected)) {
       const members = Object.keys(torrent.matches);
       for (const id of members) if (ids.has(id)) delete torrent.matches[id];

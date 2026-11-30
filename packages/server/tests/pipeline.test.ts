@@ -19,6 +19,8 @@ afterEach(async () => {
 });
 
 const stagesOf = (entry: { history: { stage: string }[] }) => entry.history.map((event) => event.stage).filter((stage, i, all) => stage !== all[i - 1]);
+// The episodes that the search queries named, in order.
+const episodeNumbers = () => pipe!.tracker.state.searches.flatMap((url) => url.searchParams.get('ep') ?? []).map(Number).sort((a, b) => a - b);
 
 describe('movie journey', () => {
   it('goes from a search to a file in the library, and keeps the seeding source', async () => {
@@ -238,7 +240,7 @@ describe('series journey', () => {
     expect(Object.values(pipe.db.data.jobs).some((job) => job.type === 'queue.search' && (job.payload as { entryIds: string[] }).entryIds.includes(entries[1]!.id))).toBe(false);
   });
 
-  it('stops a partial season and accepts both packs after the user corrects the numbering and retries', async () => {
+  it('shows No match for a partial season, and accepts both packs after the user corrects the numbering and retries', async () => {
     pipe = await startPipeline();
     // TMDB counts 23 episodes in season 1, and no season 2. The releases count the first 13 in season 1.
     const series = title({ rootId: 'tv', episodes: Array.from({ length: 23 }, (_, index) => episode(1, index + 1, '2020-01-01')) });
@@ -253,13 +255,14 @@ describe('series journey', () => {
 
     const entries = pipe.finder.requestSearch(series.key);
     const turn = itemFor(entries[0]!)!;
-    await expect.poll(() => turn.state, { timeout: 8_000 }).toMatchObject({ kind: 'blocked', problem: { code: 'pack_partial' } });
-    expect(entries.slice(13).map((entry) => reasonOfEntry(entry)?.code)).toEqual(Array(10).fill('pack_partial'));
+    await expect.poll(() => turn.state, { timeout: 8_000 }).toEqual({ kind: 'waiting', outcome: 'all_rejected' });
+    expect(entries.map((entry) => reasonOfEntry(entry)?.code)).toEqual(Array(23).fill('all_rejected'));
     expect(turn.search).toMatchObject({ rejected: [{ title: first, manifestProblem: 'pack_partial' }] });
     expect(pipe.qbit.torrents.size).toBe(0);
     expect(turn.selected).toEqual({});
     expect(entries.every((entry) => entry.release === null && entry.transferHash === null)).toBe(true);
-    expect(pipe.tracker.state.searches.filter((url) => url.searchParams.has('ep'))).toEqual([]);
+    // The search of each episode runs next to the partial pack.
+    expect(episodeNumbers()).toEqual(Array.from({ length: 23 }, (_, index) => index + 1));
     expect(pipe.tracker.state.downloads).toEqual([first]);
     // The record of the files of the pack keeps the episodes that it holds.
     expect(pipe.db.data.releaseCoverage[`1:${first}`]).toMatchObject({ titleKey: series.key, season: 1, numbers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] });
@@ -349,8 +352,9 @@ describe('series journey', () => {
     // Episode 12 belongs to the numbering of the title. Its own search takes the release of its own season.
     const [regular] = pipe.finder.requestSearch(series.key, { season: 1, number: 12 });
     const turn = itemFor(regular!)!;
-    await expect.poll(() => turn.selected[hashOf(single)]).toMatchObject({ status: 'prepared', release: { title: single } });
-    expect(pipe.acquisition.filter(({ type }) => type === 'add')).toEqual([]);
+    // The release goes to the client at once, also while other episodes of the season are stuck.
+    await expect.poll(() => turn.selected[hashOf(single)]).toMatchObject({ status: 'accepted', release: { title: single } });
+    expect(pipe.acquisition.filter(({ type }) => type === 'add')).toEqual([{ type: 'add', hash: hashOf(single) }]);
     expect(regular!.numbering).toEqual(series.numbering);
     // The rest of the season is the part of the saved range, and it is stuck.
     expect(entries.every((entry) => series.numbering!.ranges.some((range) => entry.number! >= range.from && entry.number! <= range.to))).toBe(true);
@@ -440,12 +444,12 @@ describe('series journey', () => {
 
     const entries = pipe.finder.requestSearch(series.key);
     const turn = itemFor(entries[0]!)!;
-    await expect.poll(() => turn.state, { timeout: 8_000 }).toMatchObject({ kind: 'blocked', problem: { code: 'pack_partial' } });
-    expect(entries.slice(12).map((entry) => reasonOfEntry(entry)?.code)).toEqual(Array(11).fill('pack_partial'));
+    await expect.poll(() => turn.state, { timeout: 8_000 }).toEqual({ kind: 'waiting', outcome: 'all_rejected' });
+    expect(entries.map((entry) => reasonOfEntry(entry)?.code)).toEqual(Array(23).fill('all_rejected'));
     expect(turn.search).toMatchObject({ rejected: [{ title: first, manifestProblem: 'pack_partial' }] });
     expect(turn.selected).toEqual({});
     expect(entries.every((entry) => entry.release === null && entry.transferHash === null)).toBe(true);
-    expect(pipe.tracker.state.searches.filter((url) => url.searchParams.has('ep'))).toEqual([]);
+    expect(episodeNumbers()).toEqual(Array.from({ length: 23 }, (_, index) => index + 1));
     expect(pipe.qbit.calls.filter((call) => call.path === 'torrents/add')).toHaveLength(0);
     expect(entries.every((entry) => !entry.history.some((event) => event.stage === 'downloading'))).toBe(true);
     expect(pipe.db.data.releaseCoverage[`1:${first}`]).toMatchObject({ titleKey: series.key, season: 1, numbers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
@@ -466,10 +470,10 @@ describe('series journey', () => {
       turn: pipe!.queue.findItem(series.key, 2)?.state.kind,
     }), { timeout: 10_000 }).toEqual({ searched: ['2'], turn: 'downloading' });
     expect(Object.keys(pipe.queue.findItem(series.key, 2)!.selected)).toEqual([hashOf(second, secondFiles)]);
-    // The episodes that stay are still stuck.
-    expect(pipe.queue.findItem(series.key, 1)!.state).toMatchObject({ kind: 'blocked', problem: { code: 'pack_partial' } });
+    // The episodes that stay still wait.
+    expect(pipe.queue.findItem(series.key, 1)!.state).toEqual({ kind: 'waiting', outcome: 'all_rejected' });
     expect(pipe.queue.findItem(series.key, 1)!.selected).toEqual({});
-    expect(entries.slice(0, 12).every((entry) => entry.state.kind === 'blocked' && entry.release === null)).toBe(true);
+    expect(entries.slice(0, 12).every((entry) => entry.state.kind === 'waiting' && entry.release === null)).toBe(true);
     expect((await api.post('/queue/actions', { action: 'retry', group: { titleKey: series.key, season: 1 } })).status).toBe(200);
     await expect.poll(() => ({
       turns: [1, 2].map((season) => pipe!.queue.findItem(series.key, season)?.state.kind),

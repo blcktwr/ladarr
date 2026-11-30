@@ -76,18 +76,17 @@ export function problemOf(entry: QueueEntry): StateProblem | null {
 export function reasonOf(entry: QueueEntry): (ReasonInfo & { code: string; detail: string | null }) | null {
   const problem = problemOf(entry);
   if (!problem) return null;
-  const specific = infoOfProblem(problem, entry.state.kind === 'blocked', entry.season === null ? 'movie' : 'episode');
+  const specific = infoOfProblem(problem, entry.season === null ? 'movie' : 'episode');
   return { code: problem.code, ...specific, detail: problem.detail ?? null };
 }
 
-function infoOfProblem(problem: StateProblem, stopped: boolean, scope: ReasonScope): ReasonInfo {
-  if (stopped && problem.code === 'no_results') return { message: 'The searches found no release.', action: 'retry' };
+function infoOfProblem(problem: StateProblem, scope: ReasonScope): ReasonInfo {
   return reasonInfo(problem.code === 'too_many_attempts' && problem.detail ? problem.detail : problem.code, scope);
 }
 
 export const reasonOfProblem = (problem: StateProblem | null, stopped = true, phase?: string) => {
   if (!problem) return null;
-  const info = infoOfProblem(problem, stopped, 'group');
+  const info = infoOfProblem(problem, 'group');
   const message = stopped && phase === 'fetching' && problem.code === 'file_unmapped' ? REJECTION_TEXT.file_unmapped! : info.message;
   return { code: problem.code, message, action: info.action, settings: info.settings ?? null, detail: problem.detail ?? null };
 };
@@ -146,7 +145,7 @@ export function actionsOf(entries: QueueEntry[]): QueueResolution[] {
     const title = titleOf(entry);
     // A series that a search stopped takes its releases by hand from the rejected list.
     const mappable = title?.mediaType === 'tv' && (['pack_partial', 'numbering_required'].includes(cause) ||
-      (['no_results', 'all_rejected'].includes(cause) && rejectedOf(entry).length > 0));
+      (cause === 'all_rejected' && rejectedOf(entry).length > 0));
     if (['file_not_found', 'file_unmapped', 'coverage_unknown', 'file_unreadable', 'file_invalid', 'destination_exists'].includes(cause) || mappable) {
       add('match', title?.mediaType === 'movie' ? 'Select file' : 'Map episodes manually', undefined, entry.transferHash ? 'download' : 'library');
     }
@@ -687,7 +686,8 @@ export function groupAggregate(entries: QueueEntry[], item?: QueueTurn) {
   const rejected = new Map<string, { entryId: string; release: QueueRejectedRelease }>();
   if (status === 'stuck' || status === 'no_match') {
     const members = item ? entries.filter(({ id }) => item!.entryIds.includes(id)) : entries;
-    const lead = members.find(({ state }) => state.kind === 'blocked') ?? members[0];
+    // A release with no episode in its name goes to an episode that waits in No match, and to a stopped one in Stuck.
+    const lead = members.find(({ state }) => state.kind === (status === 'no_match' ? 'waiting' : 'blocked')) ?? members[0];
     const sources = item
       ? lead ? [{ entry: lead, releases: rejectedOf(lead) }] : []
       : entries.map((entry) => ({ entry, releases: rejectedOf(entry) }));
@@ -695,7 +695,7 @@ export function groupAggregate(entries: QueueEntry[], item?: QueueTurn) {
       for (const release of releases) {
         const parsed = item ? parseRelease(release.title) : null;
         const target = parsed?.season == null ? entry : members.find((member) => {
-          if (member.state.kind !== 'blocked') return false;
+          if (member.state.kind !== 'blocked' && member.state.kind !== 'waiting') return false;
           const point = queueEpisode(member);
           return point?.season === parsed.season && (release.kind === 'pack' || parsed.episodes.includes(point.number));
         }) ?? entry;
@@ -723,11 +723,6 @@ export function groupAggregate(entries: QueueEntry[], item?: QueueTurn) {
     otherSeasons: entries.filter((entry) => needsOtherSeasons(entry.state) && problemOf(entry)?.code !== 'file_not_found').length,
     torrents: torrentsOf(entries, item).filter(({ status }) => status !== 'inspecting'),
     rejected: [...rejected.values()],
-    missing: status === 'stuck' && problem?.code === 'no_results' ? entries.flatMap(({ id, season, number }) => {
-      const rounds = item?.emptySearches[id] ?? 0;
-      const covered = Object.values(item?.selected ?? {}).some(({ status, matches }) => status !== 'verify' && Object.hasOwn(matches, id));
-      return !covered && rounds >= 3 && season !== null && number !== null ? [{ season, number, rounds }] : [];
-    }) : [],
     position: item?.position ?? null,
     nextAt: item?.nextAt ?? null,
   };

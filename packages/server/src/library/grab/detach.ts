@@ -12,11 +12,12 @@ function row({ hash, release, matches }: QueueTorrent): RejectedRelease {
     ...(files.length ? { matches: Object.fromEntries(files) } : {}) };
 }
 
-// A season that stops keeps no release that a search chose: the releases do not hold every episode that it needs. They
-// go to the rejected list, for the manual mapping. A release or a file that the user chose stays.
+// A season that stops keeps no release that the search of that round chose: the releases do not hold every episode that
+// it needs. They go to the rejected list, for the manual mapping. A release that goes to the client, and a release or a
+// file that the user chose, stay.
 export function detach(data: Data, item: QueueTurn) {
-  const chosen = Object.values(item.selected).filter(({ status, release, sendMapped, manualMatches }) =>
-    status === 'prepared' && !release.manual && !sendMapped && !manualMatches);
+  const chosen = Object.values(item.selected).filter(({ status, release, send, sendMapped, manualMatches }) =>
+    status === 'prepared' && !release.manual && !send && !sendMapped && !manualMatches);
   const entries = chosen.flatMap(({ hash, matches }) => Object.keys(matches).flatMap((id) => {
     const entry = data.queue[id];
     return entry && isActiveState(entry.state) && entry.transferHash === hash ? [entry] : [];

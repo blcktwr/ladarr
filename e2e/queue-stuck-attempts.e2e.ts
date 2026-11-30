@@ -25,10 +25,10 @@ test.beforeEach(async ({ context }) => {
   await context.addCookies([{ ...cookie, url: URL_BASE }]);
 });
 
-test('shows why each candidate was rejected in the Stuck season', async ({ page }) => {
+test('shows why each candidate was rejected in the No match season', async ({ page }) => {
   await expect.poll(async () => (await stack.call('GET', '/queue/groups/tv:1?season=1')).body.group, { timeout: 60_000 }).toMatchObject({
-    status: 'stuck',
-    tabs: ['stuck'],
+    status: 'no_match',
+    tabs: ['queued'],
     problem: { code: 'all_rejected' },
     rejected: [
       { release: { title: LOW, reasons: [QUALITY], selectable: true } },
@@ -37,15 +37,15 @@ test('shows why each candidate was rejected in the Stuck season', async ({ page 
   });
   const { body } = await stack.call('GET', '/queue/entries/tv:1:1x1');
   expect(body.entry).toMatchObject({
-    status: 'stuck',
+    status: 'no_match',
     reason: { code: 'all_rejected' },
-    search: { nextAt: null, topRejections: expect.arrayContaining(['invalid_torrent']) },
+    search: { nextAt: expect.any(Number), topRejections: expect.arrayContaining(['invalid_torrent']) },
   });
 
   await page.goto(`${URL_BASE}/activity`);
-  await page.getByRole('tab', { name: /^Stuck\b/ }).click();
+  await page.getByRole('tab', { name: /^Waiting\b/ }).click();
   const season = page.locator('[data-row="group:tv:1:1"]');
-  await expect(season).toContainText('Stuck');
+  await expect(season).toContainText('No match');
   await season.getByRole('button', { name: 'Inspect Show Name (2020) Season 1' }).click();
   const rejected = page.getByRole('table', { name: 'Rejected releases' });
   for (const [title, reason] of [[LOW, QUALITY], [SERIES_PACK, INVALID]] as const) {

@@ -195,6 +195,8 @@ const ONE = release('Show.Name.S01E01.1080p.WEB-DL-ONE', ['Show.Name.S01E01.mkv'
 // The checks reject it for its quality, so it holds no episode for the mapping.
 const LOW = release('Show.Name.S01E03.480p.WEB-DL-LOW', ['Show.Name.S01E03.mkv'], 20 * 45 * MIB);
 const NEXT = release('Show.Name.S02.1080p.WEB-DL-NEXT', ['Show.Name.S02E01.mkv', 'Show.Name.S02E02.mkv']);
+// Its files name no episode, so it stops the season for the mapping.
+const OPAQUE = release('Show.Name.S01.1080p.WEB-DL-OPAQUE', ['part-alpha.mkv'], 3 * 60 * 45 * MIB);
 
 // A season of three episodes that stops: one pack holds E01 and E02, one single holds E01, and nothing holds E03.
 async function stoppedShow(context: BrowserContext) {
@@ -205,11 +207,11 @@ async function stoppedShow(context: BrowserContext) {
   stack.tracker.state.answer = (url) => {
     if (url.searchParams.has('ep')) return [];
     const season = url.searchParams.get('season');
-    return season === '1' ? [BOTH, ONE, LOW] : season === '2' ? [NEXT] : [];
+    return season === '1' ? [BOTH, ONE, LOW, OPAQUE] : season === '2' ? [NEXT] : [];
   };
   expect((await stack.call('POST', '/library', { mediaType: 'tv', tmdbId: 1, add: 'all' })).status).toBe(201);
   const group = async (): Promise<QueueGroupPage> => (await stack.call('GET', '/queue/groups/tv:1?season=1')).body;
-  await expect.poll(async () => (await group()).group?.rejected.length, { timeout: 45_000 }).toBe(3);
+  await expect.poll(async () => (await group()).group?.rejected.length, { timeout: 45_000 }).toBe(4);
   await expect.poll(async () => (await group()).group.status).toBe('stuck');
   const rejected = (await group()).group.rejected.map(({ release }) => release);
   // The releases that hold each episode, in the order of the rejected list.

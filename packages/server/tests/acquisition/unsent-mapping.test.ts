@@ -190,7 +190,7 @@ it('does not count an E01 mapping apply as a manual retry of unselected E02', as
   });
 }, 10_000);
 
-it('keeps the pack that the user matched when the search for E02 stops the season', async () => {
+it('sends the pack that the user matched when the search for E02 finds only a rejected release', async () => {
   await withOpaqueVideo(async ({ pipe, api, group, first, match, pack, packHash }) => {
     const matchPath = `${first}/match`;
     const preview = await api.post(matchPath, { ...match, preview: true });
@@ -198,11 +198,12 @@ it('keeps the pack that the user matched when the search for E02 stops the seaso
 
     pipe.worker.resume();
     await expect.poll(() => pipe.tracker.state.searches.some((url) => url.searchParams.get('ep') === '2')).toBe(true);
-    await expect.poll(async () => (await api.get(group)).body.group.status).toBe('stuck');
+    await expect.poll(async () => (await api.get(group)).body.group.status).toBe('no_match');
 
     const [id] = match.ids;
-    expect(pipe.queue.findItem('tv:1', 1)!.selected[packHash]).toMatchObject({ status: 'prepared', release: { title: pack }, matches: { [id!]: match.file } });
+    await expect.poll(() => pipe.queue.get(id!)!.state.kind).toBe('downloading');
+    expect(pipe.queue.findItem('tv:1', 1)!.selected[packHash]).toMatchObject({ status: 'accepted', release: { title: pack }, matches: { [id!]: match.file } });
     expect(pipe.queue.get(id!)).toMatchObject({ transferHash: packHash, release: { title: pack } });
-    expect(pipe.db.data.torrents[packHash]).toBeDefined();
+    expect(pipe.acquisition.filter((event) => event.type === 'add')).toEqual([{ type: 'add', hash: packHash }]);
   }, 'Show.Name.S01E02.480p.WEB-DL-SINGLE');
 }, 10_000);

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { withDefaults } from '../../src/core/db.ts';
 import { episode, movie, title } from '../helpers/test-fixtures.ts';
 import { hashOf, MIB, startFakeTracker, startPipeline, type FakeItem } from '../helpers/test-pipeline.ts';
+import { requestOtherSeasons } from '../helpers/test-queue.ts';
 import type { ClientConfig, QueueTurn, Title } from '../../src/types.ts';
 
 let pipe: Awaited<ReturnType<typeof startPipeline>>;
@@ -99,6 +100,18 @@ async function expectNoRelease(key: string, problem: string, found: FakeItem[], 
   expect(matched.flatMap(({ ids }) => ids).sort()).toEqual([...turn.entryIds].sort());
 }
 
+// The season shows No match. It lists each pack that lacks an episode, and it waits for its next search.
+async function expectNoMatch(key: string, found: FakeItem[], season = 1) {
+  await expect.poll(async () => (await group(key, season)).status, { timeout: 3_000 }).toBe('no_match');
+  const turn = pipe.queue.findItem(key, season)!;
+  expect(turn.state).toEqual({ kind: 'waiting', outcome: 'all_rejected' });
+  expect(turn.nextAt).toBeGreaterThan(Date.now());
+  const { rejected } = await group(key, season);
+  for (const item of found) {
+    expect(rejected).toContainEqual(expect.objectContaining({ release: expect.objectContaining({ title: item.title, reasons: [PARTIAL], selectable: true }) }));
+  }
+}
+
 // The season is stuck for every episode. Nothing goes to the client, and no later sweep searches again.
 async function expectStoppedByPartialPack(key: string, numbers: number[], found: FakeItem[]) {
   await expect.poll(async () => (await group(key)).status, { timeout: 3_000 }).toBe('stuck');
@@ -193,7 +206,7 @@ it.each([false, true])('accepts a quality-rejected season pack for all 31 episod
   const hash = hashOf(low.title, low.files);
   const matches = Object.fromEntries(numbers.map((n) => [`${series.key}:1x${n}`, `${low.title}/${file(n)}`]));
   advertise([low]);
-  pipe.finder.requestSearch(series.key, { season: 1, manual: true, fresh: true });
+  requestOtherSeasons(pipe, series.key, { season: 1, manual: true, fresh: true });
   await expect.poll(async () => (await group(series.key)).counts.stuck).toBe(31);
   const first = pipe.queue.get(`${series.key}:1x1`)!;
   const turn = pipe.queue.itemFor(first)!;
@@ -238,7 +251,7 @@ it('discards the rejected partial pack when a stuck season retries its search', 
   const series = await setup();
   const old = partial();
   advertise([old]);
-  pipe.finder.requestSearch(series.key, { season: 1, fresh: true });
+  requestOtherSeasons(pipe, series.key, { season: 1, fresh: true });
   await expectStoppedByPartialPack(series.key, [1, 2, 3], [old]);
   expect(pipe.acquisition).toEqual([seasonSearch, read(old)]);
 
@@ -307,7 +320,11 @@ it('searches each episode and sends the singles when the season search returns n
   expect(pipe.acquisition.slice(split)).toEqual(expect.arrayContaining(singles.map(add)));
 });
 
-it('keeps searching an absent season and starts counting missing episodes only after a release appears', async () => {
+// The season waits for a search later than this time.
+const waitsAfter = (turn: QueueTurn, time: () => number) =>
+  expect.poll(() => turn.state.kind === 'waiting' && turn.nextAt! > time()).toBe(true);
+
+it('keeps searching an absent season, sends each release when it appears, and searches the last episode until it appears', async () => {
   let now = Date.UTC(2026, 10, 26);
   using clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
   const series = await setup();
@@ -317,7 +334,7 @@ it('keeps searching an absent season and starts counting missing episodes only a
   const turn = pipe.queue.findItem(series.key, 1)!;
   const round = [seasonSearch, ...[1, 2, 3].map(episodeSearch)];
   for (let i = 1; i <= 4; i++) {
-    await expect.poll(() => turn.nextAt ?? 0).toBeGreaterThan(now);
+    await waitsAfter(turn, () => now);
     expect(await group(series.key)).toMatchObject({ status: 'not_found', counts: { not_found: 3 }, tabs: ['queued'] });
     expect(pipe.acquisition).toEqual(Array.from({ length: i }, () => round).flat());
     now = turn.nextAt!;
@@ -325,18 +342,26 @@ it('keeps searching an absent season and starts counting missing episodes only a
 
   const singles = [episodeItem(1), episodeItem(2)];
   advertise(singles);
-  await expect.poll(() => turn.nextAt ?? 0).toBeGreaterThan(now);
+  await expect.poll(adds).toHaveLength(2);
+  await waitsAfter(turn, () => now);
+  expect(adds()).toEqual(expect.arrayContaining(singles.map(add)));
   expect(await group(series.key)).toMatchObject({ status: 'not_found' });
-  expect(turn.emptySearches).toEqual({ [`${series.key}:1x3`]: 1 });
+  let before = pipe.acquisition.length;
+  now = turn.nextAt!;
+  await waitsAfter(turn, () => now);
+  expect(pipe.acquisition.slice(before)).toEqual([missingSearch]);
+  expect(await group(series.key)).toMatchObject({ status: 'not_found' });
+
   const last = single();
   advertise(singles, [last]);
+  before = pipe.acquisition.length;
   now = turn.nextAt!;
   await expect.poll(async () => (await group(series.key)).status).toBe('downloading');
   await expect.poll(adds).toHaveLength(3);
-  expect(adds()).toEqual(expect.arrayContaining([...singles, last].map(add)));
+  expect(pipe.acquisition.slice(before)).toEqual([missingSearch, read(last), add(last)]);
 });
 
-it('counts empty E03 rounds, not indexer responses, and stops after three rounds', async () => {
+it('searches E03 with both indexers on every round, and never stops the season', async () => {
   let now = Date.UTC(2026, 10, 26);
   using clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
   const series = await setup();
@@ -345,34 +370,29 @@ it('counts empty E03 rounds, not indexer responses, and stops after three rounds
   pipe.db.data.indexers[2] = { ...structuredClone(tracker), id: 2, baseUrl: `http://127.0.0.1:${pipe.tracker.port}/2/` };
   pipe.tracker.state.answer = (url) => url.pathname.startsWith('/1/') && url.searchParams.get('season') === '1' && !url.searchParams.has('ep') ? singles : [];
   pipe.finder.requestSearch(series.key, { season: 1, manual: true, fresh: true });
+  const turn = pipe.queue.findItem(series.key, 1)!;
+  const requests = () => pipe.acquisition.filter(({ type }) => type !== 'add');
 
   const trace = [seasonSearch, seasonSearch, ...singles.map(read), missingSearch, missingSearch];
-  for (const round of [1, 2, 3]) {
-    await expect.poll(() => pipe.acquisition).toEqual(trace);
-    await expect.poll(async () => (await group(series.key)).status).toBe(round === 3 ? 'stuck' : 'not_found');
-    if (round < 3) {
-      pipe.finder.sweep();
-      await expect.poll(async () => (await group(series.key)).status).toBe('not_found');
-      expect(pipe.acquisition).toEqual(trace);
-      now += 24 * 60 * 60 * 1000;
-      trace.push(missingSearch, missingSearch);
-      pipe.finder.sweep();
-    }
+  for (let round = 1; round <= 5; round++) {
+    await expect.poll(requests).toEqual(trace);
+    await waitsAfter(turn, () => now);
+    await expect.poll(() => group(series.key)).toMatchObject({ status: 'not_found', counts: { downloading: 2, not_found: 1 } });
+    expect(adds()).toHaveLength(2);
+    pipe.finder.sweep();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(requests()).toEqual(trace);
+    now = turn.nextAt!;
+    trace.push(missingSearch, missingSearch);
+    pipe.finder.sweep();
   }
-
-  now += 24 * 60 * 60 * 1000;
-  pipe.finder.sweep();
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(await group(series.key)).toMatchObject({ status: 'stuck', tabs: ['stuck'], problem: { code: 'no_results' } });
-  expect(pipe.acquisition).toEqual(trace);
 });
 
 it.each([
-  { source: 'single', rounds: 3, problem: 'no_results', missing: [2], removed: [2] },
-  { source: 'pack', rounds: 1, problem: 'pack_partial', missing: [2], removed: [2] },
-  { source: 'pack', rounds: 1, problem: 'pack_partial', missing: [2, 3], removed: [2, 3] },
-  { source: 'pack', rounds: 1, problem: 'pack_partial', missing: [2, 3], removed: [3, 2] },
-])('discards episodes $removed from a $problem season that rejected a $source, then retries the rest', async ({ source, rounds, problem, missing, removed }) => {
+  { missing: [2], removed: [2] },
+  { missing: [2, 3], removed: [2, 3] },
+  { missing: [2, 3], removed: [3, 2] },
+])('discards episodes $removed from a stuck season that rejected a pack, then retries the rest', async ({ missing, removed }) => {
   let now = Date.UTC(2026, 10, 26);
   using clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
   const commits: string[] = [];
@@ -381,22 +401,15 @@ it.each([
       if (state === 'committed') commits.push(step.source);
     },
   });
-  const verified = source === 'pack' ? pack(PACK, [file(1)], 1) : episodeItem(1);
+  const verified = pack(PACK, [file(1)], 1);
   const hash = hashOf(verified.title, verified.files);
   const kept = `${series.key}:1x1`;
   advertise([verified]);
-  pipe.finder.requestSearch(series.key, { season: 1, manual: true, fresh: true });
-  const turn = pipe.queue.findItem(series.key, 1)!;
-  for (let round = 1; round < rounds; round++) {
-    await expect.poll(() => turn.emptySearches).toEqual({ [`${series.key}:1x2`]: round });
-    now += DAY;
-    pipe.finder.sweep();
-  }
-  await expectNoRelease(series.key, problem, [verified]);
+  requestOtherSeasons(pipe, series.key, { season: 1, manual: true, fresh: true });
+  await expectNoRelease(series.key, 'pack_partial', [verified]);
   expect(await group(series.key)).toMatchObject({ total: 1 + missing.length, reached: { matched: 0, completed: 0 }, torrents: [] });
-  // A rejected partial pack ends the search, so no episode is searched.
-  const searched = source === 'pack' ? [] : missing;
-  const trace = [seasonSearch, read(verified), ...Array.from({ length: rounds }, () => searched.map(episodeSearch)).flat()];
+  // The search of other seasons ends with the rejected pack, so no episode is searched.
+  const trace = [seasonSearch, read(verified)];
   expect(pipe.acquisition).toEqual(trace);
 
   for (const n of removed) {
@@ -405,7 +418,7 @@ it.each([
     expect(pipe.queue.get(`${series.key}:1x${n}`)).toBeUndefined();
     pipe.finder.sweep();
     // The episode that stays has no release, so a removal sends nothing and starts no search.
-    expect(await group(series.key)).toMatchObject({ status: 'stuck', problem: { code: problem } });
+    expect(await group(series.key)).toMatchObject({ status: 'stuck', problem: { code: 'pack_partial' } });
     expect(queueJobs()).toEqual([]);
     expect(pipe.acquisition).toEqual(trace);
   }
@@ -428,59 +441,72 @@ it.each([
 });
 
 it.each([
-  { found: 'the pack alone', numbers: [1, 2, 3], others: [] as FakeItem[], listed: [] as FakeItem[] },
-  { found: 'the pack and a single for E03', numbers: [1, 2, 3, 4], others: [single()], listed: [single()] },
-  { found: 'the pack and a rejected single for E03', numbers: [1, 2, 3], others: [pack(WRONG, [file(2)], 1)], listed: [] as FakeItem[] },
-])('stops a season at once when its search rejects a partial pack: $found', async ({ numbers, others, listed }) => {
+  { found: 'the pack alone', numbers: [1, 2, 3], others: [] as FakeItem[], selected: [] as FakeItem[], episodes: ['1', '2', '3'] },
+  { found: 'the pack and a single for E03', numbers: [1, 2, 3, 4], others: [single()], selected: [single()], episodes: ['1', '2', '4'] },
+  { found: 'the pack and a rejected single for E03', numbers: [1, 2, 3], others: [pack(WRONG, [file(2)], 1)], selected: [] as FakeItem[], episodes: ['1', '2', '3'] },
+])('shows No match when the search rejects a partial pack, and searches each episode: $found', async ({ numbers, others, selected, episodes }) => {
   const series = await setup(numbers);
   const first = partial();
-  // The search of each episode has a release. No search of an episode runs.
-  advertiseEpisodes([first, ...others], Object.fromEntries(numbers.map((n) => [n, [episodeItem(n)]])));
+  advertise([first, ...others]);
   pipe.finder.requestSearch(series.key, { season: 1 });
 
-  await expectStoppedByPartialPack(series.key, numbers, [first, ...listed]);
-  expect(pipe.tracker.state.searches.map((url) => url.searchParams.get('ep'))).toEqual([null]);
+  await expectNoMatch(series.key, [first]);
+  await expect.poll(adds).toEqual(selected.map(add));
+  expect(pipe.tracker.state.searches.map((url) => url.searchParams.get('ep'))).toEqual([null, ...episodes]);
   const titles = (await group(series.key)).rejected.map(({ release }: { release: { title: string } }) => release.title);
-  expect(titles.sort()).toEqual([first, ...others].map(({ title }) => title).sort());
+  expect(titles.sort()).toEqual([first, ...others.filter((item) => !selected.includes(item) && item.title !== SINGLE)].map(({ title }) => title).sort());
 });
 
-it('stops a season at the first round that finds a partial pack after an empty round', async () => {
+it('sends the episode releases that the search finds next to a partial pack', async () => {
+  const series = await setup();
+  const first = partial();
+  const singles = [1, 2, 3].map(episodeItem);
+  advertiseEpisodes([first], Object.fromEntries(singles.map((item, i) => [i + 1, [item]])));
+  pipe.finder.requestSearch(series.key, { season: 1 });
+
+  await expect.poll(async () => (await group(series.key)).status).toBe('downloading');
+  await expect.poll(adds).toHaveLength(3);
+  expect(adds()).toEqual(expect.arrayContaining(singles.map(add)));
+});
+
+it('shows No match from the first round that finds a partial pack after an empty round', async () => {
   let now = Date.UTC(2026, 10, 26);
   using clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
   const series = await setup();
   advertise([]);
   pipe.finder.requestSearch(series.key, { season: 1 });
   const turn = pipe.queue.findItem(series.key, 1)!;
-  await expect.poll(() => turn.nextAt ?? 0).toBeGreaterThan(now);
+  await waitsAfter(turn, () => now);
   expect((await group(series.key)).status).toBe('not_found');
 
   const first = partial();
   advertise([first]);
   now = turn.nextAt!;
-  await expectStoppedByPartialPack(series.key, [1, 2, 3], [first]);
-  // The empty round searched each episode. The round with the pack asks for the season only.
-  expect(pipe.acquisition).toEqual([seasonSearch, ...[1, 2, 3].map(episodeSearch), seasonSearch, read(first)]);
+  await expectNoMatch(series.key, [first]);
+  const round = [seasonSearch, ...[1, 2, 3].map(episodeSearch)];
+  expect(pipe.acquisition).toEqual([...round, seasonSearch, read(first), ...[1, 2, 3].map(episodeSearch)]);
 });
 
-it('stops a season when a retried search returns a pack that is known not to hold its episodes', async () => {
+it('shows No match again when a retried search returns a pack that is known not to hold its episodes', async () => {
   const series = await setup([1, 2, 3, 4]);
   inLibrary(series, [1, 2]);
   const known = partial();
   advertise([known]);
   pipe.finder.requestSearch(series.key, { season: 1 });
-  await expectNoRelease(series.key, 'pack_partial', [known]);
-  expect(pipe.acquisition).toEqual([seasonSearch, read(known)]);
+  await expectNoMatch(series.key, [known]);
+  expect(pipe.acquisition).toEqual([seasonSearch, read(known), episodeSearch(3), episodeSearch(4)]);
   expect(pipe.db.data.releaseCoverage[`1:${PACK}`]).toMatchObject({ season: 1, numbers: [1, 2] });
 
   expect((await api!.post('/queue/actions', { action: 'retry', group: { titleKey: series.key, season: 1 } })).status).toBe(200);
-  await expect.poll(() => pipe.tracker.state.searches).toHaveLength(2);
-  await expectStoppedByPartialPack(series.key, [3, 4], [known]);
+  await expect.poll(() => pipe.tracker.state.searches).toHaveLength(6);
+  await expectNoMatch(series.key, [known]);
   // The second search does not read the pack again. It lists the pack from its known coverage.
   expect(pipe.tracker.state.downloads).toEqual([PACK]);
-  expect(pipe.tracker.state.searches.map((url) => [url.searchParams.get('season'), url.searchParams.get('ep')])).toEqual([['1', null], ['1', null]]);
+  expect(pipe.tracker.state.searches.map((url) => url.searchParams.get('ep'))).toEqual([null, '3', '4', null, '3', '4']);
+  expect(adds()).toEqual([]);
 });
 
-it('stops an episode when its search returns a pack that is known not to hold it', async () => {
+it('shows No match for an episode whose search returns a pack that is known not to hold it', async () => {
   const series = await setup();
   inLibrary(series, [1, 2]);
   // An earlier download of this pack recorded the episodes that its files hold.
@@ -489,10 +515,9 @@ it('stops an episode when its search returns a pack that is known not to hold it
   pipe.tracker.state.answer = () => [known];
   pipe.finder.requestSearch(series.key, { season: 1 });
 
-  await expect.poll(() => pipe.tracker.state.searches).toHaveLength(1);
-  await expectStoppedByPartialPack(series.key, [3], [known]);
+  await expectNoMatch(series.key, [known]);
   expect(pipe.tracker.state.downloads).toEqual([]);
-  expect(pipe.acquisition.filter(({ type }) => type === 'search')).toEqual([episodeSearch(3)]);
+  expect(pipe.acquisition).toEqual([episodeSearch(3)]);
 });
 
 describe('the release day', () => {
@@ -531,7 +556,7 @@ describe('the release day', () => {
   const searched = (turn: QueueTurn) =>
     expect.poll(() => turn.state.kind === 'blocked' || (turn.state.kind === 'waiting' && turn.nextAt! > now)).toBe(true);
 
-  it('does not count empty searches on the release day, and counts three rounds after it', async () => {
+  it('searches hourly on the release day, and keeps searching after it', async () => {
     using _clock = mockClock();
     const series = await releaseSeason();
     inLibrary(series, [1, 2]);
@@ -543,19 +568,17 @@ describe('the release day', () => {
       now = MIDNIGHT + hour * HOUR;
       await searched(turn);
       expect(await group(series.key)).toMatchObject({ status: 'not_found' });
-      expect(turn.emptySearches).toEqual({});
       expect(turn.nextAt).toBe(now + HOUR);
     }
-    for (const round of [1, 2, 3]) {
+    for (let round = 1; round <= 4; round++) {
       now = turn.nextAt!;
       await searched(turn);
-      expect(turn.emptySearches).toEqual({ [`${series.key}:1x3`]: round });
-      expect(await group(series.key)).toMatchObject({ status: round < 3 ? 'not_found' : 'stuck' });
+      expect(await group(series.key)).toMatchObject({ status: 'not_found', tabs: ['queued'] });
+      expect(turn.nextAt).toBe(now + 12 * HOUR);
     }
-    expect(await group(series.key)).toMatchObject({ tabs: ['stuck'], problem: { code: 'no_results' } });
     // No release was found, so there is nothing to map.
     expect((await group(series.key)).actions).not.toContainEqual(expect.objectContaining({ action: 'match' }));
-    expect(pipe.acquisition).toEqual(Array(HOURS.length + 3).fill(missingSearch));
+    expect(pipe.acquisition).toEqual(Array(HOURS.length + 4).fill(missingSearch));
   });
 
   it.each([
@@ -563,7 +586,7 @@ describe('the release day', () => {
     { pack: 'before the searches of the other episodes find their singles', library: false, known: false, apart: true },
     { pack: 'that does not hold it', library: true, known: false, apart: false },
     { pack: 'known not to hold it', library: true, known: true, apart: false },
-  ])('keeps searching on the release day with a pack $pack, and stops after that day', async ({ library, known, apart }) => {
+  ])('keeps searching on the release day with a pack $pack, and shows No match after that day', async ({ library, known, apart }) => {
     using _clock = mockClock();
     const series = await releaseSeason();
     const first = partial();
@@ -582,28 +605,33 @@ describe('the release day', () => {
       expect(await group(series.key)).toMatchObject({ status: 'not_found' });
       expect(turn.nextAt).toBe(now + HOUR);
       expect(turn.search!.rejected.filter(({ title }) => title === PACK)).toMatchObject([{ reasons: [PARTIAL], manifestProblem: 'pack_partial' }]);
-      // A season that only waits keeps the singles that it found.
+      // The singles that the search found go to the client at once.
+      await expect.poll(adds).toHaveLength(singles.length);
       expect(Object.keys(turn.selected).sort()).toEqual(hashes(singles).sort());
-      expect(Object.values(turn.selected).every(({ status }) => status === 'prepared')).toBe(true);
     }
     expect(pipe.acquisition.filter((event) => event.type === 'search' && event.episode === '3')).toHaveLength(HOURS.length);
     // The pack lacks only an episode in its release day, so the search of each other episode runs.
     expect(pipe.acquisition.filter((event) => event.type === 'search' && ['1', '2'].includes(event.episode ?? ''))).toHaveLength(apart ? 2 : 0);
-    expect(adds()).toEqual([]);
+    expect(adds()).toEqual(expect.arrayContaining(singles.map(add)));
 
     now = turn.nextAt!;
-    await expectStoppedByPartialPack(series.key, library ? [3] : [1, 2, 3], [first, ...singles]);
+    await searched(turn);
+    await expectNoMatch(series.key, [first]);
+    expect(turn.nextAt).toBe(now + 12 * HOUR);
+    expect(adds()).toHaveLength(singles.length);
   });
 
-  it.each([false, true])('stops with a partial pack on the release day when an older episode is missing too (pack known: %s)', async (known) => {
+  it.each([false, true])('shows No match on the release day when an older episode is missing too (pack known: %s)', async (known) => {
     using _clock = mockClock();
-    const { series } = await searchWithPartialPack(known, [1, 2, 3, 4]);
+    const { series, turn } = await searchWithPartialPack(known, [1, 2, 3, 4]);
 
-    await expectStoppedByPartialPack(series.key, known ? [3, 4] : [1, 2, 3, 4], [partial()]);
-    expect(pipe.acquisition.filter((event) => event.type === 'search')).toEqual([seasonSearch]);
+    await expectNoMatch(series.key, [partial()]);
+    expect(turn.nextAt).toBe(now + HOUR);
+    expect(pipe.tracker.state.searches.map((url) => url.searchParams.get('ep'))).toEqual(known ? [null, '3', '4'] : [null, '1', '2', '3', '4']);
+    expect(adds()).toEqual([]);
   });
 
-  it('does not stop a retried search that runs before local midnight of the episode', async () => {
+  it('shows Not found for a retried search that runs before local midnight of the episode', async () => {
     using _clock = mockClock();
     // The date started in UTC, but not yet in the time zone of the settings.
     now = MIDNIGHT - HOUR;
@@ -615,7 +643,7 @@ describe('the release day', () => {
     pipe.db.data.releaseCoverage[`1:${PACK}`] = { titleKey: series.key, season: 1, numbers: [1, 2], numberingRevision: 0 };
     advertise([], [partial()]);
     pipe.finder.requestSearch(series.key, { season: 1 });
-    await expect.poll(async () => (await group(series.key)).status).toBe('stuck');
+    await expect.poll(async () => (await group(series.key)).status).toBe('no_match');
 
     last.airDate = '2026-11-26';
     expect((await api!.post('/queue/actions', { action: 'retry', group: { titleKey: series.key, season: 1 } })).status).toBe(200);
@@ -623,18 +651,18 @@ describe('the release day', () => {
     await searched(turn);
     expect(pipe.tracker.state.searches).toHaveLength(2);
     expect(await group(series.key)).toMatchObject({ status: 'not_found' });
-    expect(turn.emptySearches).toEqual({});
   });
 
-  it('stops on the release day when the checks reject every release', async () => {
+  it('shows No match on the release day when the checks reject every release', async () => {
     using _clock = mockClock();
     const series = await releaseSeason();
     inLibrary(series, [1, 2]);
     advertise([], [pack('Show.Name.S01E03.480p.WEB-DL-LOW', [file(3)], 1)]);
     pipe.finder.requestSearch(series.key, { season: 1 });
 
-    await expect.poll(async () => (await group(series.key)).status).toBe('stuck');
-    expect(await group(series.key)).toMatchObject({ tabs: ['stuck'], problem: { code: 'all_rejected' } });
+    await expect.poll(async () => (await group(series.key)).status).toBe('no_match');
+    expect(await group(series.key)).toMatchObject({ tabs: ['queued'], problem: { code: 'all_rejected' } });
+    expect(pipe.queue.findItem(series.key, 1)!.nextAt).toBe(now + HOUR);
   });
 });
 
@@ -680,9 +708,11 @@ it.each(['before the first search', 'after the season stopped'])('searches each 
   const saveMap = async () => expect((await api!.patch(`/library/${series.key}`, {
     numbering: { revision: 0, ranges: [{ season: 1, from: 3, to: 4, releaseSeason: 2, releaseFrom: 1 }] },
   })).status).toBe(200);
-  if (early) await saveMap();
-  pipe.finder.requestSearch(series.key, { season: 1 });
-  if (!early) {
+  if (early) {
+    await saveMap();
+    pipe.finder.requestSearch(series.key, { season: 1 });
+  } else {
+    requestOtherSeasons(pipe, series.key, { season: 1 });
     await expectNoRelease(series.key, 'pack_partial', [first]);
     expect(await group(series.key)).toMatchObject({ counts: { stuck: 4 } });
     await expect.poll(queueJobs).toEqual([]);
@@ -864,26 +894,20 @@ describe('a search that stops a season', () => {
   const opaque = () => pack(PACK, ['part-alpha.mkv'], 1, 100);
 
   it.each([
-    { problem: 'all_rejected', rounds: 1, season: singles, missing: () => [pack(LOW, [file(3)], 1)], found: singles, kept: () => [] as FakeItem[] },
-    { problem: 'no_results', rounds: 3, season: singles, missing: () => [] as FakeItem[], found: singles, kept: () => [] as FakeItem[] },
+    // Only a search of other seasons stops a season whose releases are rejected.
+    { problem: 'all_rejected', request: requestOtherSeasons, season: singles, missing: () => [pack(LOW, [file(3)], 1)], found: singles, kept: () => [] as FakeItem[] },
     // The files of the pack wait for the user. The single that the search prepared goes with the rejected releases.
-    { problem: 'file_unmapped', rounds: 1, season: () => [opaque(), episodeItem(1)], missing: () => [] as FakeItem[], found: () => [episodeItem(1)], kept: () => [opaque()] },
-  ])('leaves no release on a season that stops with $problem, also after a restart', async ({ problem, rounds, season, missing, found, kept }) => {
-    let now = Date.UTC(2026, 10, 26);
-    using clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    { problem: 'file_unmapped', request: undefined, season: () => [opaque(), episodeItem(1)], missing: () => [] as FakeItem[], found: () => [episodeItem(1)], kept: () => [opaque()] },
+  ])('leaves no release on a season that stops with $problem, also after a restart', async ({ problem, request, season, missing, found, kept }) => {
     const series = await setup();
     advertise(season(), missing());
-    pipe.finder.requestSearch(series.key, { season: 1, manual: true, fresh: true });
+    const options = { season: 1, manual: true, fresh: true };
+    if (request) request(pipe, series.key, options);
+    else pipe.finder.requestSearch(series.key, options);
     const turn = pipe.queue.findItem(series.key, 1)!;
-    for (let round = 1; round < rounds; round++) {
-      await expect.poll(() => turn.emptySearches).toEqual({ [`${series.key}:1x3`]: round });
-      now += DAY;
-      pipe.finder.sweep();
-    }
 
     await expectNoRelease(series.key, problem, found(), kept());
     expect(adds()).toEqual([]);
-    if (problem === 'no_results') expect((await group(series.key)).missing).toEqual([{ season: 1, number: 3, rounds: 3 }]);
     const preview = await api!.post('/queue/actions', { action: 'retry', group: { titleKey: series.key, season: 1 }, preview: true });
     expect(preview.body.affected.map(({ id }: { id: string }) => id).sort()).toEqual([...turn.entryIds].sort());
 
@@ -897,7 +921,7 @@ describe('a search that stops a season', () => {
     const first = partial();
     const last = single();
     advertise([first, last]);
-    pipe.finder.requestSearch(series.key, { season: 1 });
+    requestOtherSeasons(pipe, series.key, { season: 1 });
     await expectStoppedByPartialPack(series.key, [1, 2, 3], [first, last]);
 
     const { rejected } = await group(series.key);
@@ -924,7 +948,7 @@ describe('the files of an incomplete release', () => {
     // The checks reject it for its quality.
     const low = pack('Show.Name.S01E04.480p.WEB-DL-LOW', [file(4)], 1);
     advertise([first, last, low]);
-    pipe.finder.requestSearch(series.key, { season: 1 });
+    requestOtherSeasons(pipe, series.key, { season: 1 });
     await expectStoppedByPartialPack(series.key, [1, 2, 3, 4], [first, last]);
 
     expect(await matchesOf(series.key)).toEqual({ [first.title]: filesOf(first, [1, 2]), [last.title]: filesOf(last, [3]), [low.title]: undefined });
@@ -943,11 +967,12 @@ describe('the files of an incomplete release', () => {
     const first = partial();
     advertise([first]);
     pipe.finder.requestSearch(series.key, { season: 1 });
-    await expectStoppedByPartialPack(series.key, [1, 2, 3], [first]);
+    await expectNoMatch(series.key, [first]);
 
     expect((await api!.post('/queue/actions', { action: 'retry', group: { titleKey: series.key, season: 1 } })).status).toBe(200);
-    await expect.poll(() => pipe.tracker.state.searches).toHaveLength(2);
-    await expectStoppedByPartialPack(series.key, [1, 2, 3], [first]);
+    // Each search asks for the season and for each episode.
+    await expect.poll(() => pipe.tracker.state.searches).toHaveLength(8);
+    await expectNoMatch(series.key, [first]);
 
     expect(pipe.tracker.state.downloads).toEqual([PACK]);
     expect(await matchesOf(series.key)).toEqual({ [PACK]: filesOf(first, [1, 2]) });
@@ -958,11 +983,11 @@ describe('a partial release that the user chose', () => {
   const LOW_PACK = 'Show.Name.S01.720p.WEB-DL-LOWPACK';
   const lowPack = () => pack(LOW_PACK, [file(1), file(2)], 2);
 
-  // A season that stops because the checks reject its pack of two episodes.
+  // A season that stops because the checks reject its pack of two episodes, in a search of other seasons.
   async function rejectedPack(missing: FakeItem[] = []) {
     const series = await setup();
     advertise([lowPack()], missing);
-    pipe.finder.requestSearch(series.key, { season: 1, manual: true, fresh: true });
+    requestOtherSeasons(pipe, series.key, { season: 1, manual: true, fresh: true });
     await expect.poll(async () => (await group(series.key)).status).toBe('stuck');
     const { rejected } = await group(series.key);
     const { entryId, release } = rejected.find(({ release }: { release: { title: string } }) => release.title === LOW_PACK);
@@ -985,7 +1010,7 @@ describe('a partial release that the user chose', () => {
     expect(adds()).toEqual([]);
   });
 
-  it('stays mapped when a later search of another episode stops', async () => {
+  it('stays mapped when a later search of another episode finds no match', async () => {
     const low = pack('Show.Name.S01E03.480p.WEB-DL-LOW', [file(3)], 1);
     const { series, entryId, release } = await rejectedPack([low]);
     const hash = hashOf(LOW_PACK, lowPack().files);
@@ -1000,7 +1025,7 @@ describe('a partial release that the user chose', () => {
     const searches = pipe.tracker.state.searches.length;
     expect((await api!.post('/queue/actions', { action: 'retry', ids: [third] })).status).toBe(200);
     await expect.poll(() => pipe.tracker.state.searches.length).toBeGreaterThan(searches);
-    await expect.poll(() => pipe.queue.get(third!)!.state.kind).toBe('blocked');
+    await expect.poll(() => pipe.queue.get(third!)!.state).toEqual({ kind: 'waiting', outcome: 'all_rejected' });
 
     expect(pipe.queue.findItem(series.key, 1)!.selected[hash]).toMatchObject({ status: 'prepared', sendMapped: true, matches: { [first!]: `${LOW_PACK}/${file(1)}` } });
     expect(pipe.queue.get(first!)).toMatchObject({ transferHash: hash, release: { title: LOW_PACK } });
@@ -1024,15 +1049,15 @@ describe('a new release season for episodes of the season', () => {
   }
 
   // The user says that E03 and E04 are in season 2 of the releases, and asks to search it.
-  const saveSeasons = (key: string) => api!.patch(`/library/${key}`, { episodeSeasons: {
-    revision: 0, edits: [3, 4].map((number) => ({ season: 1, number, releaseSeason: 2, search: true })),
+  const saveSeasons = (key: string, search = true) => api!.patch(`/library/${key}`, { episodeSeasons: {
+    revision: 0, edits: [3, 4].map((number) => ({ season: 1, number, releaseSeason: 2, search })),
   } });
 
-  // The pack of season 1 holds E01 and E02 only, so the whole season stops.
+  // The pack of season 1 holds E01 and E02 only, so a search of other seasons stops the whole season.
   async function stoppedSeason() {
     const series = await setup([1, 2, 3, 4]);
     advertiseSeasons();
-    pipe.finder.requestSearch(series.key, { season: 1 });
+    requestOtherSeasons(pipe, series.key, { season: 1 });
     await expectStoppedByPartialPack(series.key, [1, 2, 3, 4], [partial()]);
     return series;
   }
@@ -1088,8 +1113,8 @@ describe('a new release season for episodes of the season', () => {
     advertiseSeasons(found);
 
     expect((await saveSeasons(series.key)).status).toBe(200);
-    await expect.poll(async () => Object.keys(await matchesOf(series.key, 2))).toContain(found.title);
-    await expect.poll(queueJobs).toEqual([]);
+    // The search of the new season is an automatic one, so it ends with No match.
+    await expect.poll(async () => (await group(series.key, 2)).status, { timeout: 3_000 }).toBe('no_match');
 
     expect(await matchesOf(series.key)).toEqual({
       [first.title]: { [idOf(1)]: `${first.title}/${file(1)}`, [idOf(2)]: `${first.title}/${file(2)}` },
@@ -1105,7 +1130,9 @@ describe('a new release season for episodes of the season', () => {
     advertiseSeasons(found);
     const before = pipe.tracker.state.searches.length;
 
-    expect((await saveSeasons(series.key)).status).toBe(200);
+    // The user searches the releases of the new season on its stuck episodes.
+    expect((await saveSeasons(series.key, false)).status).toBe(200);
+    expect((await api!.post('/queue/actions', { action: 'search_other_seasons', group: { titleKey: series.key, season: 2 } })).status).toBe(200);
 
     await expect.poll(() => pipe.tracker.state.searches.length).toBeGreaterThan(before);
     await expect.poll(queueJobs).toEqual([]);

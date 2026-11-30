@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { withDefaults } from '../../src/core/db.ts';
 import { newTurn, stageOf } from '../../src/library/downloads/queue.ts';
 import { episode, movie, title } from '../helpers/test-fixtures.ts';
-import { entryOf } from '../helpers/test-queue.ts';
+import { entryOf, requestOtherSeasons } from '../helpers/test-queue.ts';
 import { hashOf, MIB, startPipeline, until, type FakeItem } from '../helpers/test-pipeline.ts';
 
 type Pipeline = Awaited<ReturnType<typeof startPipeline>>;
@@ -119,7 +119,7 @@ describe('queue items of release seasons', () => {
     const early = pack('Show.Name.S01.1080p.WEB-DL-EARLY', [1, 2]);
     const late = pack('Show.Name.S01.1080p.WEB-DL-LATE', [3, 4]);
     pipe.tracker.state.answer = (url) => (url.searchParams.has('ep') ? [] : [early, late]);
-    pipe.finder.requestSearch('tv:1');
+    requestOtherSeasons(pipe, 'tv:1');
     await until(() => item(1)?.state.kind === 'blocked' && !Object.values(pipe.db.data.jobs).some((job) => job.type === 'queue.search'));
     const stuck = structuredClone(item(1).state);
     type Rejected = { release: { title: string; indexerId: number; guid: string } }[];

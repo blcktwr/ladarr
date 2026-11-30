@@ -112,7 +112,7 @@ describe('the queue lists', () => {
     const page = (await api.get('/queue')).body;
     expect(page.total).toBe(4);
     expect(page.items.map((row: { titleKey: string }) => row.titleKey).sort()).toEqual(['movie:102', 'movie:106', 'tv:202', 'tv:204']);
-    expect((await api.get('/queue/summary')).body).toMatchObject({ targets: 5, activeTransfers: 1, downloadRate: 1_000_000, recentCompletions: 1, stopped: 1, counts: { downloading: 1, stuck: 1 } });
+    expect((await api.get('/queue/summary')).body).toMatchObject({ targets: 5, activeTransfers: 1, downloadRate: 1_000_000, recentCompletions: 1, stopped: 0, counts: { downloading: 1, queued: 2 } });
     expect((await api.get('/queue/recent')).body).toMatchObject({ total: 1, items: [{ titleKey: 'movie:104' }] });
     expect(JSON.stringify((await api.get('/queue/jobs')).body)).not.toMatch(/Hindi|Chinese|movie:10[135]|tv:20[13]/);
   });

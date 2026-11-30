@@ -254,7 +254,9 @@ describe('search requests', () => {
     expect((await api.post('/queue/search', { titleKey: series.key, season: 1, number: 1 })).status).toBe(202);
     const entry = pipe.queue.get('tv:1:1x1')!;
     await until(() => reasonOfEntry(entry)?.code === 'all_rejected');
-    expect(entry.state.kind).toBe('blocked');
+    await until(() => entry.state.kind !== 'searching' && entry.state.kind !== 'fetching');
+    // A manual search of an episode of a series is a normal search: its season shows No match.
+    expect(entry.state).toEqual({ kind: 'waiting', outcome: 'all_rejected' });
     expect(episodeQueries().map((url) => url.searchParams.get('q'))).toEqual(['Show Name']);
     expect(entry.release).toBeNull();
     expect(reasonOfEntry(entry)?.code).toBe('all_rejected');

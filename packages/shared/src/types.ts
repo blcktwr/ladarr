@@ -643,7 +643,6 @@ export type QueueGroupRow = {
   priority: boolean;
   torrents: QueueSelection[];
   rejected: { entryId: string; release: QueueRejectedRelease }[];
-  missing: (EpisodeRef & { rounds: number })[];
   position: number | null;
   nextAt: number | null;
 };
@@ -667,7 +666,7 @@ export type QueuePage = { cursor: number; total: number; items: QueueRow[] };
 
 // The aggregate of a whole group, before the tab filter and the page. The inspector header reads it beside the
 // filtered items, so the row and the header show the same status.
-export type QueueGroupSummary = Pick<QueueGroupRow, 'status' | 'counts' | 'tabs' | 'total' | 'reached' | 'download' | 'problem' | 'otherSeasons' | 'actions' | 'torrents' | 'rejected' | 'missing' | 'position' | 'nextAt'>;
+export type QueueGroupSummary = Pick<QueueGroupRow, 'status' | 'counts' | 'tabs' | 'total' | 'reached' | 'download' | 'problem' | 'otherSeasons' | 'actions' | 'torrents' | 'rejected' | 'position' | 'nextAt'>;
 
 export type QueueMappingEpisode = EpisodeRef & {
   id: string;

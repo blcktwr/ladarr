@@ -1,4 +1,4 @@
-import { move, branchOf, entryOf } from '../helpers/test-queue.ts';
+import { move, branchOf, entryOf, requestOtherSeasons } from '../helpers/test-queue.ts';
 import { itemFor, stageOf, reasonOfEntry } from '../../src/library/downloads/queue.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -1136,7 +1136,8 @@ describe('server resolution previews', () => {
       id: 'available', titleKey: series.key, path: 'Show Name (2020)/Season 01/Show Name - S01E03.mkv',
       sizeBytes: 1_000, mtimeMs: 0, episodes: [{ season: 1, number: 3 }], missing: false, addedAt: 0,
     };
-    pipe.finder.requestSearch(series.key, { season: 1, ...(withSibling ? {} : { number: 1 }) });
+    // A search of other seasons stops the season, so the sibling is stuck.
+    requestOtherSeasons(pipe, series.key, { season: 1, ...(withSibling ? {} : { number: 1 }) });
     const group = async () => (await api!.get(`/queue/groups/${series.key}?season=1`)).body.group;
     await vi.waitFor(async () => expect(await group()).toMatchObject({ status: 'stuck' }));
     const first = pipe.queue.get('tv:1:1x1')!;

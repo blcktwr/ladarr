@@ -99,6 +99,14 @@ test('downloads every episode with one submission when a season pack rejected fo
   await page.getByRole('button', { name: 'Inspect Show Name (2020) Season 1' }).click();
   const row = page.getByRole('table', { name: 'Rejected releases' }).getByRole('row').filter({ hasText: title });
   await expect(row).toContainText('The quality of the release is not in the allowed qualities.', { timeout: 60_000 });
+  // The season does not stop: it shows No match, the part that it found, and the button that searches again.
+  await expect(page.locator('[data-row="group:tv:1:1"]')).toContainText('No match');
+  const main = page.getByRole('main');
+  await expect(main.getByText('0 / 3 episodes found', { exact: true })).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
+  await expect(main.getByText('None of the releases passed the checks.')).toHaveCount(0);
+  await expect(main.getByRole('button', { name: 'Map episodes manually', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('progressbar', { name: 'Show Name (2020) Season 1 Download' })).toHaveCount(0);
   expect(stack.addRequests()).toHaveLength(0);
   await row.getByRole('button', { name: /^Download 720p WEB-DL/ }).click();
   const grab = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/releases/grab'));

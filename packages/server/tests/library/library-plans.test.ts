@@ -475,7 +475,6 @@ describe('removal of one season', () => {
     const turn = itemFor(first)!;
     expect(turn.entryIds).toEqual([first.id, second.id]);
     const position = turn.position;
-    queue.updateItem(turn, { emptySearches: { [first.id]: 1, [second.id]: 2 } });
     const job = enqueue({ type: 'queue.search', payload: { titleKey: show.key, season: 1, entryIds: [first.id, second.id] } });
     const request = { action: 'remove', keys: [show.key], season: 3, numberingRevision: 1, deleteFiles: true };
     const plan = await preview(request);
@@ -487,7 +486,6 @@ describe('removal of one season', () => {
     expect(app.db.data.jobs[job.id]?.payload).toMatchObject({ entryIds: [first.id] });
     expect(readFileSync(join(tv, 'Show', 'Season 01', 'Show.S01E01.mkv'), 'utf8')).toBe('one');
     expect(app.db.data.queueItems[turn.id]).toMatchObject({ entryIds: [first.id], position });
-    expect(app.db.data.queueItems[turn.id]?.emptySearches).toEqual({ [first.id]: 1 });
   });
 
   it('keeps the search of a queue season when the removed TMDB season holds none of its episodes', async () => {

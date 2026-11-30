@@ -471,7 +471,7 @@ function downloadPercent(entry: QueueEntryView) {
 // shows the indicator of its status and the reason that stops it above the progress of the work, under the name, then
 // the checks of the import while it imports, then the fields of its release. The label is off in the inspector of a
 // movie, where the heading of the panel says the name. An episode of a series shows the percent of its download in its name.
-function EntryDetails({ entry, label = true, inline = false, missing, actions, fix }: { entry: QueueEntryView; label?: boolean; inline?: boolean; missing?: QueueGroupRow['missing'][number]; actions?: ReactNode; fix?: ReactNode }) {
+function EntryDetails({ entry, label = true, inline = false, actions, fix }: { entry: QueueEntryView; label?: boolean; inline?: boolean; actions?: ReactNode; fix?: ReactNode }) {
   const percent = inline ? downloadPercent(entry) : null;
   const data = inline
     ? entry.file ? <FileDetails file={entry.file} /> : null
@@ -496,7 +496,6 @@ function EntryDetails({ entry, label = true, inline = false, missing, actions, f
             {actions}
           </div>
         </div>
-        {missing && <Text variant="small">{t('Episode {number}: No release in {rounds} searches.', { number: missing.number, rounds: missing.rounds })}</Text>}
         {data}
       </div>
     );
@@ -576,7 +575,7 @@ function MasterRow({ row }: { row: QueueRow }) {
 const seasonColumns = [{ label: 'Season', hideLabel: true }, { label: 'Actions', hideLabel: true, align: 'end' as const }];
 
 // The episodes of a season, a page of them at a time.
-function SeasonEpisodes({ season, entries, missing }: { season: number; entries: QueueEntryView[]; missing: QueueGroupRow['missing'] }) {
+function SeasonEpisodes({ season, entries }: { season: number; entries: QueueEntryView[] }) {
   const [page, setPage] = useState(1);
   const pages = Math.max(1, Math.ceil(entries.length / EPISODES));
   const current = Math.min(page, pages);
@@ -587,14 +586,7 @@ function SeasonEpisodes({ season, entries, missing }: { season: number; entries:
         columns={[{ label: t('Episode'), hideLabel: true }]}
         rows={entries.slice((current - 1) * EPISODES, current * EPISODES).map((entry) => ({
           key: `entry:${entry.id}`,
-          cells: [
-            <EntryDetails
-              key="detail"
-              entry={entry}
-              inline
-              missing={missing.find((episode) => episode.season === entry.season && episode.number === entry.number)}
-            />,
-          ],
+          cells: [<EntryDetails key="detail" entry={entry} inline />],
         }))}
       />
       {pages > 1 && <Pagination aria-label={t('Pages')} page={current} count={pages} onPageChange={setPage} />}
@@ -647,7 +639,7 @@ function GroupDetail({ group, filters, run }: { group: QueueGroupRow; filters: F
   }
   // The counts, the status, and the problem cover the whole series, not only the episodes that the filter shows.
   const summary = data?.group ?? group;
-  const { status, total, torrents, missing, problem, actions } = summary;
+  const { status, total, torrents, problem, actions } = summary;
   const matched = summary.reached.matched;
   const percent = Math.round((summary.download ?? 0) * 100);
   const toggle = (number: number) => setSeason((current) => (current === number ? null : number));
@@ -655,7 +647,7 @@ function GroupDetail({ group, filters, run }: { group: QueueGroupRow; filters: F
   // importing episode shows it.
   const importing = status === 'importing' ? entries.find(showsChecks) : undefined;
   const stopped = entries.filter((entry) => actions.some((action) => action.ids.includes(entry.id)));
-  let stuckMessage = status === 'stuck' && !missing.length && problem ? reasonText(problem) : null;
+  let stuckMessage = status === 'stuck' && problem ? reasonText(problem) : null;
   if (stuckMessage && problem?.code === 'file_not_found') {
     const matches = actions.filter(({ action, cause }) => action === 'match' && cause === 'file_not_found');
     const count = matches.reduce((total, { ids }) => total + ids.length, 0);
@@ -668,12 +660,14 @@ function GroupDetail({ group, filters, run }: { group: QueueGroupRow; filters: F
       stuckMessage = t('Episodes without a matching video file: {count}.', { count });
     }
   }
+  // A season with a missing release says how many it found, and takes a new search at once.
+  const missing = status === 'not_found' || status === 'no_match';
   const message =
     status === 'fetching' ? null
       : status === 'downloading' ? `${percent}%`
         : status === 'stuck' ? stuckMessage
-          : status === 'no_match' ? t('None of the releases passed the checks.')
-        : t('{count} / {total} episodes', { count: matched, total });
+          : missing ? t('{count} / {total} episodes found', { count: matched, total })
+            : t('{count} / {total} episodes', { count: matched, total });
   const bar = status === 'downloading' ? (
     <Progress value={percent} label={`${groupName(group)} ${t('Download')}`} />
   ) : undefined;
@@ -687,6 +681,7 @@ function GroupDetail({ group, filters, run }: { group: QueueGroupRow; filters: F
             bar={bar}
             message={message}
             divider={!importing}
+            action={missing ? <Button onClick={() => void run('retry', [], { titleKey: group.titleKey, season: group.season })}>{t('Try again')}</Button> : undefined}
           >
             {stopped.length > 0 && <GroupFix group={summary} stopped={stopped} run={run} />}
           </DetailStatus>
@@ -710,7 +705,7 @@ function GroupDetail({ group, filters, run }: { group: QueueGroupRow; filters: F
         entries={entries}
         opened={season}
         onSeason={toggle}
-        detail={(number) => <SeasonEpisodes season={number} entries={entries.filter((entry) => entry.queueSeason === number)} missing={missing} />}
+        detail={(number) => <SeasonEpisodes season={number} entries={entries.filter((entry) => entry.queueSeason === number)} />}
       />
     </div>
   );

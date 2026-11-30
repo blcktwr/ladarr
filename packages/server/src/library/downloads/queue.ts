@@ -2,13 +2,15 @@ import { normalizeNumbering, releasePoint } from '@ladarr/shared/numbering';
 import { isActiveState, itemId, phaseOf, type Phase, type Problem, type QueueState, type SearchOutcome, type WorkPhase } from '@ladarr/shared/queue';
 import { db, rememberTorrent } from '../../core/db.ts';
 import * as steps from './steps.ts';
-import type { Attempt, Data, Events, Line, QueueEntry, QueueTurn, SearchState, StateHook } from '../../types.ts';
+import type { Attempt, Data, Events, Line, QueueEntry, QueueTorrent, QueueTurn, SearchState, StateHook } from '../../types.ts';
 
 export { itemId };
 
 const MAX_HISTORY = 100;
 const MAX_ATTEMPTS_KEPT = 20;
 const FLUSH_MS = 100;
+// The states of a target that has no download yet, and of a season item that still takes releases.
+const SEARCHING: readonly QueueState['kind'][] = ['queued', 'waiting', 'searching', 'fetching'];
 
 export const entryId = (titleKey: string, season: number | null, number: number | null) => (season === null || number === null ? titleKey : `${titleKey}:${season}x${number}`);
 
@@ -25,7 +27,7 @@ export function newTurn(titleKey: string, season: number | null, position: numbe
   return {
     id: itemId(titleKey, season), titleKey, season, position, entryIds: [],
     state: { kind: 'queued' }, createdAt: now, stateSince: now, revision: 0, priority: null, nextAt: null,
-    clientHold: false, emptySearches: {}, lastEmptyRound: null, candidate: null, selected: {}, search: null,
+    clientHold: false, candidate: null, selected: {}, search: null,
   };
 }
 
@@ -57,14 +59,26 @@ function setSeason(entry: QueueEntry, season: number | null) {
   else entry.queueSeason = season;
 }
 
-export function seasonHasCoverage(data: Data, item: QueueTurn) {
-  return Object.values(item.selected).some((torrent) => torrent.status !== 'verify' && Object.keys(torrent.matches).length > 0)
-    || (data.titles[item.titleKey]?.episodes ?? []).some((episode) =>
-      episode.fileId && data.files[episode.fileId]?.missing === false && episodeSeason(item.titleKey, episode.season, episode.number, data) === item.season);
-}
-
 // An entry is active until it is available, or cancelled by the user.
 export const isActive = (entry: QueueEntry) => isActiveState(entry.state);
+
+// True when the client has the torrent, or the torrent goes to it. A torrent of an older episode map does not go: a
+// search reads it again.
+export const goesToClient = (item: QueueTurn, torrent: QueueTorrent) => torrent.status === 'accepted' ||
+  ((torrent.status === 'uncertain' || (torrent.status === 'prepared' && Boolean(torrent.send || torrent.sendMapped))) &&
+    (torrent.numberingRevision ?? 0) === (db.data.titles[item.titleKey]?.numbering?.revision ?? 0));
+
+export function hasSentRelease(item: QueueTurn, entry: QueueEntry) {
+  const torrent = entry.transferHash ? item.selected[entry.transferHash] : undefined;
+  return Boolean(torrent && Object.hasOwn(torrent.matches, entry.id) && goesToClient(item, torrent));
+}
+
+// True while an episode of a season item has no release that goes to the client.
+export const lacksRelease = (item: QueueTurn) => item.season !== null && item.entryIds.some((id) => {
+  const entry = db.data.queue[id];
+  return entry !== undefined && SEARCHING.includes(entry.state.kind) && !(entry.clientId && entry.transferHash) &&
+    !entry.release?.uploadPath && !hasSentRelease(item, entry);
+});
 
 // The phase of an entry, for the callers that need the operation only.
 export const phaseOfEntry = (entry: QueueEntry) => phaseOf(entry.state);
@@ -158,7 +172,7 @@ function canEnterItem(item: QueueTurn, to: QueueState, accepted = false) {
   return to.kind === 'waiting' && (from.kind === 'searching' || from.kind === 'fetching');
 }
 
-type ItemPatch = Partial<Pick<QueueTurn, 'candidate' | 'selected' | 'search' | 'nextAt' | 'clientHold' | 'emptySearches'>>;
+type ItemPatch = Partial<Pick<QueueTurn, 'candidate' | 'selected' | 'search' | 'nextAt' | 'clientHold'>>;
 
 export function createQueue(events: Events, persist: () => void, onState?: StateHook) {
   const changed = new Set<string>();
@@ -249,11 +263,6 @@ export function createQueue(events: Events, persist: () => void, onState?: State
         if (Object.keys(rest).length) from.selected[source.hash] = { ...source, matches: rest };
         else delete from.selected[source.hash];
       }
-      const empty = from.emptySearches[entry.id];
-      if (empty !== undefined) {
-        to.emptySearches[entry.id] = empty;
-        delete from.emptySearches[entry.id];
-      }
       moved.add(entry.id);
       changed.add(from).add(to);
       touch(entry);
@@ -262,6 +271,7 @@ export function createQueue(events: Events, persist: () => void, onState?: State
       if (!item.entryIds.length) delete db.data.queueItems[item.id];
       else {
         settle(item, made.has(item));
+        settleSearch(item);
         touchItem(item);
       }
     }
@@ -307,26 +317,21 @@ export function createQueue(events: Events, persist: () => void, onState?: State
     return true;
   }
 
-  function emptySearch(item: QueueTurn, roundId: string, entryIds: readonly string[], nextAt: number | null, search?: SearchState) {
-    if (getItem(item.id) !== item || item.lastEmptyRound === roundId || item.state.kind !== 'searching') return false;
-    item.lastEmptyRound = roundId;
-    if (search) item.search = search;
-    let stopped: QueueEntry | undefined;
-    for (const id of new Set(entryIds)) {
-      const entry = db.data.queue[id];
-      if (!entry || entry.season === null || itemFor(entry) !== item || !isActive(entry)) continue;
-      const count = item.emptySearches[id] = (item.emptySearches[id] ?? 0) + 1;
-      if (count >= 3) stopped ??= entry;
-    }
-    if (stopped) return transitionItem(item, { kind: 'blocked', at: 'searching', problem: { code: 'no_results', detail: stopped.id } });
-    return requeueItem(item, 'no_results', nextAt);
-  }
-
   function ensure(titleKey: string, season: number | null, number: number | null): QueueEntry {
     const id = entryId(titleKey, season, number);
     const found = db.data.queue[id];
     if (found) return found;
     return (db.data.queue[id] = newEntry(titleKey, season, number, Date.now()));
+  }
+
+  // A season item whose last missing episode left, or paused, shows the work of its other episodes.
+  function settleSearch(item: QueueTurn) {
+    if (item.season === null || !SEARCHING.includes(item.state.kind) || lacksRelease(item)) return;
+    const states = item.entryIds.flatMap((id) => db.data.queue[id]?.state ?? []);
+    const next = (['downloading', 'importing', 'fetching', 'blocked'] as const).flatMap((kind) => states.find((state) => state.kind === kind) ?? [])[0];
+    if (!next || sameState(item.state, next)) return;
+    Object.assign(item, { state: clone(next), stateSince: Date.now(), nextAt: null, clientHold: false });
+    touchItem(item);
   }
 
   function transferProgress(entry: QueueEntry, before: QueueState, next: QueueState) {
@@ -350,7 +355,8 @@ export function createQueue(events: Events, persist: () => void, onState?: State
     } else if (item.state.kind === 'paused' && before.kind === 'paused' && next.kind !== 'paused' && next.kind !== 'cancelled') {
       const { resume, problem } = item.state;
       if (resume === 'queued' && item.nextAt !== null) {
-        transitionItem(item, { kind: 'waiting', outcome: item.search?.result === 'no_results' ? 'no_results' : 'unspecified' });
+        const result = item.search?.result;
+        transitionItem(item, { kind: 'waiting', outcome: result === 'no_results' || result === 'all_rejected' ? result : 'unspecified' });
       } else {
         if (problem && resume !== 'available') transitionItem(item, { kind: 'blocked', at: resume, problem });
         else if (resume === 'available') transitionItem(item, { kind: 'available' });
@@ -368,8 +374,10 @@ export function createQueue(events: Events, persist: () => void, onState?: State
       const stillDownloading = Object.values(item.selected).some((source) => source.status === 'prepared' || source.status === 'uncertain') ||
         others.some((other) => other.state.kind === 'downloading');
       if (next.kind === 'importing' && stillDownloading) return;
-      const acquiring = ['queued', 'waiting', 'searching', 'fetching'].includes(item.state.kind);
-      const otherAcquisition = others.some((other) => ['queued', 'waiting', 'searching', 'fetching'].includes(other.state.kind));
+      const acquiring = SEARCHING.includes(item.state.kind);
+      // A season keeps the state of its search while an episode has no release.
+      if (acquiring && lacksRelease(item)) return;
+      const otherAcquisition = others.some((other) => SEARCHING.includes(other.state.kind));
       if (wasAdmitted && acquiring && otherAcquisition && !torrent) return;
       if ((accepted || next.kind === 'importing') && changeItem(item, next, true)) touchItem(item);
     } else if (item.state.kind === 'downloading' || item.state.kind === 'importing') {
@@ -377,7 +385,7 @@ export function createQueue(events: Events, persist: () => void, onState?: State
       if (active.some(({ state }) => state.kind !== 'blocked' && state.kind !== 'paused')) return;
       const blocker = active.find(({ state }) => state.kind === 'blocked');
       if (blocker?.state.kind === 'blocked') transitionItem(item, blocker.state);
-    }
+    } else if (next.kind === 'available' || next.kind === 'cancelled' || next.kind === 'paused') settleSearch(item);
   }
 
   // The only place that writes the state. Every operation below goes through it. A change writes a line in the log only
@@ -486,7 +494,6 @@ export function createQueue(events: Events, persist: () => void, onState?: State
   function startAttempt(entry: QueueEntry, reason: string) {
     delete entry.retryDownload;
     delete entry.lastIndexerSearch;
-    delete entry.emptyRoundIndexers;
     delete entry.searchDigest;
     entry.trigger = reason;
     entry.attempt++;
@@ -531,7 +538,6 @@ export function createQueue(events: Events, persist: () => void, onState?: State
       next.entryIds = item.entryIds;
       item = db.data.queueItems[item.id] = next;
     }
-    delete item.emptySearches[entry.id];
     touchItem(item);
     startAttempt(entry, reason);
     // A target that is already queued keeps its state. The record says why the attempt started.
@@ -582,7 +588,6 @@ export function createQueue(events: Events, persist: () => void, onState?: State
       manualMatch: previous || entry.release ? null : entry.manualMatch, replaceDestination: undefined,
       numbering: structuredClone(db.data.titles[entry.titleKey]?.numbering ?? null), partialPack: null, continuation: null,
     });
-    delete item.emptySearches[entry.id];
     if (item.state.kind !== 'queued') item.position = db.data.queueItemSeq++;
     updateItem(item, { candidate: null, clientHold: false, search: null, nextAt: null });
     transitionItem(item, { kind: 'queued' });
@@ -649,7 +654,6 @@ export function createQueue(events: Events, persist: () => void, onState?: State
     updateItem,
     holdClient,
     requeueItem,
-    emptySearch,
     move,
     get: (id: string) => db.data.queue[id],
   };

@@ -4,7 +4,7 @@ import { TextFile } from 'lowdb/node';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { phaseOf, type QueueState } from '@ladarr/shared/queue';
-import { migrateEmptySeason, migrateQueue, migrateStoppedSeason, migrateTurns } from '../library/downloads/queue-migrate.ts';
+import { migrateQueue, migrateSearchStop, migrateStoppedSeason, migrateTurns } from '../library/downloads/queue-migrate.ts';
 import { DEFAULT_NAMING } from '../library/naming.ts';
 import { defaultProfiles, defaultSizes, QUALITY_TABLE_VERSION, unlimitedSizes } from '../library/grab/quality.ts';
 import type { Data, Db, OneClient, Profile, QueueData, QueueEntry, Settings } from '../types.ts';
@@ -18,8 +18,10 @@ import type { SizeLimits } from '@ladarr/shared/types';
 // Version 8 keeps the episode numbering of a series, and the snapshot that each acquisition uses.
 // Version 9 keeps one copy of each fetched torrent, and leaves the history of the targets out of the file.
 // Version 10 saves one queue turn for each movie or catalog season.
+// Version 11 lets a season with a missing release wait, and sends its other releases to the client.
 const QUEUE_TURN_VERSION = 10;
-export const SCHEMA_VERSION = QUEUE_TURN_VERSION;
+const MISSING_RELEASE_VERSION = 11;
+export const SCHEMA_VERSION = MISSING_RELEASE_VERSION;
 
 export const emptyData = (): Data => ({
   schemaVersion: SCHEMA_VERSION,
@@ -212,7 +214,7 @@ export function withDefaults(data: Data): Data {
     if (!item.entryIds.length) delete next.queueItems[id];
     else {
       migrateStoppedSeason(next, item);
-      migrateEmptySeason(next, item);
+      if ((data.schemaVersion ?? 0) < MISSING_RELEASE_VERSION) migrateSearchStop(next, item);
     }
   }
   // A copy that no target waits for is of no use.

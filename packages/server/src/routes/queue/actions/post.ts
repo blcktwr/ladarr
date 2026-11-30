@@ -31,7 +31,8 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
     if (canRetry(entry.state)) return true;
     if ((!group && entry.season !== null) || !['queued', 'searching', 'waiting', 'fetching', 'waiting_slot'].includes(entry.state.kind)) return false;
     const item = queue.itemFor(entry);
-    return Boolean(item && item.entryIds.includes(entry.id) && canRetry(item.state));
+    // A retry of a season keeps the releases that go to the client.
+    return Boolean(item && item.entryIds.includes(entry.id) && !item.selected[entry.transferHash ?? '']?.send && canRetry(item.state));
   }
 
   // The torrent is one that a target of ladarr sent to the client.
@@ -301,7 +302,7 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
       for (const [item, { hashes, entryIds }] of recheck) {
         const revision = normalizeNumbering(db.data.titles[item.titleKey]?.numbering).revision;
         const selected = Object.fromEntries(Object.entries(item.selected).map(([hash, source]) =>
-          [hash, source.status === 'prepared' && (hashes.has(hash) || source.numberingRevision !== revision) ? { ...source, status: 'verify' as const } : source]));
+          [hash, source.status === 'prepared' && (hashes.has(hash) || source.numberingRevision !== revision) ? { ...source, status: 'verify' as const, send: undefined } : source]));
         queue.updateItem(item, { selected });
         resumePreparedMapping(queue, finder, item, entryIds, 'numbering applied by the user');
       }

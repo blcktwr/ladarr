@@ -4,7 +4,7 @@ import { JobError } from '../../core/jobs.ts';
 import { bannedKey } from '../../helpers/banned.ts';
 import { inspectCoverage } from '../coverage.ts';
 import { ClientError } from '../downloads/qbittorrent.ts';
-import { forgetSource, getItem, isActive, phaseOfEntry } from '../downloads/queue.ts';
+import { forgetSource, getItem, isActive, lacksRelease, phaseOfEntry } from '../downloads/queue.ts';
 import * as steps from '../downloads/steps.ts';
 import { hasFreeSlot } from '../downloads/slots.ts';
 import { findUpload, uploadHash, uploadInUse, uploadOwner } from '../downloads/upload.ts';
@@ -99,6 +99,7 @@ export function readySelection(item: QueueTurn) {
 
 export function canSubmit(item: QueueTurn, torrent: QueueTorrent, ready?: boolean) {
   if (!currentSelection(item, torrent)) return false;
+  if (torrent.send) return item.state.kind !== 'paused';
   if (torrent.sendMapped) return ['blocked', 'fetching', 'downloading', 'importing'].includes(item.state.kind);
   return (ready ?? readySelection(item)) || canReconcileMovie(item, torrent);
 }
@@ -203,7 +204,7 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
       db.data.sentTorrents[hash] ??= Date.now();
       for (const entry of entries) entry.release ??= { ...torrent.release, infoHash: hash };
       adopt(entries, connection, found, false);
-      if (item.state.kind === 'fetching' && Object.values(item.selected).some((source) => source.status !== 'accepted')) {
+      if (item.state.kind === 'fetching' && !lacksRelease(item) && Object.values(item.selected).some((source) => source.status !== 'accepted')) {
         queue.transitionItem(item, { kind: 'downloading' });
       }
       await save();

@@ -605,7 +605,6 @@ describe('library API', () => {
     const hash = '1'.repeat(40);
     const keptFile = 'Breaking.Bad.S01E03.mkv';
     queue.updateItem(turn, {
-      emptySearches: { [discarded.id]: 1, [sibling.id]: 2 },
       selected: { [hash]: {
         hash,
         release: {
@@ -633,7 +632,6 @@ describe('library API', () => {
       expect(app.db.data.queue[sibling.id]).toBeDefined();
       const kept = app.db.data.queueItems[turn.id]!;
       expect(kept.entryIds).toEqual([sibling.id]);
-      expect(kept.emptySearches).toEqual({ [sibling.id]: 2 });
       expect(kept.selected[hash]?.matches).toEqual({ [sibling.id]: keptFile });
     } finally {
       delete app.db.data.queue[discarded.id];

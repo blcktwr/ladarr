@@ -13,13 +13,13 @@ export function queueGrabHandler({ queue, finder, enqueue }: GrabberDeps): Handl
         return item ? [item] : [];
       }));
       for (const item of items) {
-        if (readySelection(item)) {
-          enqueueSelection(item, enqueue);
-          continue;
-        }
-        if (item.state.kind !== 'fetching') continue;
+        enqueueSelection(item, enqueue);
+        if (readySelection(item) || item.state.kind !== 'fetching') continue;
+        // A release that goes to the client needs no new search.
+        const entryIds = item.entryIds.filter((id) => !item.selected[queue.get(id)?.transferHash ?? '']?.send);
+        if (!entryIds.length) continue;
         const releases = new Map<string, ReleaseRef>();
-        for (const id of item.entryIds) {
+        for (const id of entryIds) {
           const entry = queue.get(id);
           const ref = entry?.release;
           if (entry?.state.kind === 'fetching' && ref && !ref.uploadPath) releases.set(`${ref.indexerId}:${ref.guid}`, ref);
@@ -28,7 +28,7 @@ export function queueGrabHandler({ queue, finder, enqueue }: GrabberDeps): Handl
         finder.enqueueSearch({
           titleKey: item.titleKey,
           season: item.season,
-          entryIds: item.entryIds,
+          entryIds,
           manual: refs.some((ref) => ref.manual),
           forced: refs.some((ref) => ref.manual),
           supplied: refs.map((ref) => ({ ...ref, publishedAt: null, peers: null, categories: [] })),

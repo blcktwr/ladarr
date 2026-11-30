@@ -17,7 +17,9 @@ export function runningDownloads(clients: Clients, clientId: string, own: Readon
     for (const torrent of Object.values(item.selected)) {
       if (torrent.status !== 'uncertain' || torrent.clientId !== clientId) continue;
       const ids = Object.keys(torrent.matches);
-      if (!active && !(item.state.kind === 'blocked' && torrent.sendMapped && ids.some((id) => db.data.queue[id]?.state.kind === 'fetching'))) continue;
+      // A send of a season goes on in each state of its item, as long as a target of it is not finished.
+      const sending = torrent.send && ids.some((id) => db.data.queue[id] && isActive(db.data.queue[id]!));
+      if (!active && !sending && !(item.state.kind === 'blocked' && torrent.sendMapped && ids.some((id) => db.data.queue[id]?.state.kind === 'fetching'))) continue;
       if (!ids.some((id) => own.has(id))) hashes.add(torrent.hash);
     }
   }

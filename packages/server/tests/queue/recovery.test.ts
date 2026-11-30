@@ -106,26 +106,6 @@ describe('persisted queue recovery', () => {
     expect(jobs.filter(({ payload }) => (payload as { otherSeasons?: boolean }).otherSeasons)).toHaveLength(1);
   });
 
-  it('does not charge a completed empty round again if the worker replays it after reload', async () => {
-    const { pipeline } = await start();
-    const series = partiallyAvailableSeason(pipeline);
-    pipeline.finder.requestSearch(series.key, { season: 1 });
-    const id = 'tv:1:1x2';
-    const item = () => itemFor(pipeline.queue.get(id)!)!;
-    const due = NOW + 60 * 60_000;
-    expect(pipeline.queue.transitionItem(item(), { kind: 'searching' })).toBe(true);
-    expect(pipeline.queue.emptySearch(item(), 'first', [id], due)).toBe(true);
-    await reload(pipeline);
-
-    expect(item()).toMatchObject({ state: { kind: 'waiting', outcome: 'no_results' }, nextAt: due, emptySearches: { [id]: 1 } });
-    vi.setSystemTime(due);
-    expect(pipeline.queue.transitionItem(item(), { kind: 'searching' })).toBe(true);
-    expect(pipeline.queue.emptySearch(item(), 'first', [id], due + 60 * 60_000)).toBe(false);
-    expect(item().emptySearches[id]).toBe(1);
-    expect(pipeline.queue.emptySearch(item(), 'second', [id], due + 60 * 60_000)).toBe(true);
-    expect(item()).toMatchObject({ state: { kind: 'waiting', outcome: 'no_results' }, emptySearches: { [id]: 2 } });
-  });
-
   it('reconciles a real add after the client accepts it but its reply never reaches the worker', async () => {
     const name = 'Movie.Name.2019.1080p.BluRay-GRP';
     const hash = hashOf(name);
@@ -209,7 +189,7 @@ describe('persisted queue recovery', () => {
     expect(pipeline.tracker.state.downloads).toEqual([firstName, secondName]);
   });
 
-  it('keeps the missing episode delay across reload and stops after the third completed empty round', async () => {
+  it('keeps the missing episode delay across reload and searches on after the third empty round', async () => {
     const { pipeline, app } = await start();
     const series = partiallyAvailableSeason(pipeline);
     pipeline.finder.requestSearch(series.key, { season: 1, number: 2 });
@@ -249,18 +229,15 @@ describe('persisted queue recovery', () => {
     vi.setSystemTime(third);
     pipeline.finder.sweep();
     await vi.waitFor(() => expect(episodeQueries()).toHaveLength(3));
-    await pipeline.worker.drain();
-    expect.soft((await detail()).group).toMatchObject({ status: 'stuck', tabs: ['stuck'] });
-    expect.soft((await app.get('/queue?stage=stuck')).body.items).toContainEqual(expect.objectContaining({ titleKey: series.key, season: 1 }));
-    expect.soft((await app.get('/queue?stage=searching')).body.items).not.toContainEqual(expect.objectContaining({ titleKey: series.key }));
-    expect.soft((await app.get('/queue?stage=queued')).body.items).not.toContainEqual(expect.objectContaining({ titleKey: series.key }));
+    const fourth = await waitForDelay(third);
+    expect((await detail()).group).toMatchObject({ status: 'not_found', tabs: ['queued'] });
+    expect((await app.get('/queue?stage=stuck')).body.items).toEqual([]);
+    expect((await app.get('/queue?stage=queued')).body.items).toContainEqual(expect.objectContaining({ titleKey: series.key, season: 1 }));
 
-    vi.setSystemTime(third + (third - second) + 1);
+    vi.setSystemTime(fourth);
     pipeline.finder.sweep();
-    pipeline.worker.resume();
-    await vi.waitFor(() => expect(pipeline.tracker.state.searches.filter((url) => url.searchParams.get('t') === 'movie')).toHaveLength(2));
-    await pipeline.worker.drain();
-    expect.soft(episodeQueries()).toHaveLength(3);
+    await vi.waitFor(() => expect(episodeQueries()).toHaveLength(4));
+    await waitForDelay(fourth);
     expect(adds(pipeline)).toEqual([]);
   });
 
@@ -272,12 +249,17 @@ describe('persisted queue recovery', () => {
     const turn = pipeline.queue.findItem(series.key, 2)!;
     const problem = { code: 'no_results', detail: entries[0]!.id };
     turn.state = { kind: 'blocked', at: 'searching', problem };
-    for (const entry of entries) {
-      turn.emptySearches[entry.id] = 3;
-      entry.state = turn.state;
-    }
+    for (const entry of entries) entry.state = turn.state;
+    // The counters that version 10 saved.
+    Object.assign(turn, { emptySearches: Object.fromEntries(entries.map(({ id }) => [id, 3])), lastEmptyRound: 'third' });
+    Object.assign(entries[0]!, { emptyRoundIndexers: [1] });
+    pipeline.db.data.schemaVersion = 10;
     pipeline.db.data.jobs = {};
     await reload(pipeline);
+
+    expect(pipeline.queue.findItem(series.key, 2)).not.toHaveProperty('emptySearches');
+    expect(pipeline.queue.findItem(series.key, 2)).not.toHaveProperty('lastEmptyRound');
+    expect(pipeline.queue.get(entries[0]!.id)).not.toHaveProperty('emptyRoundIndexers');
 
     const detail = async () => (await app.get(`/queue/groups/${series.key}?season=2`)).body.group;
     expect(await detail()).toMatchObject({ status: 'not_found', counts: { not_found: 2 } });
@@ -332,6 +314,7 @@ describe('persisted queue recovery', () => {
     for (const entry of rest) entry.state = structuredClone(state);
     turn.search = { at: NOW - 1_000, indexers: [], candidates: 1, accepted: sources.length, result: 'all_rejected', topRejections: [], nextAt: null, rejected: [] };
     pipeline.db.data.jobs = {};
+    pipeline.db.data.schemaVersion = 10;
     return { series, turn, saved, rest };
   }
 
@@ -344,7 +327,7 @@ describe('persisted queue recovery', () => {
     stop('pack_partial', 'queued'),
     stop('all_rejected', 'searching'),
     stop('no_results', 'searching'),
-  ])('releases the automatic sources of a season saved as blocked with $problem.code at $at', async (state) => {
+  ])('releases the automatic sources of a season saved as blocked with $problem.code at $at, and lets it wait', async (state) => {
     const { pipeline, app } = await start();
     const { series, turn, saved, rest } = savedSeason(pipeline, 1, state, [
       automatic,
@@ -356,20 +339,24 @@ describe('persisted queue recovery', () => {
       { status: 'uncertain', state: { kind: 'sending' }, client: true },
       { status: 'accepted', state: { kind: 'downloading' }, client: true },
     ]);
-    if (state.problem.code === 'no_results') turn.emptySearches = { [rest[0]!.id]: 3 };
+    if (state.problem.code === 'no_results') Object.assign(turn, { emptySearches: { [rest[0]!.id]: 3 } });
     await reload(pipeline);
 
     const loaded = pipeline.queue.findItem(series.key, 1)!;
     const released = saved.slice(0, 2);
     const kept = saved.slice(2);
-    expect(loaded.state).toEqual(state);
+    expect(loaded.state.kind).toBe('waiting');
+    expect(loaded.nextAt ?? 0).toBeLessThanOrEqual(Date.now());
     expect(Object.keys(loaded.selected).sort()).toEqual(kept.map(({ hash }) => hash).sort());
     for (const { id } of [...released.map(({ entry }) => entry), ...rest]) {
       expect(pipeline.queue.get(id)).toMatchObject({ release: null, transferHash: null });
-      expect(pipeline.queue.get(id)!.state).toEqual(state);
+      expect(pipeline.queue.get(id)!.state.kind).toBe('waiting');
     }
     for (const { entry, hash, release, status } of kept) {
       if (status !== 'verify') expect(pipeline.queue.get(entry.id)).toMatchObject({ transferHash: hash, release: { title: release.title } });
+      // The releases that wait for the client go to it.
+      if (status === 'prepared' || status === 'uncertain') expect(loaded.selected[hash]).toMatchObject({ status, send: true });
+      if (status === 'verify') expect(loaded.selected[hash]).not.toHaveProperty('send');
     }
     for (const { entry } of kept.slice(-2)) expect(pipeline.queue.get(entry.id)!.state).toEqual(entry.state);
     expect(loaded.search!.rejected.map(({ title }) => title).sort()).toEqual(released.map(({ release }) => release.title).sort());
@@ -377,8 +364,12 @@ describe('persisted queue recovery', () => {
     for (const { hash } of released) expect(pipeline.db.data.torrents[hash]).toBeUndefined();
     for (const { hash } of kept.slice(0, -1)) expect(pipeline.db.data.torrents[hash]).toBeDefined();
     const { group } = (await app.get(`/queue/groups/${series.key}?season=1`)).body;
-    expect(group.rejected).toHaveLength(2);
-    expect(group.rejected.every(({ release }: { release: { selectable: boolean } }) => release.selectable)).toBe(true);
+    // A season that stopped on its releases shows them. One that found nothing shows Not found.
+    if (state.problem.code !== 'no_results') {
+      expect(group.status).toBe('no_match');
+      expect(group.rejected).toHaveLength(2);
+      expect(group.rejected.every(({ release }: { release: { selectable: boolean } }) => release.selectable)).toBe(true);
+    }
     expect(pipeline.tracker.state.searches).toEqual([]);
     expect(adds(pipeline)).toEqual([]);
   });
@@ -394,16 +385,18 @@ describe('persisted queue recovery', () => {
       [release.title, { [entry.id]: `${release.title}/Show.Name.S01E0${entry.number}.mkv` }])));
   });
 
-  it('keeps a converted season stuck when it holds no other source and no file', async () => {
+  it('lets a converted season wait when it holds no other source and no file', async () => {
     const { pipeline } = await start();
     const state = stop('no_results', 'searching');
     const { series, turn, rest } = savedSeason(pipeline, 1, state, [automatic]);
-    turn.emptySearches = { [rest[0]!.id]: 3 };
+    Object.assign(turn, { emptySearches: { [rest[0]!.id]: 3 } });
     // The reload reads the file twice, and the second read finds the season without a source.
     await reload(pipeline);
 
-    expect(pipeline.queue.findItem(series.key, 1)).toMatchObject({ state, selected: {}, emptySearches: { [rest[0]!.id]: 3 } });
-    for (const id of pipeline.queue.findItem(series.key, 1)!.entryIds) expect(pipeline.queue.get(id)!.state).toEqual(state);
+    const loaded = pipeline.queue.findItem(series.key, 1)!;
+    expect(loaded).toMatchObject({ state: { kind: 'waiting' }, selected: {} });
+    expect(loaded).not.toHaveProperty('emptySearches');
+    for (const id of loaded.entryIds) expect(pipeline.queue.get(id)!.state.kind).toBe('waiting');
   });
 
   it('keeps the stored copy of a released torrent that another season uses', async () => {
@@ -437,6 +430,103 @@ describe('persisted queue recovery', () => {
     expect(pipeline.queue.findItem(series.key, 1)).toMatchObject({ state, selected: { [hash]: { status: 'prepared' } }, search: { rejected: [] } });
     expect(pipeline.queue.get(entry.id)).toMatchObject({ transferHash: hash, state: fetching });
     expect(pipeline.db.data.torrents[hash]).toBeDefined();
+    // The release that waits for the client of a season that waits goes to it.
+    if (state.kind === 'waiting') expect(pipeline.queue.findItem(series.key, 1)!.selected[hash]).toMatchObject({ send: true });
+  });
+
+  // Each episode query answers with a release of that episode.
+  const offerSingles = (pipeline: Pipeline) => {
+    pipeline.tracker.state.answer = (url) => {
+      const ep = url.searchParams.get('ep');
+      return ep === null ? [] : [{ title: `Show.Name.S01E0${ep}.1080p.WEB-DL-GRP`, size: 60 * 45 * MIB, files: [`Show.Name.S01E0${ep}.mkv`] }];
+    };
+  };
+  const run = (pipeline: Pipeline) => {
+    pipeline.db.data.queuePaused = false;
+    pipeline.finder.sweep();
+    pipeline.worker.resume();
+  };
+
+  it('searches a season that an older version stopped as soon as it starts, also its new episodes', async () => {
+    const { pipeline, app } = await start();
+    const series = title({ rootId: 'tv', episodes: [episode(1, 1), episode(1, 2)] });
+    pipeline.db.data.titles[series.key] = series;
+    const entries = pipeline.finder.requestSearch(series.key, { season: 1 });
+    const turn = pipeline.queue.findItem(series.key, 1)!;
+    turn.state = { kind: 'blocked', at: 'searching', problem: { code: 'all_rejected' } };
+    for (const entry of entries) entry.state = structuredClone(turn.state);
+    pipeline.db.data.jobs = {};
+    // An episode that aired later joined the stopped season, and got no search.
+    series.episodes.push(episode(1, 3));
+    pipeline.queue.request(pipeline.queue.ensure(series.key, 1, 3), 'episode aired');
+    pipeline.db.data.schemaVersion = 10;
+    await reload(pipeline);
+    offerSingles(pipeline);
+    run(pipeline);
+
+    const detail = async () => (await app.get(`/queue/groups/${series.key}?season=1`)).body.group;
+    await vi.waitFor(async () => expect(await detail()).toMatchObject({ status: 'downloading', counts: { downloading: 3 } }));
+    expect(adds(pipeline)).toHaveLength(3);
+  });
+
+  it('sends the release that an older version kept for a season that waits, once', async () => {
+    const { pipeline } = await start();
+    const waiting = { kind: 'waiting' as const, outcome: 'no_results' as const };
+    const { series, saved } = savedSeason(pipeline, 1, waiting, [automatic]);
+    const [{ entry, hash }] = saved as [(typeof saved)[number]];
+    await reload(pipeline);
+    run(pipeline);
+
+    await vi.waitFor(() => expect(pipeline.queue.get(entry.id)!.state.kind).toBe('downloading'));
+    await reload(pipeline);
+    run(pipeline);
+    vi.setSystemTime(NOW + 1);
+    await vi.waitFor(() => expect(pipeline.worker.heartbeat).toBeGreaterThan(NOW));
+    await pipeline.worker.drain();
+    expect(adds(pipeline)).toHaveLength(1);
+    expect(pipeline.qbit.receivedTorrents.map(infoHashOf)).toEqual([hash]);
+    expect(pipeline.queue.findItem(series.key, 1)!.state.kind).toBe('waiting');
+  });
+
+  it('resumes a paused season of an older version with a search, not with its old problem', async () => {
+    const { pipeline, app } = await start();
+    const series = title({ rootId: 'tv', episodes: [episode(1, 1), episode(1, 2)] });
+    pipeline.db.data.titles[series.key] = series;
+    const entries = pipeline.finder.requestSearch(series.key, { season: 1 });
+    const turn = pipeline.queue.findItem(series.key, 1)!;
+    const problem = { code: 'pack_partial' };
+    turn.state = { kind: 'paused', resume: 'searching', problem };
+    for (const entry of entries) entry.state = { kind: 'paused', resume: 'searching', problem: { ...problem } };
+    pipeline.db.data.jobs = {};
+    pipeline.db.data.schemaVersion = 10;
+    await reload(pipeline);
+
+    const detail = async () => (await app.get(`/queue/groups/${series.key}?season=1`)).body.group;
+    expect(await detail()).toMatchObject({ status: 'paused', problem: null });
+    offerSingles(pipeline);
+    run(pipeline);
+    // A paused season gets no search.
+    expect(pipeline.tracker.state.searches).toEqual([]);
+
+    expect((await app.post('/queue/actions', { action: 'resume', group: { titleKey: series.key, season: 1 } })).status).toBe(200);
+    await vi.waitFor(async () => expect(await detail()).toMatchObject({ status: 'downloading', counts: { downloading: 2 } }));
+  });
+
+  it('keeps a season that stops after the update stuck at the next start', async () => {
+    const { pipeline } = await start();
+    const { series } = savedSeason(pipeline, 1, stop('all_rejected', 'searching'), []);
+    await reload(pipeline);
+    const turn = pipeline.queue.findItem(series.key, 1)!;
+    expect(turn.state.kind).toBe('waiting');
+
+    // A search of other seasons of the releases stops the season again.
+    const state = stop('all_rejected', 'searching');
+    turn.state = state;
+    for (const id of turn.entryIds) pipeline.queue.get(id)!.state = structuredClone(state);
+    await reload(pipeline);
+
+    expect(pipeline.queue.findItem(series.key, 1)!.state).toEqual(state);
+    for (const id of turn.entryIds) expect(pipeline.queue.get(id)!.state).toEqual(state);
   });
 
   it('migrates a missing-client block to a configuration wait and resumes the saved source once', async () => {
@@ -614,7 +704,7 @@ describe('persisted queue recovery', () => {
     const secondSeason = await detail(2);
     expect(secondSeason.group.status).toBe('not_found');
     expect(secondSeason.group.nextAt).toBe(due);
-    expect(itemFor(pipeline.queue.get(secondSeason.items[0].id)!)?.emptySearches).toEqual({});
+    expect(itemFor(pipeline.queue.get(secondSeason.items[0].id)!)).not.toHaveProperty('emptySearches');
     expect((await detail(3)).items[0].status).toBe('paused');
     expect((await detail(4)).items[0].status).toBe('cancelled');
     expect((await detail(5)).group).toMatchObject({ status: 'stuck', problem: { code: 'disk_full' } });

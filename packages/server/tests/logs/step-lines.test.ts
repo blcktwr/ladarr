@@ -277,7 +277,6 @@ describe('import completed', () => {
 describe('blocked', () => {
   const BLOCKS = [
     ['all_rejected', 'ladarr accepted no release', 'Select a release, or try again.'],
-    ['no_results', '3 searches found no release', 'Try again.'],
     ['no_indexers', 'no indexer is available', 'Add an indexer, then try again.'],
     ['pack_partial', 'the pack does not hold every episode', 'Search other seasons, or select a release.'],
     ['numbering_required', 'the release numbers these episodes in a different way', 'Save the episode map.'],

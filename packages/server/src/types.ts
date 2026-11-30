@@ -557,6 +557,8 @@ export type QueueTorrent = {
   manualMatches?: Record<string, EpisodeRef[]>;
   // The user selected these files for download even if other episodes still need a source.
   sendMapped?: true;
+  // A search of a season ended with this release, so it goes to the client also while an episode has no release.
+  send?: true;
   clientId: string | null;
   status: 'verify' | 'prepared' | 'uncertain' | 'accepted';
   addTag?: string;
@@ -574,8 +576,6 @@ export type QueueTurn = {
   revision: number;
   nextAt: number | null;
   clientHold: boolean;
-  emptySearches: Record<string, number>;
-  lastEmptyRound: string | null;
   candidate: ReleaseRef | null;
   selected: Record<string, QueueTorrent>;
   search: SearchState | null;
@@ -612,7 +612,6 @@ export type QueueEntry = {
   // The result of the last search round that kept the target waiting.
   searchDigest?: string;
   lastIndexerSearch?: Record<number, number>;
-  emptyRoundIndexers?: number[];
   release: ReleaseRef | null;
   transferHash: string | null;
   retryDownload?: { hash: string; clientId: string | null; match: QueueEntry['manualMatch']; upload?: ReleaseRef; absent?: boolean } | null;

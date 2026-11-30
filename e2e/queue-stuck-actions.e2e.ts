@@ -1159,7 +1159,7 @@ test('keeps a saved mapping and omits a rejected torrent with no assigned file',
 
 for (const at of ['queued', 'searching', 'fetching'] as const) {
   test(`maps only rejected releases for a season stopped at ${at}, also when it has none`, async ({ page }) => {
-    const stopped = blocked('tv:3', 2, 3, at, 'pack_partial');
+    const stopped = blocked('tv:3', 2, 3, at, 'numbering_required');
     completeTorrent('Two.Seasons.S02.1080p.WEB-DL-GRP', { 'Two.Seasons.S02E03.mkv': 'third' }, '');
     data.queuePaused = true;
     await start([stopped]);

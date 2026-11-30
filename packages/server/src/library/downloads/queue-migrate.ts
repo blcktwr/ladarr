@@ -1,6 +1,6 @@
 import { isActiveState, itemId, phaseOf, type Phase, type QueueState, type SearchOutcome, type WorkPhase } from '@ladarr/shared/queue';
 import type { Data, ImportJournal, Job, LegacyEntry, QueueEntry, QueueTorrent, QueueTurn, SearchPayload, StoredEvent } from '../../types.ts';
-import { newTurn, seasonHasCoverage } from './queue.ts';
+import { newTurn } from './queue.ts';
 import { detach } from '../grab/detach.ts';
 
 const WORK: readonly Phase[] = ['queued', 'searching', 'fetching', 'waiting_slot', 'sending', 'downloading', 'importing'];
@@ -94,12 +94,6 @@ export function migrateQueue(queue: Record<string, QueueEntry>) {
   for (const entry of Object.values(queue)) migrateEntry(entry as LegacyEntry);
 }
 
-function withoutEmptySearchBlock(state: QueueState): QueueState {
-  if (state.kind === 'blocked' && state.at === 'searching' && state.problem.code === 'no_results') return { kind: 'waiting', outcome: 'no_results' };
-  if (state.kind === 'paused' && state.resume === 'searching' && state.problem?.code === 'no_results') return { kind: 'paused', resume: 'queued', problem: null };
-  return state;
-}
-
 // An older version stopped a season and kept the releases that it chose for a part of the episodes.
 export function migrateStoppedSeason(data: Data, item: QueueTurn) {
   const { state, search } = item;
@@ -117,25 +111,40 @@ export function migrateStoppedSeason(data: Data, item: QueueTurn) {
   }
 }
 
-export function migrateEmptySeason(data: Data, item: QueueTurn) {
-  // A stopped season whose found releases went to the rejected list had coverage when it stopped.
-  if (item.season === null || !Object.keys(item.emptySearches).length || seasonHasCoverage(data, item) ||
-    item.search?.rejected.some(({ manifestProblem }) => manifestProblem === 'pack_partial')) return;
-  item.emptySearches = {};
-  item.lastEmptyRound = null;
-  const now = Date.now();
-  const state = withoutEmptySearchBlock(item.state);
-  if (state !== item.state) {
-    item.state = state;
-    item.stateSince = item.nextAt = now;
-    if (item.search) item.search.nextAt = now;
-    item.revision = ++data.queueRev;
+// The state that a stop of a search means now: the target waits for its next search. A paused target loses the
+// problem only. Undefined for every other state.
+function withoutSearchStop(state: QueueState): QueueState | undefined {
+  if (state.kind !== 'blocked' && state.kind !== 'paused') return;
+  const phase = state.kind === 'blocked' ? state.at : state.resume;
+  const code = state.problem?.code;
+  if (!['queued', 'searching', 'fetching'].includes(phase) || !code || !['no_results', 'all_rejected', 'pack_partial'].includes(code)) return;
+  return state.kind === 'paused' ? { kind: 'paused', resume: 'queued', problem: null }
+    : { kind: 'waiting', outcome: code === 'no_results' ? 'no_results' : 'all_rejected' };
+}
+
+// An older version stopped a season for a missing release, after three empty searches or at once. The season now waits,
+// and the releases that it holds go to the client. A season that another cause stopped keeps them.
+export function migrateSearchStop(data: Data, item: QueueTurn) {
+  const old = item as QueueTurn & { emptySearches?: unknown; lastEmptyRound?: unknown };
+  delete old.emptySearches;
+  delete old.lastEmptyRound;
+  for (const id of item.entryIds) delete (data.queue[id] as QueueEntry & { emptyRoundIndexers?: unknown }).emptyRoundIndexers;
+  if (item.season === null) return;
+  const state = withoutSearchStop(item.state);
+  const next = state ?? item.state;
+  if (next.kind !== 'blocked' && !(next.kind === 'paused' && next.problem)) {
+    for (const torrent of Object.values(item.selected)) if (torrent.status === 'prepared' || torrent.status === 'uncertain') torrent.send = true;
   }
+  if (!state) return;
+  const now = Date.now();
+  item.state = state;
+  item.stateSince = item.nextAt = now;
+  if (item.search) item.search.nextAt = now;
+  item.revision = ++data.queueRev;
   for (const id of item.entryIds) {
     const entry = data.queue[id]!;
-    delete entry.emptyRoundIndexers;
-    const state = withoutEmptySearchBlock(entry.state);
-    if (state === entry.state) continue;
+    const state = withoutSearchStop(entry.state);
+    if (!state) continue;
     entry.state = state;
     entry.stateSince = entry.phaseSince = now;
     if (entry.search) entry.search.nextAt = now;

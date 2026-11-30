@@ -137,7 +137,7 @@ describe('the acquisition of a mapped episode', () => {
     };
     const [entry] = pipe.finder.requestSearch(item.key, { season: 1, number: 13 });
     expect(entry).toBeDefined();
-    await expect.poll(() => pipe!.queue.findItem(item.key, 1)?.state).toMatchObject({ kind: 'blocked', problem: { code: 'all_rejected' } });
+    await expect.poll(() => pipe!.queue.findItem(item.key, 1)?.state).toEqual({ kind: 'waiting', outcome: 'all_rejected' });
     expect(pipe.acquisition.filter((event) => event.type === 'add')).toEqual([]);
 
     const earlier = entryOf({ id: `${item.key}:1x12`, titleKey: item.key, season: 1, number: 12, stage: 'available' });

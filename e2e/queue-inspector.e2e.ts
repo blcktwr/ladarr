@@ -121,20 +121,21 @@ test('shows each prepared torrent while the only download slot is full', async (
 
 test('lists the torrents of a season in the order of the server, and opens one release at a time', async ({ page }) => {
   await configure(stack);
-  // A search takes no release without a quality, so the season stops, and the test maps all three releases by hand.
+  // The files of the fourth release name no episode, so the season stops, and the test maps the other three by hand.
   const bare = { title: 'Show.Name.S01E01-GRP', size: 60 * 45 * MIB, files: ['Show.Name.S01E01.mkv'] };
   const web = { title: 'Show.Name.S01E02.1080p.WEB-DL-GRP', size: 120 * 45 * MIB, files: ['Show.Name.S01E02.mkv'], comment: 'The comment of the second episode' };
   const disc = { title: 'Show.Name.S01E03.1080p.BluRay-GRP', size: 80 * 45 * MIB, files: ['Show.Name.S01E03.mkv'] };
   const releases = [bare, web, disc];
+  const opaque = { title: 'Show.Name.S01.1080p.WEB-DL-OPAQUE', size: 3 * 60 * 45 * MIB, files: ['part-alpha.mkv'] };
   stack.tracker.state.items = releases;
   stack.tracker.state.answer = (url) => {
     if (url.searchParams.get('season') !== '1') return [];
     const number = url.searchParams.get('ep');
-    return number === null ? releases : [releases[Number(number) - 1]!];
+    return number === null ? [...releases, opaque] : [releases[Number(number) - 1]!];
   };
   expect((await stack.call('POST', '/library', { mediaType: 'tv', tmdbId: 1, add: 'all' })).status).toBe(201);
   const group = async (): Promise<QueueGroupPage['group'] | undefined> => (await stack.call('GET', '/queue/groups/tv:1?season=1')).body.group;
-  await expect.poll(async () => { const found = await group(); return [found?.status, found?.rejected.length]; }, { timeout: 60_000 }).toEqual(['stuck', 3]);
+  await expect.poll(async () => { const found = await group(); return [found?.status, found?.rejected.length]; }, { timeout: 60_000 }).toEqual(['stuck', 4]);
   const { rejected } = (await group())!;
   // The server keeps the order of the mapping. It is not the order of the episodes, the names, or the sizes.
   const mapped = [web, bare, disc];
