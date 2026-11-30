@@ -11,5 +11,5 @@ export function WithSettings({ children }: { children: (data: SettingsResponse, 
   if (error && !data) return <LoadFailed onRetry={reload} />;
   if (loading && !data) return <Spinner label={t('Loading')} />;
   // A banned language changes no card, so it does not clear what a person typed in one.
-  return <Fragment key={JSON.stringify({ ...data!.settings, bannedLanguages: undefined })}>{children(data!, reload)}</Fragment>;
+  return <Fragment key={JSON.stringify({ ...data!.settings, bannedLanguages: undefined, languageCountries: undefined })}>{children(data!, reload)}</Fragment>;
 }

@@ -347,6 +347,7 @@ export type SettingsData = {
   naming: { movie: string; episode: string };
   cache: Record<CacheKind, boolean>;
   bannedLanguages: string[];
+  languageCountries: string[];
 };
 
 export type SettingsResponse = {

@@ -39,6 +39,8 @@ export type Settings = {
   cache: Record<CacheKind, boolean>;
   // The ISO 639-1 codes of the original languages whose movies and series are hidden.
   bannedLanguages: string[];
+  // The countries that group the banned languages in Settings. The filters read only bannedLanguages.
+  languageCountries: string[];
 };
 // One title from a Sonarr or Radarr import. The ledger keeps the result, so a second import skips what is done.
 export type LedgerEntry = {

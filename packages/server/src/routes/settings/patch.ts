@@ -1,6 +1,8 @@
 import { db } from '../../core/db.ts';
+import { COUNTRIES } from '@ladarr/shared/countries';
 import type { SettingsSaved } from '@ladarr/shared/types';
 import type { RequestHandler } from 'express';
+import { isBanned } from '../../helpers/banned.ts';
 import { templateProblem } from '../../library/naming.ts';
 import type { Db, Settings } from '../../types.ts';
 
@@ -39,6 +41,8 @@ function parseChanges(body: unknown): Partial<Settings> | { invalid: string } {
       changes.cache = { ...db.data.settings.cache, ...(value as Partial<Settings['cache']>) };
     } else if (key === 'bannedLanguages' && Array.isArray(value) && value.every((code) => typeof code === 'string' && /^[a-z]{2}$/.test(code))) {
       changes.bannedLanguages = value;
+    } else if (key === 'languageCountries' && Array.isArray(value) && value.every((code) => typeof code === 'string' && Object.hasOwn(COUNTRIES, code))) {
+      changes.languageCountries = value;
     } else if (key === 'defaultRoots' && isObject(value)) {
       const roots = { ...db.data.settings.defaultRoots };
       for (const type of ['movie', 'tv'] as const) {
@@ -59,6 +63,8 @@ export function settingsPatch(): RequestHandler {
     const changes = parseChanges(req.body);
     if ('invalid' in changes) return void res.status(400).json({ error: 'invalid_setting', field: changes.invalid });
     Object.assign(db.data.settings, changes);
+    // A country with no banned language leaves the list.
+    db.data.settings.languageCountries = db.data.settings.languageCountries.filter((country) => COUNTRIES[country]?.some(isBanned));
     await db.write();
     res.json({ settings: db.data.settings } satisfies SettingsSaved);
   };

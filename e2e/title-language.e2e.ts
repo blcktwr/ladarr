@@ -250,7 +250,7 @@ test('shows an alert and keeps the badge when the save does not complete', async
 
 test('shows in Settings the list that the page of a title changes', async ({ page }) => {
   const card = page.getByRole('region', { name: 'Banned languages', exact: true });
-  const row = (name: string) => card.getByRole('listitem').filter({ hasText: name });
+  const row = (name: string) => card.getByRole('table', { name: 'Banned languages', exact: true }).getByRole('row').filter({ hasText: name });
   // The links of the app open Settings and come back with no new load, so the app keeps the list that it read.
   const openSettings = async () => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();

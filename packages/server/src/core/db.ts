@@ -41,6 +41,7 @@ export const emptyData = (): Data => ({
     naming: { ...DEFAULT_NAMING },
     cache: { images: true, data: true },
     bannedLanguages: [],
+    languageCountries: [],
   },
   profiles: defaultProfiles(),
   profileOrder: ['p1080', 'p2160'],

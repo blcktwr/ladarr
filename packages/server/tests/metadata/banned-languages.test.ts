@@ -1,5 +1,6 @@
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { COUNTRIES } from '@ladarr/shared/countries';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { emptyData, set, withDefaults } from '../../src/core/db.ts';
 import { createEvents } from '../../src/core/events.ts';
@@ -220,6 +221,75 @@ describe('the banned languages setting', () => {
     const app = await startApp();
     expect(await app.patch('/settings', { bannedCountries })).toEqual({ status: 400, body: { error: 'invalid_setting', field: 'bannedCountries' } });
     expect((await app.get('/settings')).body.settings).not.toHaveProperty('bannedCountries');
+  });
+});
+
+describe('the countries of the banned languages', () => {
+  it('starts with an empty list', async () => {
+    const app = await startApp();
+    expect((await app.get('/settings')).body.settings.languageCountries).toEqual([]);
+  });
+
+  it('gives an empty list of countries to a database file without the field', () => {
+    const data = emptyData();
+    delete (data.settings as unknown as Record<string, unknown>).languageCountries;
+    expect(withDefaults(data).settings).toMatchObject({ languageCountries: [] });
+  });
+
+  it('saves known countries and clears them', async () => {
+    const app = await startApp();
+    // The countries go first, so the server must read the languages of the same save.
+    for (const changes of [{ languageCountries: ['IN', 'LK'], bannedLanguages: ['hi', 'si'] }, { languageCountries: ['LK'] }, { languageCountries: [] }]) {
+      const res = await app.patch('/settings', changes);
+      expect(res.status).toBe(200);
+      expect(res.body.settings).toMatchObject(changes);
+      expect((await app.get('/settings')).body.settings).toMatchObject(changes);
+    }
+  });
+
+  it.each(['IN', null, true, 5, {}, ['XX'], ['US'], ['in'], ['IND'], [''], ['toString'], [3], [null], [['IN']], ['IN', 'XX']].map((value) => ({ value })))(
+    'rejects the countries $value and keeps the saved list',
+    async ({ value }) => {
+      const app = await startApp();
+      const saved = { bannedLanguages: ['hi'], languageCountries: ['IN'] };
+      expect((await app.patch('/settings', saved)).status).toBe(200);
+      const res = await app.patch('/settings', { languageCountries: value });
+      expect(res).toEqual({ status: 400, body: { error: 'invalid_setting', field: 'languageCountries' } });
+      expect((await app.get('/settings')).body.settings).toMatchObject(saved);
+    },
+  );
+
+  it('removes each country that a save leaves with no banned language', async () => {
+    const app = await startApp();
+    const save = async (changes: object) => {
+      const res = await app.patch('/settings', changes);
+      expect(res.status).toBe(200);
+      expect((await app.get('/settings')).body.settings).toEqual(res.body.settings);
+      return res.body.settings.languageCountries;
+    };
+    // Bangladesh has no banned language.
+    expect(await save({ bannedLanguages: ['hi', 'si'], languageCountries: ['IN', 'BD', 'LK'] })).toEqual(['IN', 'LK']);
+    // India and Sri Lanka share ta.
+    expect(await save({ bannedLanguages: ['ta'] })).toEqual(['IN', 'LK']);
+    expect(await save({ bannedLanguages: ['hi'] })).toEqual(['IN']);
+    expect(await save({ bannedLanguages: [] })).toEqual([]);
+    // A removed country does not come back with its language.
+    expect(await save({ bannedLanguages: ['hi'] })).toEqual([]);
+  });
+
+  it('gives each country valid language codes, without English and French', () => {
+    // With this fallback, a code that no language has gets no name.
+    const names = new Intl.DisplayNames('en', { type: 'language', fallback: 'none' });
+    const countries = Object.entries(COUNTRIES);
+    expect(countries).not.toEqual([]);
+    for (const [country, codes] of countries) {
+      expect(codes, country).not.toEqual([]);
+      for (const code of codes) {
+        expect(code, country).toMatch(/^[a-z]{2}$/);
+        expect(names.of(code), `${country} ${code}`).toBeDefined();
+        expect(['en', 'fr'], country).not.toContain(code);
+      }
+    }
   });
 });
 
