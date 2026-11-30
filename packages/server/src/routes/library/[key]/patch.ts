@@ -21,6 +21,7 @@ export function libraryTitleUpdate({ events, enqueue, finder }: PatchDeps): Requ
       let search: Set<string> | undefined;
       for (const [field, value] of Object.entries(body)) {
         if (field === 'paused' && typeof value === 'boolean') next.paused = value;
+        else if (field === 'notify' && typeof value === 'boolean') next.notify = value;
         else if (field === 'policy' && series && (value === 'all' || value === 'future')) {
           next.policy = value;
           // Future episodes counts from the moment the user chooses it.

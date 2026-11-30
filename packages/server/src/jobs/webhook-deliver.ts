@@ -6,7 +6,7 @@ import { DELIVER, MAX_ATTEMPTS, send } from '../core/webhook.ts';
 import type { Db, DeliveryPayload, Handler } from '../types.ts';
 
 // A receiver that is busy or down can recover. Another status means that the address or the receiver is wrong.
-const retryable = (status: number) => status >= 500 || status === 408 || status === 425 || status === 429;
+export const retryable = (status: number) => status >= 500 || status === 408 || status === 425 || status === 429;
 
 export function webhookDeliverHandler({ timeoutMs }: { timeoutMs?: number }): Record<string, Handler> {
   return {

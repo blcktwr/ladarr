@@ -144,6 +144,17 @@ describe('events', () => {
     expect(Object.keys(db.data.jobs)).toEqual([]);
   });
 
+  it('counts the webhook and the push jobs together in the backlog', async () => {
+    const { db, queue } = await collect();
+    db.data.webhooks.push({ id: 'downloaded-webhook', type: 'title_downloaded', url: 'http://receiver.test/hook' });
+    db.data.push.subscriptions = [{ endpoint: 'https://push.test/phone', keys: { p256dh: 'p256dh', auth: 'auth' } }];
+    db.data.titles['movie:2'] = movie({ notify: true });
+    for (let i = 0; i < 998; i++) enqueueJob({ type: i < 500 ? 'push.deliver' : 'webhook.deliver', payload: {} });
+    // Three deliveries, and room for two.
+    move(queue, queue.ensure('movie:2', null, null), { stage: 'available' }, 'imported');
+    expect(Object.keys(db.data.jobs)).toHaveLength(1_000);
+  });
+
   it('never lets an error reach the move of the queue', async () => {
     const db = await open('unused.json');
     Object.assign(db.data, emptyData());
@@ -469,6 +480,14 @@ describe('API', () => {
     expect((await app.get('/webhook')).body).toEqual({ webhooks: [] });
   });
 
+  it('saves a webhook for the downloads of the titles with the bell', async () => {
+    const app = await startTestApp();
+    closers.push(app.close);
+    const res = await app.fetchJson('POST', '/webhook', { type: 'title_downloaded', url: 'https://example.com/hook' });
+    expect(res).toMatchObject({ status: 201, body: { webhook: { type: 'title_downloaded', host: 'example.com' } } });
+    expect(app.db.data.webhooks).toMatchObject([{ type: 'title_downloaded', url: 'https://example.com/hook' }]);
+  });
+
   it.each([['ftp://example.com/hook'], ['not a url'], ['http://user:pass@example.com/hook'], [''], [42], [null]])('refuses the address %j', async (url) => {
     const app = await startTestApp();
     closers.push(app.close);
@@ -478,7 +497,7 @@ describe('API', () => {
     expect((await app.post('/webhook/test', { url })).status).toBe(400);
   });
 
-  it.each([['unknown'], [''], [null], [42]])('refuses the event type %j', async (type) => {
+  it.each([['unknown'], ['episode_downloaded'], [''], [null], [42]])('refuses the event type %j', async (type) => {
     const app = await startTestApp();
     closers.push(app.close);
     const res = await app.fetchJson('POST', '/webhook', { type, url: 'https://example.com/hook' });

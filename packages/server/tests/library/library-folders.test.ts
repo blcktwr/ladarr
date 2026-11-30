@@ -129,6 +129,7 @@ describe('adopt a folder', () => {
     write(join(tv, 'Show', 'Show.S01E01.mkv'));
     const { body } = await adopt({ rootId: 'tv', folder: 'Show', tmdbId: 9 });
     expect(app.db.data.titles['tv:9']).toMatchObject({ policy: 'future', folder: 'Show', seriesType: 'standard' });
+    expect([app.db.data.titles['tv:9']!.notify ?? false, app.db.data.titles['tv:9']!.notifyFrom]).toEqual([false, undefined]);
     expect(Object.values(app.db.data.jobs).map((job) => job.type)).toEqual(['metadata.refresh']);
     expect(body).toEqual({ key: 'tv:9' });
   });

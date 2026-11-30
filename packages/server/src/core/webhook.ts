@@ -2,12 +2,14 @@ import type { WebhookTestResult } from '@ladarr/shared/types';
 import { randomUUID } from 'node:crypto';
 import type { MediaType, WebhookEventType } from '@ladarr/shared/enums';
 import { db } from './db.ts';
+import { endOfDay } from './dates.ts';
 import { bannedKey } from '../helpers/banned.ts';
 import { outboundFetch } from './http.ts';
 import { log } from './log.ts';
+import { PUSH } from './push.ts';
 import type { QueueState } from '@ladarr/shared/queue';
 import { reasonInfo } from './reasons.ts';
-import type { DeliveryPayload, EventType, StateHook, WebhookDeps, WebhookEvent } from '../types.ts';
+import type { DeliveryPayload, EventType, PushPayload, StateHook, WebhookDeps, WebhookEvent } from '../types.ts';
 
 // Raise this number when a receiver must change to read the body of an event.
 export const EVENT_SCHEMA_VERSION = 1;
@@ -49,18 +51,24 @@ export async function send(url: string, event: WebhookEvent, { signal, timeoutMs
   }
 }
 
-// Makes the events and puts each one in a durable delivery job for each webhook of its type.
+// Makes the events and puts each one in a durable delivery job for each webhook of its type. The download of a title
+// with the bell goes to each subscription of Web Push too.
 // Nothing here waits for the network.
 export function createWebhooks({ enqueue, now = Date.now }: WebhookDeps) {
   function emit(type: WebhookEventType, fields: Parameters<typeof newEvent>[2]) {
     const targets = db.data.webhooks.filter((webhook) => webhook.type === type);
-    if (!targets.length) return;
+    const subscriptions = type === 'title_downloaded' ? db.data.push.subscriptions : [];
+    if (!targets.length && !subscriptions.length) return;
     // shortcut: this counts all jobs for each event. Fine for thousands of jobs, so keep a counter if it is not.
-    let pending = Object.values(db.data.jobs).filter((job) => job.type === DELIVER && job.state !== 'failed').length;
+    let pending = Object.values(db.data.jobs).filter((job) => (job.type === DELIVER || job.type === PUSH) && job.state !== 'failed').length;
     const event = newEvent(type, now(), fields);
-    for (const target of targets) {
+    const deliveries = [
+      ...targets.map((target) => ({ type: DELIVER, payload: { webhookId: target.id, event } satisfies DeliveryPayload })),
+      ...subscriptions.map(({ endpoint }) => ({ type: PUSH, payload: { endpoint, event } satisfies PushPayload })),
+    ];
+    for (const delivery of deliveries) {
       if (pending >= MAX_PENDING) return void log.warn('webhook backlog is full, so an event is dropped', { eventType: type });
-      enqueue({ type: DELIVER, payload: { webhookId: target.id, event } satisfies DeliveryPayload });
+      enqueue(delivery);
       pending++;
     }
   }
@@ -76,12 +84,17 @@ export function createWebhooks({ enqueue, now = Date.now }: WebhookDeps) {
       if (bannedKey(entry.titleKey)) return;
       const title = db.data.titles[entry.titleKey];
       const [mediaType, tmdbId] = entry.titleKey.split(':') as [MediaType, string];
+      const episode = title?.episodes.find((e) => e.season === entry.season && e.number === entry.number);
       const fields = {
         title: { key: entry.titleKey, mediaType, name: title?.meta.title ?? null, year: title?.meta.year ?? null, ids: { tmdb: Number(tmdbId), tvdb: title?.meta.tvdbId ?? null, imdb: title?.meta.imdbId ?? null } },
-        episode: entry.season === null || entry.number === null ? null : { season: entry.season, number: entry.number, name: title?.episodes.find((e) => e.season === entry.season && e.number === entry.number)?.name ?? null },
+        episode: entry.season === null || entry.number === null ? null : { season: entry.season, number: entry.number, name: episode?.name ?? null },
       };
-      if (imported) emit('available', fields);
-      else {
+      if (imported) {
+        emit('available', fields);
+        // An episode with no air date counts as a new one, as in the Future policy.
+        const old = title?.notifyFrom !== undefined && episode?.airDate && endOfDay(episode.airDate.slice(0, 10)) < title.notifyFrom;
+        if (title?.notify && !old) emit('title_downloaded', fields);
+      } else {
         const code = (entry.state as Extract<QueueState, { kind: 'blocked' }>).problem.code;
         emit('stuck', { ...fields, reason: { code, message: reasonInfo(code, fields.episode ? 'episode' : 'movie').message } });
       }

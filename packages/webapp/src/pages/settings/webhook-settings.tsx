@@ -13,6 +13,7 @@ import { t } from '../../i18n/index.ts';
 const EVENT_LABELS: Record<WebhookEventType, string> = {
   stuck: 'Stuck',
   available: 'Completed',
+  title_downloaded: 'Title with bell downloaded',
 };
 
 const testText = (test: WebhookTestResult) =>

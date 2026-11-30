@@ -14,10 +14,12 @@
     "fflate": "0.8.3",
     "lowdb": "7.0.1",
     "pino": "10.4.0",
-    "rotating-file-stream": "3.2.10"
+    "rotating-file-stream": "3.2.10",
+    "web-push": "4.0.0"
   },
   "devDependencies": {
     "@types/cacache": "20.0.1",
-    "@types/express": "5.0.6"
+    "@types/express": "5.0.6",
+    "@types/web-push": "3.6.4"
   }
 }

@@ -270,6 +270,7 @@ describe('start', () => {
 
     const show = t.pipe.db.data.titles['tv:1']!;
     expect(show).toMatchObject({ rootId: 'tv', folder: 'Show Name (2020)', policy: 'all', episodesLoadedAt: expect.any(Number) });
+    expect([show.notify ?? false, show.notifyFrom]).toEqual([false, undefined]);
     expect(show.episodes.map((item) => [item.number, Boolean(item.fileId)])).toEqual([
       [1, true],
       [2, true],

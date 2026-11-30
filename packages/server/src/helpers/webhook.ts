@@ -1,8 +1,8 @@
 import type { WebhookEventType } from '@ladarr/shared/enums';
 import type { WebhookState } from '../types.ts';
 
-// The statuses of the queue that start a webhook. The test is not one of them: it saves nothing.
-export const WEBHOOK_EVENT_TYPES = ['stuck', 'available'] as const satisfies readonly WebhookEventType[];
+// The events that start a webhook. The test is not one of them: it saves nothing.
+export const WEBHOOK_EVENT_TYPES = ['stuck', 'available', 'title_downloaded'] as const satisfies readonly WebhookEventType[];
 
 export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 

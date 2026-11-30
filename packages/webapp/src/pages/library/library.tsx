@@ -2,7 +2,7 @@ import type { LibraryType } from '@ladarr/shared/enums';
 import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, PersonCredits, PlanRequest, RatingsResponse, RottenTomatoesRatings, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, SettingsResponse, TitleDetail, TitlePreview, TitleSummary, TorrentUploadPreview, UpgradeQuality } from '@ladarr/shared/types';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowLeft, Ban, ChevronDown, ChevronUp, Download, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Ban, BellOff, BellRing, ChevronDown, ChevronUp, Download, Plus, Trash2 } from 'lucide-react';
 import { Link as RouterLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { api, ApiError, upload } from '../../lib/api.ts';
 import { ResultItem } from '../search/result-item.tsx';
@@ -15,6 +15,7 @@ import { t, getLanguage } from '../../i18n/index.ts';
 import { useLive } from '../../lib/live.ts';
 import { StatusText } from '../../lib/status.tsx';
 import { useQueueNotice } from '../../lib/queue-notice.ts';
+import { askNotifications } from '../../lib/push.ts';
 import imdbLogo from '../../assets/imdb-logo.svg';
 import popcornmeterCertified from '../../assets/popcornmeter-certified.svg';
 import popcornmeterEmpty from '../../assets/popcornmeter-empty.svg';
@@ -706,6 +707,16 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
     }
   }
 
+  async function setNotify(key: string, notify: boolean) {
+    setMessage('');
+    try {
+      await api(`/library/${key}`, { method: 'PATCH', body: { notify } });
+      await reload();
+    } catch (err) {
+      setMessage(describeError(err));
+    }
+  }
+
   const torrentRoute = (key: string) => `/library/${key}/torrent`;
   const sendTorrent = <T,>(path: string, file: File) => upload<T>(path, file, undefined, 'application/x-bittorrent');
   function selectTorrent(titleKey: string, method: TorrentMethod, file?: File) {
@@ -767,6 +778,7 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
 
   // A series with one season has nothing to choose, so it adds at once.
   async function addOneSeason(season: number) {
+    askNotifications();
     setMessage('');
     setPendingAdd({ kind: 'series', season });
     try {
@@ -845,6 +857,9 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
                     </Button>
                   </span>
                 )}
+                <Button iconOnly aria-label={t('Notify')} aria-pressed={title.notify} onClick={() => void setNotify(title.key, !title.notify)}>
+                  {title.notify ? <BellRing /> : <BellOff />}
+                </Button>
                 <Button variant="danger" onClick={() => setPlan({ request: { action: 'remove', keys: [title.key] }, subject: title.title })}>
                   {t('Delete')}
                 </Button>
@@ -1041,6 +1056,7 @@ function AddSeries({ result, season, onClose, onAdded }: { result: Pick<TitlePre
   const [chosen, setChosen] = useState<Set<number>>(() => new Set(season === null ? [] : [season]));
 
   async function add() {
+    askNotifications();
     setPending(true);
     setError('');
     try {

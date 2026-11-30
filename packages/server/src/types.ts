@@ -154,6 +154,8 @@ export type Data = {
   calendarFeedToken: string | null;
   // The destinations for events, one for each event type. See webhook.ts.
   webhooks: WebhookState[];
+  // The keys of Web Push, made on the first use, and one subscription for each browser that gets the notices.
+  push: { keys: { publicKey: string; privateKey: string } | null; subscriptions: PushSubscriptionState[] };
   // The commands that callers of the Sonarr and Radarr adapters sent. The ID is the same after a restart.
   compat: { commandSeq: number; commands: Record<string, CompatCommand> };
   // The requests that callers of the Seerr adapter sent. The ID is the same after a restart.
@@ -243,6 +245,10 @@ export type WebhookEvent = {
 };
 // The delivery job of one webhook. The event is the same for each webhook of its type.
 export type DeliveryPayload = { webhookId: string; event: WebhookEvent };
+// The endpoint is a secret. It never goes to a log or to an API answer.
+export type PushSubscriptionState = { endpoint: string; keys: { p256dh: string; auth: string } };
+// The delivery job of one subscription.
+export type PushPayload = { endpoint: string; event: WebhookEvent };
 export type WebhookDeps = {
   enqueue: (input: EnqueueInput) => unknown;
   now?: () => number;
@@ -954,6 +960,10 @@ export type Title = {
   episodes: Episode[];
   // The managed file of a movie.
   fileId: string | null;
+  // The bell of the title: each download of it sends a notice.
+  notify?: boolean;
+  // With this time, the bell counts only the episodes that air from that day on. The add of a series from the app sets it.
+  notifyFrom?: number;
   // Every torrent that a client had for a target, also after the target moved on. A removal with the files deletes them.
   torrents?: { clientId: string; hash: string; season: number | null; number: number | null }[];
 };

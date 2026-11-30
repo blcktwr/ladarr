@@ -64,6 +64,7 @@ export const emptyData = (): Data => ({
   torrents: {},
   calendarFeedToken: null,
   webhooks: [],
+  push: { keys: null, subscriptions: [] },
   compat: { commandSeq: 0, commands: {} },
   seerr: { requestSeq: 0, requests: {} },
 });

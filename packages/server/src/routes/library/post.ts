@@ -38,6 +38,8 @@ export function libraryAdd({ tmdb, events, enqueue }: LibraryDeps): RequestHandl
       if (err instanceof AddError) return void res.status(409).json({ error: err.code, key: err.key });
       throw err;
     }
+    // A series that the user adds here has the bell on, for the episodes that air from now on.
+    if (mediaType === 'tv') Object.assign(added.title, { notify: true, notifyFrom: added.title.addedAt });
     // The first search runs when the episodes are known. A paused title is not searched, and neither is a series
     // with no monitored season yet: its episodes start the search when they air.
     const searchNow = mode !== 'future' || Object.keys(seasonOverrides ?? {}).length > 0;

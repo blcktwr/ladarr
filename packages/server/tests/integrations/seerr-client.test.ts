@@ -349,6 +349,7 @@ describe('the Seerr API for Wholphin', () => {
     expect(created.body).toMatchObject({ status: 2 });
     await until(() => pipe.db.data.titles['tv:1396']?.seasonOverrides['2'] === 'unmonitored');
     expect(pipe.db.data.titles['tv:1396']!.seasonOverrides).toEqual({ 1: 'monitored', 2: 'unmonitored' });
+    expect([pipe.db.data.titles['tv:1396']!.notify ?? false, pipe.db.data.titles['tv:1396']!.notifyFrom]).toEqual([false, undefined]);
     const listed = await wholphin.requests();
     expect(listed.results).toMatchObject([{ media: { tmdbId: SERIES_ID } }]);
     expect(listed.results[0].media.seasons).toEqual(expect.any(Array));

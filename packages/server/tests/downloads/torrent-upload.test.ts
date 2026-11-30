@@ -418,6 +418,15 @@ describe('downloads from a title page', () => {
     expect(pipe.tracker.state.searches).toEqual([]);
   });
 
+  it('adds a catalog series with the bell off after a torrent upload', async () => {
+    const key = `tv:${SERIES_ID}`;
+    const result = await upload(key, makeTorrent('Breaking.Bad.S01', ['Breaking.Bad.S01E01.mkv']));
+    accepted(result);
+    const { hash, version, files } = result.body as Preview;
+    accepted(await api.post(`/library/${key}/torrent/apply`, { hash, version, files }));
+    expect([pipe.db.data.titles[key]!.notify ?? false, pipe.db.data.titles[key]!.notifyFrom]).toEqual([false, undefined]);
+  });
+
   it.each([
     { context: 'a library movie', key: 'movie:2', stored: true, file: 'Feature.mkv', suffix: '' },
     { context: 'a catalog movie', key: `movie:${MOVIE_ID}`, stored: false, file: 'Feature.mkv', suffix: '' },
@@ -442,6 +451,7 @@ describe('downloads from a title page', () => {
 
     expect((await api.post(path, { hash })).status).toBe(200);
     expect(pipe.db.data.titles[key]).toMatchObject({ paused: !stored, rootId: suffix ? 'tv' : 'movie' });
+    expect([pipe.db.data.titles[key]!.notify ?? false, pipe.db.data.titles[key]!.notifyFrom]).toEqual([false, undefined]);
     expect(Object.keys(pipe.db.data.queue)).toEqual([`${key}${suffix}`]);
     expect(pipe.queue.get(`${key}${suffix}`)).toMatchObject({ transferHash: hash, release: { external: true } });
     expect(adds()).toEqual([]);

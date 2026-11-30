@@ -97,6 +97,7 @@ export function detail(title: Title): TitleDetail {
   });
   return {
     ...summarize(title),
+    notify: title.notify ?? false,
     overview: meta.overview,
     aliases: meta.aliases,
     date: meta.date,

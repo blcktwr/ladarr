@@ -6,6 +6,7 @@ import { api } from '../../lib/api.ts';
 import { catalogPath, contentType, posterState, posterUrl, describeError } from '../../lib/format.ts';
 import { t } from '../../i18n/index.ts';
 import { useQueueNotice } from '../../lib/queue-notice.ts';
+import { askNotifications } from '../../lib/push.ts';
 
 // The poster opens the page of the title, in the catalog or not. With onSelectedChange, the poster can also be selected.
 // The poster has no text under it; its title stays for a screen reader.
@@ -15,6 +16,7 @@ export function ResultItem({ result, size, selected, onSelectedChange }: { resul
   const queueNotice = useQueueNotice();
 
   async function add() {
+    if (result.mediaType === 'tv') askNotifications();
     setPending(true);
     try {
       const summary = { title: result.title, year: result.year, posterPath: result.posterPath };

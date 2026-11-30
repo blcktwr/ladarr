@@ -152,6 +152,8 @@ export type SeasonRow = SeasonSummary & { counts: EpisodeCounts; override: Overr
 export type DownloadedQuality = { resolution: number; label: string };
 
 export type TitleDetail = TitleSummary & {
+  // The bell of the title: each download of it sends a notice.
+  notify: boolean;
   overview: string;
   aliases: string[];
   // The release date of a movie, and the first air date of a series.

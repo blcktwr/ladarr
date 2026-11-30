@@ -11,6 +11,7 @@ import { verifySweepHandler } from './verify-sweep.ts';
 import { metadataRefreshHandler } from './metadata-refresh.ts';
 import { metadataSweepHandler } from './metadata-sweep.ts';
 import { migrationImportHandler } from './migration-import.ts';
+import { pushDeliverHandler } from './push-deliver.ts';
 import { queueGrabHandler } from './queue-grab.ts';
 import { queueInitialHandler } from './queue-initial.ts';
 import { queueRetryHandler } from './queue-retry.ts';
@@ -40,5 +41,6 @@ export function jobHandlers({ backupDir, events, save, tmdb, enqueue, clients, q
     'import.resume': importResumeHandler(),
     'import.local': importLocalHandler({ queue, clients }),
     ...webhookDeliverHandler({}),
+    ...pushDeliverHandler({}),
   };
 }

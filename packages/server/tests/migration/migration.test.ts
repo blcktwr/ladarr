@@ -323,6 +323,7 @@ describe('import', () => {
     expect(Object.keys(library).sort()).toEqual(['tv:5001', 'tv:5002', 'tv:5006', 'tv:5008', 'tv:5009', 'tv:7003'].filter((key) => key !== 'tv:5006'));
     expect(library['tv:5001']).toMatchObject({ folder: 'Show 1', preset: 'p1080', paused: false, seriesType: 'standard', seasonOverrides: { 2: 'unmonitored' } });
     expect(library['tv:5002']).toMatchObject({ folder: 'Show 2', preset: 'p2160', paused: true, seriesType: 'anime' });
+    expect([library['tv:5001']!.notify ?? false, library['tv:5001']!.notifyFrom]).toEqual([false, undefined]);
     // A title outside the folders goes to the default folder without a folder name.
     expect(library['tv:5008']).toMatchObject({ folder: null });
     expect(library['tv:5008']!.rootId).toBe(app.db.data.settings.defaultRoots.tv);

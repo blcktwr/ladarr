@@ -27,6 +27,17 @@ describe('the defaults of an older file', () => {
     expect(withDefaults(data).settings).toMatchObject({ cache: { images: false, data: true } });
   });
 
+  it('gives no push keys and no subscriptions to a file without push data, and keeps the saved ones', () => {
+    const empty = { keys: null, subscriptions: [] };
+    expect(emptyData().push).toEqual(empty);
+    const data = emptyData();
+    delete (data as unknown as Record<string, unknown>).push;
+    expect(withDefaults(data).push).toEqual(empty);
+
+    const push = { keys: { publicKey: 'public', privateKey: 'private' }, subscriptions: [{ endpoint: 'https://push.test/1', keys: { p256dh: 'p256dh', auth: 'auth' } }] };
+    expect(withDefaults(Object.assign(emptyData(), { push })).push).toEqual(push);
+  });
+
   it('drops the blocklist that an older file had', () => {
     const data = emptyData() as ReturnType<typeof emptyData> & { blocklist?: unknown };
     data.blocklist = { '1:Show.Name.S01.1080p.WEB-DL-GRP': { title: 'Show.Name.S01.1080p.WEB-DL-GRP', reason: 'invalid_torrent', at: 1 } };

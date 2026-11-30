@@ -344,6 +344,7 @@ describe('Seerr request for a series', () => {
     expect(series.seasons.map((s: any) => [s.seasonNumber, s.monitored])).toEqual([[0, false], [1, true], [2, false]]);
     // Only the seasons that differ from the policy are saved as choices.
     expect(pipe.db.data.titles['tv:1396']!.seasonOverrides).toEqual({ 2: 'unmonitored' });
+    expect([pipe.db.data.titles['tv:1396']!.notify ?? false, pipe.db.data.titles['tv:1396']!.notifyFrom]).toEqual([false, undefined]);
 
     // The first search waits for the episodes. If it runs too early, it tries again after the backoff of the job queue, like the add form does.
     await until(() => ['tv:1396:1x1', 'tv:1396:1x2'].every((id) => pipe.db.data.queue[id] && stageOf(pipe.db.data.queue[id]) === 'downloading'), 12_000);
