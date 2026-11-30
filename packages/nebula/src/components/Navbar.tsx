@@ -27,8 +27,8 @@ type NavbarProps = {
 // className is for layout only, such as a margin.
 export function Navbar({ 'aria-label': label, items, value, onChange, logo, start, children, className = '' }: NavbarProps) {
   return (
-    <header className={`grid grid-cols-[minmax(0,1fr)] px-[max(20px,(100cqw_-_1200px)_/_2)] pb-4 bg-(image:--grain) bg-navbar shadow-(--navbar-edge) ${className}`}>
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:h-18 sm:py-0">
+    <header className={`grid grid-cols-[minmax(0,1fr)] px-[max(20px,(100cqw_-_1200px)_/_2)] pb-4 max-sm:pb-2 bg-(image:--grain) bg-navbar shadow-(--navbar-edge) ${className}`}>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 max-sm:pb-0 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:h-18 sm:py-0">
         <div className="min-w-0 max-w-full sm:justify-self-start">{start}</div>
         <div className="max-sm:hidden">{logo}</div>
         {/* The padding keeps the focus outline and the bar of the current tab inside the scroll box. */}

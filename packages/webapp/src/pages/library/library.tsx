@@ -568,6 +568,9 @@ function RottenTomatoesScores({ mediaType, tmdbId }: { mediaType: string; tmdbId
   );
 }
 
+// The row of the poster and the texts of a title. On a narrow screen the poster is a miniature beside the title.
+const heroRow = 'flex flex-wrap items-end gap-6 max-sm:grid max-sm:grid-cols-[auto_minmax(0,1fr)] max-sm:items-center max-sm:gap-x-4 max-sm:gap-y-3';
+
 // The hero of a title has one shape for a movie and for a series. The parts below it are the ones that differ.
 // The children are the extra facts of a person. A photo of a person is not a poster, so it has its own size.
 function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities, onQuality, type, state, stateLabel, controls, children }: { header: Header; posterSize?: 'w342' | 'h632'; mediaType?: string; tmdbId?: number; qualities?: DownloadedQuality[]; onQuality?: (quality: DownloadedQuality) => void; type?: string; state?: ThumbnailState; stateLabel?: string; controls?: ReactNode; children?: ReactNode }) {
@@ -575,25 +578,27 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities
   return (
     <Backdrop image={posterUrl(header.backdropPath, 'w1280') ?? ''} className="mb-8">
       {/* The image spans the window, and the controls lie over it at the top. The content keeps the width of the page. */}
-      <div className={`${pageWidthContent} grid gap-4`}>
+      <div className={`${pageWidthContent} grid gap-4 max-sm:w-full`}>
         <Controls>{controls}</Controls>
-        <div className="flex flex-wrap items-end gap-6">
+        <div className={heroRow}>
           {/* The header has the title and the year, so the poster has no title and no year. */}
-          {/* The empty caption leaves 16 px under the poster. The margin takes them back, so the poster is at the center of the backdrop. */}
-          <div className="-mb-4">
-            <Thumbnail size="lg" image={posterUrl(header.posterPath, posterSize) ?? ''} title="" year="" type={type} state={state} stateLabel={stateLabel} />
+          <div className="max-sm:w-20">
+            <Thumbnail size="lg" image={posterUrl(header.posterPath, posterSize) ?? ''} title="" noCaption type={type} state={state} stateLabel={stateLabel} />
           </div>
-          <div className="grid gap-3 grow basis-64 min-w-0 self-center">
-            <div className="flex flex-wrap items-center gap-2">
-              <Text variant="title">{`${header.title}${header.year ? ` (${header.year})` : ''}`}</Text>
-              {mediaType !== undefined && header.imdbId !== null && <Score image={imdbLogo} label="IMDb" href={`https://www.imdb.com/title/${header.imdbId}/`} />}
-            </div>
-            {(facts.length > 0 || header.originalLanguage) && (
+          {/* On a narrow screen the texts join the grid of the row: the title and the facts go beside the poster, and the rest goes under both. */}
+          <div className="grid gap-3 grow basis-64 min-w-0 self-center max-sm:contents max-sm:[&>*:not(:first-child)]:col-span-2">
+            <div className="grid gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                {facts.length > 0 && <Text>{facts.join(' | ')}</Text>}
-                {header.originalLanguage && <LanguageBadge code={header.originalLanguage} />}
+                <Text variant="title">{`${header.title}${header.year ? ` (${header.year})` : ''}`}</Text>
+                {mediaType !== undefined && header.imdbId !== null && <Score image={imdbLogo} label="IMDb" href={`https://www.imdb.com/title/${header.imdbId}/`} />}
               </div>
-            )}
+              {(facts.length > 0 || header.originalLanguage) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {facts.length > 0 && <Text>{facts.join(' | ')}</Text>}
+                  {header.originalLanguage && <LanguageBadge code={header.originalLanguage} />}
+                </div>
+              )}
+            </div>
             {header.overview && <Text>{header.overview}</Text>}
             {header.date && <Text variant="small">{formatDate(header.date)}</Text>}
             {mediaType !== undefined && tmdbId !== undefined && (
@@ -623,10 +628,12 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities
 function TitleHeaderLoading() {
   return (
     <Backdrop loading className="mb-8">
-      <div className={`${pageWidthContent} grid gap-4`}>
+      <div className={`${pageWidthContent} grid gap-4 max-sm:w-full`}>
         <Controls />
-        <div className="flex flex-wrap items-end gap-6">
-          <Thumbnail size="lg" loading />
+        <div className={heroRow}>
+          <div className="max-sm:w-20">
+            <Thumbnail size="lg" loading />
+          </div>
           <div className="grid gap-3 grow basis-64 min-w-0 self-center">
             <Text variant="title" loading />
             <Text loading />

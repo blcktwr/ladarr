@@ -53,6 +53,20 @@ async function openDiscovery(page: Page) {
   await expect.poll(() => posters(page).count()).toBeGreaterThanOrEqual(3);
 }
 
+// Sorted by rating, the list has four titles, which fill a row on a phone.
+async function openFullRow(page: Page) {
+  await page.goto(`${URL_BASE}/discovery?sort=rating.desc`);
+  await expect.poll(() => posters(page).count()).toBeGreaterThanOrEqual(4);
+}
+
+// The title page of the movie. The poster of its header is the first poster of the page, before the cast and the recommendations.
+const titleHeading = (page: Page) => main(page).getByRole('heading', { name: 'Movie Name (2019)', exact: true });
+const headerPoster = (page: Page) => posters(page).first();
+async function openTitle(page: Page) {
+  await page.goto(`${URL_BASE}/catalog/movie/2`);
+  await expect(titleHeading(page)).toBeVisible();
+}
+
 // The general settings are taller than the window.
 async function openSettings(page: Page) {
   await page.goto(`${URL_BASE}/settings`);
@@ -69,6 +83,16 @@ const view = (page: Page) => page.evaluate(() => ({ width: document.documentElem
 
 const near = (actual: number, expected: number, what: string, tolerance = 1) =>
   expect(Math.abs(actual - expected), `${what}: ${actual}, expected ${expected} ±${tolerance}`).toBeLessThanOrEqual(tolerance);
+
+// On a phone, a row has room for four posters, so a poster is about (the width of the content - 3 gaps) / 4.
+async function smallInRow(figures: Locator, count: number) {
+  const boxes = await Promise.all(Array.from({ length: count }, (_, i) => box(figures.nth(i))));
+  for (const [i, poster] of boxes.entries()) {
+    expect(poster.width, `width of poster ${i + 1}`).toBeGreaterThanOrEqual(70);
+    expect(poster.width, `width of poster ${i + 1}`).toBeLessThanOrEqual(86);
+    near(poster.top, boxes[0]!.top, `top of poster ${i + 1}`);
+  }
+}
 
 async function scrollToEnd(page: Page) {
   await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
@@ -150,21 +174,63 @@ test.describe('phone', () => {
     expect(search.width, 'width of the search').toBeGreaterThanOrEqual(340);
   });
 
-  test('discovery shows three small posters in a row', async ({ page }) => {
-    await openDiscovery(page);
-    const boxes = await Promise.all([0, 1, 2].map((i) => box(posters(page).nth(i))));
-    for (const [i, poster] of boxes.entries()) {
-      expect(poster.width, `width of poster ${i + 1}`).toBeGreaterThanOrEqual(90);
-      expect(poster.width, `width of poster ${i + 1}`).toBeLessThanOrEqual(130);
-    }
-    near(boxes[1]!.top, boxes[0]!.top, 'top of poster 2');
-    near(boxes[2]!.top, boxes[0]!.top, 'top of poster 3');
+  test('discovery shows four small posters in a row', async ({ page }) => {
+    await openFullRow(page);
+    await smallInRow(posters(page), 4);
   });
 
   test('the catalog shows the series and the movie in one row', async ({ page }) => {
     await openCatalog(page);
     await expect(posters(page)).toHaveCount(2);
     near((await box(posters(page).nth(1))).top, (await box(posters(page).nth(0))).top, 'top of poster 2');
+  });
+
+  test('the catalog shows small posters', async ({ page }) => {
+    await openCatalog(page);
+    await expect(posters(page)).toHaveCount(2);
+    await smallInRow(posters(page), 2);
+  });
+
+  test('the cast of a title shows small posters in one row', async ({ page }) => {
+    await page.goto(`${URL_BASE}/catalog/movie/2`);
+    const cast = main(page).getByRole('region', { name: 'Cast', exact: true }).locator('figure:not([aria-busy])');
+    await expect(cast).toHaveCount(2);
+    await smallInRow(cast, 2);
+  });
+
+  test('the header of a title shows a miniature poster beside the title', async ({ page }) => {
+    await openTitle(page);
+    const [poster, heading] = await Promise.all([box(headerPoster(page)), box(titleHeading(page))]);
+    near(poster.width, 80, 'width of the poster');
+    expect(heading.left, 'left edge of the title').toBeGreaterThanOrEqual(poster.right);
+    expect(heading.top, 'top of the title').toBeLessThan(poster.bottom);
+  });
+
+  test('the overview of a title is under the poster, at the full width of the header', async ({ page }) => {
+    await openTitle(page);
+    const [poster, overview] = await Promise.all([box(headerPoster(page)), box(main(page).getByText('A movie for the end-to-end tests.', { exact: true }))]);
+    near(overview.left, poster.left, 'left edge of the overview', 2);
+    expect(overview.top, 'top of the overview').toBeGreaterThanOrEqual(poster.bottom - 2);
+  });
+
+  test('the header of a title is 24px from the edge of the screen', async ({ page }) => {
+    await openTitle(page);
+    near((await box(headerPoster(page))).left, 24, 'left edge of the poster', 2);
+    near((await box(main(page).getByRole('button', { name: 'Back', exact: true }))).left, 24, 'left edge of the back button', 2);
+  });
+
+  test('the three scores of a title are on one row', async ({ page }) => {
+    await openTitle(page);
+    const scores = [
+      main(page).getByRole('link', { name: 'TMDB', exact: true }),
+      main(page).getByRole('img', { name: 'Rotten Tomatoes critics', exact: true }),
+      main(page).getByRole('img', { name: 'Rotten Tomatoes audience', exact: true }),
+    ].map((logo) => logo.locator('..'));
+    // The Rotten Tomatoes scores show after their own request.
+    await expect(scores[2]!).toBeVisible();
+    const [tmdb, critics, audience] = (await Promise.all(scores.map(box))).map((b) => (b.top + b.bottom) / 2);
+    near(critics!, tmdb!, 'middle of the critics score, against TMDB', 2);
+    near(audience!, tmdb!, 'middle of the audience score, against TMDB', 2);
   });
 
   test('the type ribbon keeps its share of the poster', async ({ page }) => {
@@ -242,7 +308,7 @@ test.describe('phone', () => {
   });
 
   test('the filters button of discovery is at the right edge of the posters', async ({ page }) => {
-    await openDiscovery(page);
+    await openFullRow(page);
     // The right edge of the last column of posters.
     const edge = await posters(page).evaluateAll((figures) => Math.max(...figures.map((figure) => figure.getBoundingClientRect().right)));
     near((await box(filters(page))).right, edge, 'right edge of the filters button', 2);
@@ -283,6 +349,13 @@ test.describe('desktop', () => {
       expect(widths.length).toBeGreaterThan(0);
       expect(widths, `widths of the posters on ${page.url()}`).toEqual(widths.map(() => 160));
     }
+  });
+
+  test('the header of a title keeps its large poster beside the title', async ({ page }) => {
+    await openTitle(page);
+    const [poster, heading] = await Promise.all([box(headerPoster(page)), box(titleHeading(page))]);
+    near(poster.width, 224, 'width of the poster');
+    expect(heading.left, 'left edge of the title').toBeGreaterThanOrEqual(poster.right);
   });
 
   test('the sort of discovery shows its value in a wide field', async ({ page }) => {
