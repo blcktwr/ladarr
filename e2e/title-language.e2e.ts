@@ -249,8 +249,8 @@ test('shows an alert and keeps the badge when the save does not complete', async
 });
 
 test('shows in Settings the list that the page of a title changes', async ({ page }) => {
-  const card = page.getByRole('region', { name: 'Banned languages', exact: true });
-  const row = (name: string) => card.getByRole('table', { name: 'Banned languages', exact: true }).getByRole('row').filter({ hasText: name });
+  const card = page.getByRole('region', { name: 'Banned languages / countries', exact: true });
+  const row = (name: string) => card.getByRole('table', { name: 'Banned languages / countries', exact: true }).getByRole('row').filter({ hasText: name });
   // The links of the app open Settings and come back with no new load, so the app keeps the list that it read.
   const openSettings = async () => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -296,11 +296,10 @@ for (const { name, mediaType, date } of [
 ]) {
   test(`shows no badge for a ${name} with no original language`, async ({ page }) => {
     const line = page.getByRole('main').getByText(date, { exact: true });
-    // With no file in the library, the row of the scores is the one element below the release date. No score matches these titles.
+    // With no file in the library, the row of the scores is the first element below the release date. The row of the buttons follows it. No score matches these titles.
     const expectNoBadge = async () => {
       await expect(line).toBeVisible();
-      const below = line.locator('xpath=following-sibling::*');
-      await expect(below).toHaveCount(1);
+      const below = line.locator('xpath=following-sibling::*[1]');
       await expect(below.getByRole('img', { name: /^Rotten Tomatoes / })).toHaveCount(2);
       await expect(below.getByText('--', { exact: true })).toHaveCount(2);
       await expect(badges(page)).toHaveCount(0);

@@ -24,10 +24,10 @@ test('a banned language hides its movies and series from discovery until it is r
   const main = page.getByRole('main');
   const movie = main.getByRole('link', { name: /Movie Name/ });
   const series = main.getByRole('link', { name: /Show Name/ });
-  const banned = page.getByRole('region', { name: 'Banned languages', exact: true });
-  const description = banned.getByText('Content in these languages does not show.', { exact: true });
+  const banned = page.getByRole('region', { name: 'Banned languages / countries', exact: true });
+  const description = banned.getByText('Content in these languages or countries does not show.', { exact: true });
   const add = banned.getByRole('button', { name: 'Add', exact: true });
-  const row = banned.getByRole('table', { name: 'Banned languages', exact: true }).getByRole('row').filter({ hasText: 'English' });
+  const row = banned.getByRole('table', { name: 'Banned languages / countries', exact: true }).getByRole('row').filter({ hasText: 'English' });
   const dialog = page.getByRole('dialog', { name: 'Select language', exact: true });
   const language = dialog.getByRole('combobox', { name: 'Language', exact: true });
   const apply = dialog.getByRole('button', { name: 'Apply', exact: true });
@@ -40,7 +40,7 @@ test('a banned language hides its movies and series from discovery until it is r
 
   await page.goto(`${URL_BASE}/settings#media`);
   await expect(description).toBeVisible();
-  const heading = banned.getByRole('heading', { name: 'Banned languages', exact: true });
+  const heading = banned.getByRole('heading', { name: 'Banned languages / countries', exact: true });
   await expect.poll(async () => {
     const [title, text, button] = await Promise.all([heading, description, add].map(async (item) => (await item.boundingBox())!));
     const gap = text.y - (title.y + title.height);
@@ -84,7 +84,7 @@ test('a banned language hides its movies and series from discovery until it is r
   await expect(row).toHaveCount(0);
   await expect.poll(saved).toEqual([]);
   // The empty list has no text of its own.
-  await expect(banned).toHaveText(/^Banned languages\s*Content in these languages does not show\.\s*Add$/);
+  await expect(banned).toHaveText(/^Banned languages \/ countries\s*Content in these languages or countries does not show\.\s*Add$/);
 
   await page.goto(`${URL_BASE}/discovery`);
   await expect(series).toBeVisible();
@@ -93,8 +93,8 @@ test('a banned language hides its movies and series from discovery until it is r
 
 test('a country bans its languages, which show below it until they are removed', async ({ page, context }) => {
   await context.addCookies([{ ...cookie, url: URL_BASE }]);
-  const banned = page.getByRole('region', { name: 'Banned languages', exact: true });
-  const table = banned.getByRole('table', { name: 'Banned languages', exact: true });
+  const banned = page.getByRole('region', { name: 'Banned languages / countries', exact: true });
+  const table = banned.getByRole('table', { name: 'Banned languages / countries', exact: true });
   const add = banned.getByRole('button', { name: 'Add', exact: true });
   const dialog = page.getByRole('dialog', { name: 'Select language', exact: true });
   const country = dialog.getByRole('combobox', { name: 'Country', exact: true });
@@ -180,4 +180,16 @@ test('a country bans its languages, which show below it until they are removed',
   await expect.poll(saved).toEqual({ languages: ['si', 'ta'], countries: ['LK'] });
   await expect(button('🇧🇩 Bangladesh')).toHaveCount(0);
   await expect(button('🇱🇰 Sri Lanka')).toBeVisible();
+});
+
+test('the table of the banned languages has a header for screen readers only', async ({ page, context }) => {
+  await context.addCookies([{ ...cookie, url: URL_BASE }]);
+  expect((await stack.call('PATCH', '/settings', { bannedLanguages: ['en'] })).status).toBe(200);
+  const table = page.getByRole('region', { name: /^Banned languages/ }).getByRole('table', { name: /^Banned languages/ });
+
+  await page.goto(`${URL_BASE}/settings#media`);
+  await expect(table.getByRole('row').filter({ hasText: 'English' })).toBeVisible();
+  // A header for screen readers only is 1 pixel high.
+  expect((await table.locator('thead').first().boundingBox())!.height, 'height of the table header').toBeLessThanOrEqual(1);
+  await expect(table.getByRole('columnheader', { name: 'Name', exact: true }).first()).toBeAttached();
 });

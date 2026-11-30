@@ -26,8 +26,8 @@ export function BannedSettings() {
   const [message, setMessage] = useState('');
   const detailId = useId();
 
-  if (error && !data) return <Section title={t('Banned languages')}><LoadFailed onRetry={reload} /></Section>;
-  if (!data) return <Section title={t('Banned languages')}><Spinner label={t('Loading')} /></Section>;
+  if (error && !data) return <Section title={t('Banned languages / countries')}><LoadFailed onRetry={reload} /></Section>;
+  if (!data) return <Section title={t('Banned languages / countries')}><Spinner label={t('Loading')} /></Section>;
 
   const { bannedLanguages: banned, languageCountries: added } = data.settings;
   const nameOf = (code: string) => languages.data?.find((item) => item.code === code)?.name ?? code;
@@ -119,7 +119,8 @@ export function BannedSettings() {
     </Modal>
   );
 
-  const columns = [{ label: t('Name') }, { label: t('Actions'), hideLabel: true, align: 'end' as const }];
+  // The names say what the column holds for a screen reader. They do not show.
+  const columns = [{ label: t('Name'), hideLabel: true }, { label: t('Actions'), hideLabel: true, align: 'end' as const }];
   const removeButton = (name: string, onClick: () => void) => (
     <Button variant="ghost" iconOnly aria-label={`${t('Remove')}: ${name}`} disabled={pending} onClick={onClick}>
       <Trash2 />
@@ -148,8 +149,7 @@ export function BannedSettings() {
         ],
         detail: isOpen && (
           <div id={id}>
-            {/* The labels show once, in the table of the section. */}
-            <Table aria-label={countryName(code)} columns={columns.map((column) => ({ ...column, hideLabel: true }))} rows={(COUNTRIES[code] ?? []).filter((item) => banned.includes(item)).map(languageRow)} />
+            <Table aria-label={countryName(code)} columns={columns} rows={(COUNTRIES[code] ?? []).filter((item) => banned.includes(item)).map(languageRow)} />
           </div>
         ),
       };
@@ -158,9 +158,9 @@ export function BannedSettings() {
   ];
 
   return (
-    <Section title={t('Banned languages')} description={t('Content in these languages does not show.')} action={add}>
+    <Section title={t('Banned languages / countries')} description={t('Content in these languages or countries does not show.')} action={add}>
       {message && !open && <Alert tone="danger">{message}</Alert>}
-      {rows.length > 0 && <Table aria-label={t('Banned languages')} columns={columns} detailTone="open" rows={rows} />}
+      {rows.length > 0 && <Table aria-label={t('Banned languages / countries')} columns={columns} detailTone="open" rows={rows} />}
     </Section>
   );
 }
