@@ -111,9 +111,10 @@ export function Alerts({ children, limit = 3, timeout = 5000 }: { children: Reac
       <Toast.Provider toastManager={manager} timeout={timeout} limit={Number.MAX_SAFE_INTEGER}>
         {children}
         <Toast.Portal>
+          {/* On a narrow screen the alerts sit above the tab bar of the navbar, which is 64px high. */}
           {/* An alert that already showed ends under the overlay. The ones that wait stay in the store, so they come back when it closes. The hidden live region reads nothing meanwhile. */}
           <div aria-hidden={underModal || undefined} className={underModal ? 'invisible' : undefined}>
-            <Toast.Viewport className="fixed z-50 bottom-6 left-1/2 -translate-x-1/2 w-[min(32rem,calc(100vw-3rem))] outline-none pointer-events-none">
+            <Toast.Viewport className="fixed z-50 bottom-6 max-sm:bottom-22 left-1/2 -translate-x-1/2 w-[min(32rem,calc(100vw-3rem))] outline-none pointer-events-none">
               <Queue limit={limit} timeout={timeout} paused={underModal} />
             </Toast.Viewport>
           </div>

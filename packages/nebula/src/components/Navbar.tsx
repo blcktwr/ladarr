@@ -22,7 +22,8 @@ type NavbarProps = {
 // the whole width, and the page fades into the fog below it. The top row holds the start, the logo and the menu;
 // under it is a row for the search.
 // The slab spans its container (the screen if there is none); its content sits in a centred 1200px column.
-// On a narrow screen the menu scrolls and the rows wrap.
+// On a narrow screen the search is the first row, and the menu is a tab bar fixed to the bottom of the screen: a slab
+// of the same stone, with a key of equal width for each item, its icon over its label.
 // className is for layout only, such as a margin.
 export function Navbar({ 'aria-label': label, items, value, onChange, logo, start, children, className = '' }: NavbarProps) {
   return (
@@ -31,8 +32,8 @@ export function Navbar({ 'aria-label': label, items, value, onChange, logo, star
         <div className="min-w-0 max-w-full sm:justify-self-start">{start}</div>
         <div className="max-sm:hidden">{logo}</div>
         {/* The padding keeps the focus outline and the bar of the current tab inside the scroll box. */}
-        <NavigationMenu.Root aria-label={label} className="-m-4 p-4 max-w-full overflow-x-auto sm:justify-self-end">
-          <NavigationMenu.List className="flex gap-1">
+        <NavigationMenu.Root aria-label={label} className="-m-4 p-4 max-w-full overflow-x-auto sm:justify-self-end max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-10 max-sm:m-0 max-sm:p-1 max-sm:overflow-visible max-sm:bg-(image:--grain) max-sm:bg-navbar max-sm:shadow-(--tabbar-edge)">
+          <NavigationMenu.List className="flex gap-1 max-sm:grid max-sm:grid-flow-col max-sm:auto-cols-fr">
             {items.map(item => (
               <NavigationMenu.Item key={item.value}>
                 <NavigationMenu.Link
@@ -44,7 +45,7 @@ export function Navbar({ 'aria-label': label, items, value, onChange, logo, star
                     event.preventDefault();
                     onChange(item.value);
                   }}
-                  className={`${tab} ${item.value === value ? current : ghost}`}
+                  className={`${tab} ${item.value === value ? current : ghost} max-sm:flex-col max-sm:gap-1.5 max-sm:h-14 max-sm:px-1 max-sm:text-[13px]/none max-sm:[&>svg]:size-5.5`}
                 >
                   {item.icon}{item.label}
                 </NavigationMenu.Link>
@@ -53,7 +54,7 @@ export function Navbar({ 'aria-label': label, items, value, onChange, logo, star
           </NavigationMenu.List>
         </NavigationMenu.Root>
       </div>
-      {children}
+      {children && <div className="max-sm:order-first max-sm:pt-4">{children}</div>}
     </header>
   );
 }

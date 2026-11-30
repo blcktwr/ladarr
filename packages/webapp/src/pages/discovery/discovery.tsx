@@ -17,8 +17,9 @@ const page = 'grid gap-8 p-6';
 // The title has a centered column, and its content aligns at its left edge.
 const column = 'mx-auto w-[min(1200px,calc(100%-40px))]';
 // The rows span the window. The column is as wide as the columns of thumbnails that fit in it, so the room that a
-// column does not fill goes in equal parts to each side (10rem per thumbnail and 1.5rem between them).
-const tiles = 'mx-auto w-[calc(round(down,calc(100%+1.5rem),11.5rem)-1.5rem)]';
+// column does not fill goes in equal parts to each side (10rem per thumbnail and 1.5rem between them). On a narrow
+// screen the gallery has its own columns, so the tiles take the whole width.
+const tiles = 'mx-auto w-[calc(round(down,calc(100%+1.5rem),11.5rem)-1.5rem)] max-sm:w-full';
 // The people take one row of the column (6rem per person and 1.5rem between them). Each one hides when the column has
 // no room for it, so it also leaves the Tab order and the screen reader. The widest column has room for 10.
 const oneRow = [

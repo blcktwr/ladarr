@@ -43,8 +43,8 @@ const catalog = 'grid gap-8 p-6';
 const catalogColumn = 'mx-auto w-[min(1200px,calc(100%-40px))]';
 // The thumbnails of the catalog span the window. The column is as wide as the columns of thumbnails that fit in it,
 // so the room that a column does not fill goes in equal parts to each side (10rem per thumbnail and 1.5rem between
-// them).
-const catalogTiles = 'mx-auto w-[calc(round(down,calc(100%+1.5rem),11.5rem)-1.5rem)]';
+// them). On a narrow screen the gallery has its own columns, so the tiles take the whole width.
+const catalogTiles = 'mx-auto w-[calc(round(down,calc(100%+1.5rem),11.5rem)-1.5rem)] max-sm:w-full';
 
 function TitlePoster({ title, selected, onSelectedChange }: { title: TitleSummary; selected: boolean; onSelectedChange: (selected: boolean) => void }) {
   const state = posterState(title);
@@ -154,9 +154,7 @@ function LibraryList() {
         <div className={catalogTiles}>
           <Gallery>
             {items.map((title) => (
-              <Actions key={title.key}>
-                <TitlePoster title={title} selected={selection.has(title.key)} onSelectedChange={() => selection.toggle(title.key)} />
-              </Actions>
+              <TitlePoster key={title.key} title={title} selected={selection.has(title.key)} onSelectedChange={() => selection.toggle(title.key)} />
             ))}
           </Gallery>
         </div>

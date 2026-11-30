@@ -215,6 +215,8 @@
     --slab-shadow: inset 0 1px 0 rgb(255 255 255 / 8%), 0 0 0 1px var(--color-outline), 0 12px 32px rgb(0 0 0 / 50%);
     --panel-shadow: 0 0 0 1px var(--color-outline), -12px 0 32px rgb(0 0 0 / 50%);
     --navbar-edge: 0 1px 0 rgb(255 255 255 / 5%);
+    /* The tab bar of the navbar on a narrow screen has its edge on top. */
+    --tabbar-edge: 0 -1px 0 rgb(255 255 255 / 5%);
     /* The groove between the rows of a table, carved in the pane: a dark line, and the light from above on its lower edge. */
     --groove: inset 0 1px 0 rgb(0 0 0 / 35%), inset 0 2px 0 rgb(255 255 255 / 5%);
     /* The line between two parts of a pane: a groove deeper than the groove of a table. Its two lines run the full width. */
@@ -290,6 +292,7 @@
     --slab-shadow: inset 0 1px 0 #ffffff, 0 0 0 1px var(--color-outline), 0 8px 24px rgb(0 0 0 / 12%);
     --panel-shadow: 0 0 0 1px var(--color-outline), -8px 0 24px rgb(0 0 0 / 12%);
     --navbar-edge: 0 1px 0 rgb(0 0 0 / 8%);
+    --tabbar-edge: 0 -1px 0 rgb(0 0 0 / 8%);
     --groove: inset 0 1px 0 rgb(0 0 0 / 10%), inset 0 2px 0 #ffffff;
     --divider-dark: rgb(0 0 0 / 30%);
     --divider-light: #ffffff;
@@ -309,6 +312,11 @@
 
   /* Text keeps the browser's normal line height, as before Tailwind; preflight sets 1.5. */
   html { line-height: normal; }
+
+  /* On a narrow screen the tab bar of the navbar covers the bottom 64px of the window, so a scroll to an element, such as for the focus, stops above it. */
+  @media (width < 40rem) {
+    html { scroll-padding-bottom: 4rem; }
+  }
 
   [data-theme] { color: var(--color-ink); }
 }
