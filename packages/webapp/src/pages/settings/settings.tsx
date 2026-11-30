@@ -280,15 +280,18 @@ const categories = [
   },
 ];
 
-// The list of the sections, and Sign out. A larger screen shows it at the side of the page. A phone shows it in a drawer.
-function Sections({ category, onSelect }: { category: string; onSelect: (value: string) => void }) {
+// The list of the sections, and Sign out. A larger screen shows it at the side of the page. A phone shows it in a drawer,
+// where the items lie on the drawer.
+function Sections({ category, onSelect, bare }: { category: string; onSelect: (value: string) => void; bare?: boolean }) {
   const { logout } = useAuth();
   return (
-    <div className="flex flex-col items-start gap-3">
-      <SideMenu aria-label={t('Settings')} value={category} onValueChange={onSelect} items={categories.map(({ value, label }) => ({ value, label: t(label) }))} />
-      <Button variant="ghost-danger" onClick={() => void logout()}>
-        {t('Sign out')}
-      </Button>
+    <div className="flex flex-col gap-3">
+      <SideMenu bare={bare} aria-label={t('Settings')} value={category} onValueChange={onSelect} items={categories.map(({ value, label }) => ({ value, label: t(label) }))} />
+      <div>
+        <Button variant="ghost-danger" onClick={() => void logout()}>
+          {t('Sign out')}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -309,13 +312,13 @@ export function Settings() {
         <Sections category={category} onSelect={setCategory} />
       </div>
       <div className="grid gap-4">
-        <div className="flex items-center justify-between gap-4">
-          <Text variant="title">{t(active.label)}</Text>
+        <div className="flex items-center gap-4">
           <div className="sm:hidden">
-            <Panel label={t('Settings menu')} title={t('Settings')} open={menuOpen} onOpenChange={setMenuOpen} trigger={<Button iconOnly><Menu /></Button>}>
-              <Sections category={category} onSelect={(value) => { setCategory(value); setMenuOpen(false); }} />
+            <Panel side="left" label={t('Settings menu')} title={t('Settings')} open={menuOpen} onOpenChange={setMenuOpen} trigger={<Button iconOnly><Menu /></Button>}>
+              <Sections bare category={category} onSelect={(value) => { setCategory(value); setMenuOpen(false); }} />
             </Panel>
           </div>
+          <Text variant="title">{t(active.label)}</Text>
         </div>
         {active.content}
       </div>

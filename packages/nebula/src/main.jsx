@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import { ActionMenu, Activity, alert, Alerts, Backdrop, Background, Badge, Button, Checkbox, Confirm, Details, Divider, Dropdown, EmptyState, Field, Form, Gallery, Hint, List, Loading, Modal, Navbar, Pagination, Pane, Panel, Progress, Row, Score, SearchField, Section, SideMenu, Slider, Spinner, SubMenu, Switch, Table, TagInput, Text, Thumbnail } from './index.ts';
 import { BlockedIcon, DownloadIcon, ImportingIcon, PausedIcon, SearchingIcon, ValidatingIcon, WaitingIcon } from './index.ts';
-import { Play, Plus, SlidersHorizontal } from 'lucide-react';
+import { Menu as MenuIcon, Play, Plus, SlidersHorizontal } from 'lucide-react';
 
 const variants = ['primary', 'ghost', 'danger', 'ghost-danger', 'link', 'link-inherit'];
 const label = variant => variant[0].toUpperCase() + variant.slice(1).replace('-', ' ');
@@ -268,6 +268,16 @@ const SideMenuSample = () => {
       </div>
       <Pane>{sections.find(section => section.value === value).content}</Pane>
     </div>
+  );
+};
+
+// On a narrow screen the menu is in a panel at the left edge, and its items lie on the panel.
+const SideMenuDrawerSample = () => {
+  const [value, setValue] = useState(sections[0].value);
+  return (
+    <Panel side="left" label="Sections menu" title="Sections" trigger={<Button iconOnly><MenuIcon /></Button>}>
+      <SideMenu bare aria-label="Sections" value={value} onValueChange={setValue} items={sections} />
+    </Panel>
   );
 };
 
@@ -552,6 +562,7 @@ const Sheet = () => {
           <section className={wide}>
             <h1 className={h1}>Side menu</h1>
             <SideMenuSample />
+            <SideMenuDrawerSample />
           </section>
           <section className={wide}><h1 className={h1}>Sub menu</h1><SubMenu aria-label="Sections" defaultValue="Item 1" items={pages} /></section>
         </div>

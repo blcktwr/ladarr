@@ -214,6 +214,7 @@
     /* A slab casts a shadow on the page: a list below it, a side panel to its left. */
     --slab-shadow: inset 0 1px 0 rgb(255 255 255 / 8%), 0 0 0 1px var(--color-outline), 0 12px 32px rgb(0 0 0 / 50%);
     --panel-shadow: 0 0 0 1px var(--color-outline), -12px 0 32px rgb(0 0 0 / 50%);
+    --panel-shadow-left: 0 0 0 1px var(--color-outline), 12px 0 32px rgb(0 0 0 / 50%);
     --navbar-edge: 0 1px 0 rgb(255 255 255 / 5%);
     /* The tab bar of the navbar on a narrow screen has its edge on top. */
     --tabbar-edge: 0 -1px 0 rgb(255 255 255 / 5%);
@@ -291,6 +292,7 @@
     --bar-edge: 0 1px 0 #000000, 0 2px 4px rgb(0 0 0 / 15%);
     --slab-shadow: inset 0 1px 0 #ffffff, 0 0 0 1px var(--color-outline), 0 8px 24px rgb(0 0 0 / 12%);
     --panel-shadow: 0 0 0 1px var(--color-outline), -8px 0 24px rgb(0 0 0 / 12%);
+    --panel-shadow-left: 0 0 0 1px var(--color-outline), 8px 0 24px rgb(0 0 0 / 12%);
     --navbar-edge: 0 1px 0 rgb(0 0 0 / 8%);
     --tabbar-edge: 0 -1px 0 rgb(0 0 0 / 8%);
     --groove: inset 0 1px 0 rgb(0 0 0 / 10%), inset 0 2px 0 #ffffff;

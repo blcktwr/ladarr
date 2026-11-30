@@ -401,30 +401,48 @@ test.describe('phone', () => {
     await expect(page.getByRole('listbox')).toBeHidden();
   });
 
-  test('the settings menu is not on the page, and a button in the row of the title opens it', async ({ page }) => {
+  test('the settings menu is not on the page, and a button before the title in its row opens it', async ({ page }) => {
     await openSettings(page);
     await expect(settingsMenu(page)).toBeHidden();
     await expect(signOut(page)).toBeHidden();
     await expect(menuButton(page)).toBeVisible();
     const [button, title] = await Promise.all([box(menuButton(page)), box(sectionTitle(page, 'General'))]);
     near((button.top + button.bottom) / 2, (title.top + title.bottom) / 2, 'middle of the menu button, against the title', 4);
+    expect(button.right, 'right edge of the menu button, against the left edge of the title').toBeLessThanOrEqual(title.left);
     // The page has a margin of 20px on a phone.
-    near(button.right, (await view(page)).width - 20, 'right edge of the menu button', 4);
+    near(button.left, 20, 'left edge of the menu button', 4);
   });
 
-  test('the settings menu opens as a drawer at the right edge of the window', async ({ page }) => {
+  test('the settings menu opens as a drawer at the left edge of the window', async ({ page }) => {
     await openMenu(page);
     const drawer = settingsDrawer(page);
     await settle(page);
     const edge = await box(drawer);
-    near(edge.right, (await view(page)).width, 'right edge of the drawer', 2);
-    expect(edge.left, 'left edge of the drawer').toBeGreaterThan(0);
+    near(edge.left, 0, 'left edge of the drawer', 2);
+    // The veil shows at the right of the drawer.
+    expect(edge.right, 'right edge of the drawer').toBeLessThan((await view(page)).width);
     await expect(settingsMenu(drawer)).toBeVisible();
     await expect(settingsMenu(drawer).getByRole('tab')).toHaveCount(6);
     for (const name of ['General', 'Media', 'Connections', 'Telemetry', 'Backups', 'Help']) {
       await expect(settingsMenu(drawer).getByRole('tab', { name, exact: true }), `tab ${name}`).toBeVisible();
     }
     await expect(signOut(drawer)).toBeVisible();
+  });
+
+  test('the options are part of the drawer, not a box inside it', async ({ page }) => {
+    await openMenu(page);
+    const drawer = settingsDrawer(page);
+    await settle(page);
+    const list = settingsMenu(drawer);
+    const look = await list.evaluate((el) => {
+      const { boxShadow, backgroundColor, backgroundImage } = getComputedStyle(el);
+      return { boxShadow, backgroundColor, backgroundImage };
+    });
+    expect(look, 'look of the list of options').toEqual({ boxShadow: 'none', backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none' });
+    const [panel, tab] = await Promise.all([box(drawer), box(list.getByRole('tab').first())]);
+    expect(tab.left, 'left edge of the first option, against the drawer').toBeGreaterThanOrEqual(panel.left);
+    expect(tab.right, 'right edge of the first option, against the drawer').toBeLessThanOrEqual(panel.right);
+    expect(tab.width, 'width of the first option, against the width of the drawer').toBeGreaterThanOrEqual(panel.width - 40);
   });
 
   test('a tab of the drawer opens its section and closes the drawer', async ({ page }) => {
@@ -488,6 +506,11 @@ test.describe('desktop', () => {
     expect(add.right, 'right edge of the Add button, against the more actions button').toBeLessThanOrEqual(more.left);
     expect(add.left, 'left edge of the Add button, against the middle of the window').toBeGreaterThan(DESKTOP.width / 2);
     expect(add.bottom, 'bottom of the Add button, against the top of the scores').toBeLessThanOrEqual(tmdb.top);
+  });
+
+  test('the settings menu keeps its slab on the page', async ({ page }) => {
+    await openSettings(page);
+    expect(await settingsMenu(page).evaluate((el) => getComputedStyle(el).boxShadow), 'shadow of the list of options').not.toBe('none');
   });
 
   test('the settings menu stays on the page, and a tab changes the title', async ({ page }) => {

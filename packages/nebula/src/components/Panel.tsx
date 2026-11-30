@@ -23,12 +23,14 @@ type PanelProps = Omit<Dialog.Root.Props, 'children' | 'modal'> & {
   // md (the default) is 360px. lg is 45% of the window and xl is half of it, such as for a long content. A panel that
   // opens over another one ignores this size and takes its width from the panel under it.
   size?: keyof typeof widths;
+  // The edge of the screen that the panel lies on. left is for a menu, as the one of a narrow screen.
+  side?: 'left' | 'right';
   children?: ReactNode;
 };
 
-// A side panel is a slab of stone along the right edge of the screen, over the veil of a modal. Esc or a click on the
-// veil closes it. trigger is the button that opens it; label names both.
-export function Panel({ trigger, label, title, size = 'md', children, open, onOpenChange, ...props }: PanelProps) {
+// A side panel is a slab of stone along the right edge of the screen (or the left edge, with side), over the veil of a
+// modal. Esc or a click on the veil closes it. trigger is the button that opens it; label names both.
+export function Panel({ trigger, label, title, size = 'md', side = 'right', children, open, onOpenChange, ...props }: PanelProps) {
   // The dialog works with open, or by itself when a trigger opens it. Either way the alerts wait under it.
   const [showing, setShowing] = useState(false);
   useModalRegistration(open ?? showing);
@@ -50,7 +52,7 @@ export function Panel({ trigger, label, title, size = 'md', children, open, onOp
         {trigger && <Dialog.Trigger render={trigger} aria-label={label} />}
         <Dialog.Portal>
           <Dialog.Backdrop className={veil} />
-          <Dialog.Popup aria-label={label} style={{ width }} className="fixed inset-y-0 right-0 box-border flex flex-col gap-4 max-w-full overflow-y-auto p-4 outline-none bg-(image:--grain) bg-pane shadow-(--panel-shadow) text-ink">
+          <Dialog.Popup aria-label={label} style={{ width }} className={`fixed inset-y-0 ${side === 'left' ? 'left-0 shadow-(--panel-shadow-left)' : 'right-0 shadow-(--panel-shadow)'} box-border flex flex-col gap-4 max-w-full overflow-y-auto p-4 outline-none bg-(image:--grain) bg-pane text-ink`}>
             <div className="flex items-center gap-4">
               {title !== undefined && <Text variant="heading" className="min-w-0">{title}</Text>}
               <Dialog.Close className="ml-auto shrink-0" render={<Button variant="ghost" iconOnly aria-label="Close" />}><X /></Dialog.Close>

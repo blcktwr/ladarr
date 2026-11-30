@@ -2,7 +2,8 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Panel } from '../index.ts';
 
-const widthOf = (name: string) => document.querySelector<HTMLElement>(`[role="dialog"][aria-label="${name}"]`)!.style.width;
+const popupOf = (name: string) => document.querySelector<HTMLElement>(`[role="dialog"][aria-label="${name}"]`)!;
+const widthOf = (name: string) => popupOf(name).style.width;
 
 describe('Panel stack', () => {
   it('keeps the width of its size when no panel is under it', () => {
@@ -40,5 +41,27 @@ describe('Panel stack', () => {
 
     const title = screen.getByRole('heading', { name: 'Logs of Firefly' });
     expect(title.parentElement).toBe(screen.getByLabelText('Close').parentElement);
+  });
+
+  it('opens at the right edge by default', () => {
+    render(
+      <Panel open onOpenChange={() => undefined} label="First">
+        <p>Body</p>
+      </Panel>,
+    );
+
+    expect(popupOf('First').classList.contains('right-0')).toBe(true);
+    expect(popupOf('First').classList.contains('left-0')).toBe(false);
+  });
+
+  it('opens at the left edge with side left', () => {
+    render(
+      <Panel open onOpenChange={() => undefined} label="First" side="left">
+        <p>Body</p>
+      </Panel>,
+    );
+
+    expect(popupOf('First').classList.contains('left-0')).toBe(true);
+    expect(popupOf('First').classList.contains('right-0')).toBe(false);
   });
 });
