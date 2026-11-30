@@ -303,6 +303,12 @@ export function Discovery() {
           </div>
         </>
       )}
+      {/* With no result yet, the spinner of the first load stays. */}
+      {isFetchingNextPage && hasResults && (
+        <div className="grid place-items-center">
+          <Spinner label={t('Loading')} />
+        </div>
+      )}
       {hasNextPage && <div ref={more} aria-hidden="true" className="h-px" />}
     </div>
   );

@@ -160,6 +160,11 @@ function LibraryList() {
           </Gallery>
         </div>
       )}
+      {isFetchingNextPage && (
+        <div className="grid place-items-center">
+          <Spinner label={t('Loading')} />
+        </div>
+      )}
       {hasNextPage && <div ref={more} aria-hidden="true" className="h-px" />}
     </div>
   );
