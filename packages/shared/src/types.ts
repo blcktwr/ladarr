@@ -101,6 +101,18 @@ export type TitlePreview = SearchResult & { date: string | null; backdropPath: s
 
 export type CastMember = { id: number; name: string; character: string; profilePath: string | null };
 
+// The scores of a title on Rotten Tomatoes. A score and its rating are absent when Rotten Tomatoes gives none.
+export type RottenTomatoesRatings = {
+  title: string;
+  year: number;
+  url: string;
+  criticsRating?: 'Certified Fresh' | 'Fresh' | 'Rotten';
+  criticsScore?: number;
+  audienceRating?: 'Upright' | 'Spilled';
+  audienceScore?: number;
+};
+export type RatingsResponse = { ratings: RottenTomatoesRatings | null };
+
 // An actor and the movies and series in the credits of the actor.
 export type PersonCredits = { person: { id: number; name: string; profilePath: string | null; alsoKnownAs: string[]; popularity: number | null }; credits: SearchResult[] };
 

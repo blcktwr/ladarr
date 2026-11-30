@@ -3,23 +3,28 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.ts';
 import { emptyData, open } from '../../src/core/db.ts';
 import { metadataRefreshHandler } from '../../src/jobs/metadata-refresh.ts';
 import { queueInitialHandler } from '../../src/jobs/queue-initial.ts';
+import { createRottenTomatoes } from '../../src/metadata/rotten-tomatoes.ts';
 import { createTmdb } from '../../src/metadata/tmdb.ts';
+import { seerr } from '../../src/proxy/seerr.ts';
 import { MIB, startPipeline, until } from '../helpers/test-pipeline.ts';
 import { tempCacheDir } from '../helpers/test-cache.ts';
+import { blockOutside, createRtFixture, MOVIE_RATINGS, SHOW_RATINGS } from '../helpers/test-rotten-tomatoes.ts';
 import { createTmdbFixture, FakeWholphin, MOVIE_ID, OTHER_MOVIE_ID, OTHER_SERIES_ID, PERSON_ID, seedMovie, seedSeries, SERIES_ID } from '../helpers/test-wholphin.ts';
 
 const RELEASE = 'Movie.Name.2019.1080p.BluRay.x264-GRP';
 const PACK = 'Show.Name.S01.1080p.WEB-DL.DDP5.1-GRP';
 
-type StartOptions = { tmdb?: boolean };
+type StartOptions = { tmdb?: boolean; rottenTomatoes?: boolean };
 
-async function start({ tmdb: withTmdb = true }: StartOptions = {}) {
+async function start({ tmdb: withTmdb = true, rottenTomatoes: withRt = true }: StartOptions = {}) {
   const fixture = createTmdbFixture();
+  const rt = createRtFixture();
+  const rottenTomatoes = withRt ? createRottenTomatoes({ fetch: rt.fetch, url: 'https://rt.test/queries', cacheDir: tempCacheDir() }) : undefined;
   const tmdb = withTmdb ? createTmdb({ apiKey: 'k', fetch: fixture.fetch, baseUrl: 'https://tmdb.test/3', spacingMs: 0, ttlMs: 0, cacheDir: tempCacheDir() }) : undefined;
   const pipe = await startPipeline({
     handlers: ({ db, events, queue, finder }) => ({
@@ -28,14 +33,15 @@ async function start({ tmdb: withTmdb = true }: StartOptions = {}) {
     }),
   });
   pipe.db.data.settings.defaultRoots = { movie: 'movie', tv: 'tv' };
-  const app = await pipe.api({ tmdb });
+  const app = await pipe.api({ tmdb, rottenTomatoes });
   const root = app.base.replace(/\/api$/, '');
   const wholphin = new FakeWholphin(`${root}/seerr/api/v1`, pipe.db.data.apiKey!);
-  return { pipe, app, fixture, wholphin };
+  return { pipe, app, fixture, rt, tmdb, rottenTomatoes, wholphin };
 }
 
 type Rig = Awaited<ReturnType<typeof start>>;
 let rig: Rig | undefined;
+beforeAll(blockOutside);
 afterEach(async () => {
   rig?.app.close();
   await rig?.pipe.stop();
@@ -43,6 +49,12 @@ afterEach(async () => {
 });
 
 const resultOf = (body: any, mediaType: string, id: number) => body.results.find((result: any) => result.mediaType === mediaType && result.id === id);
+
+const RATINGS_PATHS = [`/movie/${MOVIE_ID}/ratings`, `/tv/${SERIES_ID}/ratings`];
+
+async function expectNoRatings(wholphin: FakeWholphin, paths = RATINGS_PATHS) {
+  for (const path of paths) expect(await wholphin.raw('GET', path), path).toEqual({ status: 200, body: {} });
+}
 
 const expectMedia = (body: any, kinds: string[]) => {
   expect(body.results.length, JSON.stringify(body)).toBeGreaterThan(0);
@@ -148,7 +160,7 @@ describe('the Seerr API for Wholphin', () => {
     const details = await wholphin.movie(MOVIE_ID, 'es');
     expect(details).toMatchObject({ id: MOVIE_ID, title: 'Movie Name', credits: { cast: expect.any(Array) }, mediaInfo: { id: MOVIE_ID, tmdbId: MOVIE_ID, status: 1, jellyfinMediaId: null } });
     expect(details.credits.cast.length).toBeGreaterThan(0);
-    expect(await wholphin.movieRatings(MOVIE_ID)).toEqual({});
+    expect(await wholphin.movieRatings(MOVIE_ID)).toEqual(MOVIE_RATINGS);
 
     const similar = await wholphin.movieSimilar(MOVIE_ID, 1, 'es');
     for (const result of similar.results) expect(result).toMatchObject({ mediaType: 'movie', mediaInfo: { tmdbId: OTHER_MOVIE_ID } });
@@ -178,7 +190,7 @@ describe('the Seerr API for Wholphin', () => {
     const details = await wholphin.tv(SERIES_ID, 'es');
     expect(details).toMatchObject({ id: SERIES_ID, name: 'Show Name', credits: { cast: expect.any(Array) }, mediaInfo: { id: SERIES_ID, tmdbId: SERIES_ID, status: 1, jellyfinMediaId: null } });
     expect(details.mediaInfo.seasons).toEqual(expect.arrayContaining([expect.objectContaining({ seasonNumber: 1 }), expect.objectContaining({ seasonNumber: 2 })]));
-    expect(await wholphin.tvRatings(SERIES_ID)).toEqual({});
+    expect(await wholphin.tvRatings(SERIES_ID)).toEqual(SHOW_RATINGS);
 
     const similar = await wholphin.tvSimilar(SERIES_ID, 1, 'es');
     for (const result of similar.results) expect(result).toMatchObject({ mediaType: 'tv', mediaInfo: { tmdbId: OTHER_SERIES_ID } });
@@ -197,6 +209,55 @@ describe('the Seerr API for Wholphin', () => {
     });
     for (const result of similar.results) expect(result).toMatchObject({ posterPath: '/other-show.jpg', firstAirDate: '2021-01-01' });
     for (const result of recommendations.results) expect(result).toMatchObject({ posterPath: '/other-show.jpg', firstAirDate: '2021-01-01' });
+  });
+
+  it('answers the ratings on the Seerr port', async () => {
+    rig = await start();
+    const { pipe, tmdb, rottenTomatoes } = rig;
+    const server = seerr({ events: pipe.events, enqueue: vi.fn(), tmdb, rottenTomatoes }).listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    try {
+      const wholphin = new FakeWholphin(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`, pipe.db.data.apiKey!);
+      expect(await wholphin.movieRatings(MOVIE_ID)).toEqual(MOVIE_RATINGS);
+      expect(await wholphin.tvRatings(SERIES_ID)).toEqual(SHOW_RATINGS);
+      rig.rt.state.hits = [];
+      await expectNoRatings(wholphin, [`/movie/${OTHER_MOVIE_ID}/ratings`]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  it.each<[string, (rig: Rig) => void]>([
+    ['no title matches', ({ rt }) => void (rt.state.hits = [])],
+    ['Rotten Tomatoes fails', ({ rt }) => void (rt.state.outage = true)],
+    ['TMDB is down', ({ fixture }) => void (fixture.state.outage = true)],
+  ])('answers empty ratings when %s', async (_name, arrange) => {
+    rig = await start();
+    arrange(rig);
+    await expectNoRatings(rig.wholphin);
+  });
+
+  it.each<[string, StartOptions]>([
+    ['the TMDB key', { tmdb: false }],
+    ['a Rotten Tomatoes client', { rottenTomatoes: false }],
+  ])('answers empty ratings without %s', async (_name, options) => {
+    rig = await start(options);
+    await expectNoRatings(rig.wholphin);
+  });
+
+  it('answers empty ratings for an incorrect or unknown ID', async () => {
+    rig = await start();
+    await expectNoRatings(rig.wholphin, ['/movie/abc/ratings', '/tv/0/ratings', '/movie/999999/ratings', '/tv/999999/ratings']);
+    expect(rig.rt.calls).toEqual([]);
+  });
+
+  it('refuses the ratings without the API key', async () => {
+    rig = await start();
+    for (const path of RATINGS_PATHS) {
+      for (const apiKey of [null, 'wrong']) expect(await rig.wholphin.raw('GET', path, { apiKey })).toMatchObject({ status: 401, body: { status: 401, message: 'Unauthorized' } });
+    }
+    expect(rig.rt.calls).toEqual([]);
   });
 
   it('marks every person credit', async () => {

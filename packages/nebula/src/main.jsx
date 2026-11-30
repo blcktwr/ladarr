@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
-import { ActionMenu, Activity, alert, Alerts, Backdrop, Background, Badge, Button, Checkbox, Confirm, Details, Divider, Dropdown, EmptyState, Field, Form, Gallery, Hint, List, Loading, Modal, Navbar, Pagination, Pane, Panel, Progress, Row, SearchField, Section, SideMenu, Slider, Spinner, SubMenu, Switch, Table, TagInput, Text, Thumbnail } from './index.ts';
+import { ActionMenu, Activity, alert, Alerts, Backdrop, Background, Badge, Button, Checkbox, Confirm, Details, Divider, Dropdown, EmptyState, Field, Form, Gallery, Hint, List, Loading, Modal, Navbar, Pagination, Pane, Panel, Progress, Row, Score, SearchField, Section, SideMenu, Slider, Spinner, SubMenu, Switch, Table, TagInput, Text, Thumbnail } from './index.ts';
 import { BlockedIcon, DownloadIcon, ImportingIcon, PausedIcon, SearchingIcon, ValidatingIcon, WaitingIcon } from './index.ts';
 import { Play, Plus, SlidersHorizontal } from 'lucide-react';
 
@@ -307,6 +307,9 @@ const Header = () => {
 
 // The page is one column of the width of the navbar's content. The samples flow in columns, and the wide ones span all of them.
 // The space after a section is padding: the columns drop a margin at the end of a column, before a wide section.
+// A plain block that stands for the logo of the source of a score.
+const sampleLogo = width => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 40"><rect width="${width}" height="40" rx="6" fill="gray"/></svg>`)}`;
+
 const card = 'grid gap-4 pb-14 break-inside-avoid';
 const wide = `${card} [column-span:all]`;
 
@@ -395,6 +398,16 @@ const Sheet = () => {
             <Pane>
               <div className="flex flex-wrap gap-3">
                 {['neutral', 'accent', 'success', 'warning', 'danger'].map(tone => <Badge key={tone} tone={tone}>{label(tone)}</Badge>)}
+              </div>
+            </Pane>
+          </section>
+          <section className={card}>
+            <h1 className={h1}>Score</h1>
+            <Pane>
+              <div className="flex flex-wrap items-center gap-6">
+                <Score image={sampleLogo(96)} label="Wide logo" href="#score">8.4</Score>
+                <Score image={sampleLogo(40)} label="Square logo" size="lg">87%</Score>
+                <Score image={sampleLogo(96)} label="Logo alone" href="#score" />
               </div>
             </Pane>
           </section>

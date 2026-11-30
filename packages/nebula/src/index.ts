@@ -38,6 +38,7 @@ export { Pane } from './components/Pane.tsx';
 export { Panel } from './components/Panel.tsx';
 export { Progress } from './components/Progress.tsx';
 export { Row } from './components/Row.tsx';
+export { Score } from './components/Score.tsx';
 export { SearchField } from './components/SearchField.tsx';
 export { SearchableDropdown } from './components/SearchableDropdown.tsx';
 export { Section } from './components/Section.tsx';

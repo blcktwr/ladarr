@@ -688,8 +688,21 @@ export function seerrRouter(deps: CompatDeps) {
 
   router.get('/movie/:id', details('movie'));
   router.get('/tv/:id', details('tv'));
-  router.get('/movie/:id/ratings', (_req, res) => void res.json({}));
-  router.get('/tv/:id/ratings', (_req, res) => void res.json({}));
+
+  // A caller reads an error as a failure of the title, so a title with no scores answers with an empty object.
+  const ratings = (mediaType: MediaType): RequestHandler => async (req, res) => {
+    const id = positiveId(req.params.id);
+    if (!id || !deps.tmdb || !deps.rottenTomatoes) return void res.json({});
+    try {
+      res.json((await deps.rottenTomatoes.ratings(await deps.tmdb.details(mediaType, id))) ?? {});
+    } catch (error) {
+      if (!(error instanceof TmdbError)) throw error;
+      res.json({});
+    }
+  };
+
+  router.get('/movie/:id/ratings', ratings('movie'));
+  router.get('/tv/:id/ratings', ratings('tv'));
 
   const related = (mediaType: MediaType, kind: 'similar' | 'recommendations'): RequestHandler => async (req, res) => {
     const id = positiveId(req.params.id);

@@ -696,6 +696,8 @@ export const es: Record<string, string> = {
   '{season} — {available} of {eligible} episodes': '{season} — {available} de {eligible} episodios',
   'Cast': 'Reparto',
   'Recommendations': 'Recomendaciones',
+  'Rotten Tomatoes critics': 'Críticos de Rotten Tomatoes',
+  'Rotten Tomatoes audience': 'Audiencia de Rotten Tomatoes',
   'Upgrade': 'Mejorar',
   'TMDB status: {status}': 'Estado en TMDB: {status}',
   'Digital or physical release: {date}': 'Estreno digital o físico: {date}',

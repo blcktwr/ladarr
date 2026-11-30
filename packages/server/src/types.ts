@@ -16,11 +16,12 @@ import type { createFinder } from './library/grab/finder.ts';
 import type { createIndexerService } from './library/grab/torznab.ts';
 import type { createImportStatus } from './library/imports/status.ts';
 import type { ffprobeRaw, probeFile } from './library/probe.ts';
+import type { createRottenTomatoes } from './metadata/rotten-tomatoes.ts';
 import type { createTmdb } from './metadata/tmdb.ts';
 import type { createRestorer } from './system/restore.ts';
 
 export type Services = { queue: Queue; finder: Finder; poller: Poller; clients: Clients; importStatus?: ImportStatus };
-export type AppOptions = { services?: Services; urlBase?: string; events?: Events; webDir?: string; devOrigin?: string; heartbeat?: () => number; tmdb?: Tmdb; configDir?: string; backupDir?: string; enqueue?: (input: EnqueueInput) => ReturnType<typeof enqueueJob>; cancelJob?: (id: string) => void; persist?: () => void; restorer?: Restorer; indexers?: IndexerService; installUpdate?: () => Promise<{ version: string }>; pauseQueue?: () => Promise<void>; resumeQueue?: () => void; restart?: () => void; reset?: () => Promise<void> };
+export type AppOptions = { services?: Services; urlBase?: string; events?: Events; webDir?: string; devOrigin?: string; heartbeat?: () => number; tmdb?: Tmdb; rottenTomatoes?: RottenTomatoes; configDir?: string; backupDir?: string; enqueue?: (input: EnqueueInput) => ReturnType<typeof enqueueJob>; cancelJob?: (id: string) => void; persist?: () => void; restorer?: Restorer; indexers?: IndexerService; installUpdate?: () => Promise<{ version: string }>; pauseQueue?: () => Promise<void>; resumeQueue?: () => void; restart?: () => void; reset?: () => Promise<void> };
 export type Settings = {
   setupCompleted: boolean;
   // The language of the interface. The server sends no text in it.
@@ -1139,6 +1140,17 @@ export type TmdbOptions = {
 // The answers of TMDB are outside data, so these helpers read them without trusting their shape.
 export type TmdbRaw = any;
 export type Tmdb = ReturnType<typeof createTmdb>;
+export type RottenTomatoesOptions = {
+  cacheDir: string;
+  fetch?: typeof fetch;
+  // The full address of the search.
+  url?: string;
+  timeoutMs?: number;
+  ttlMs?: number;
+  // Asked on each use, so a change of the settings acts at once.
+  enabled?: () => boolean;
+};
+export type RottenTomatoes = ReturnType<typeof createRottenTomatoes>;
 export type BackupLimits = ZipLimits & { zipBytes: number };
 export type MigrationBackupQuality = readonly [name: string, source: string, resolution: number];
 export type Row = Record<string, unknown>;
@@ -1210,7 +1222,7 @@ export type Existing = {
   episodes: SourceEpisode[];
 };
 export type MigrationPlan = { rows: MigrationRow[]; requests: Map<string, LedgerEntry['request']>; existing: Map<string, Existing> };
-export type CompatDeps = { tmdb?: Tmdb; events: Events; enqueue: (input: EnqueueInput) => Job; services?: Services };
+export type CompatDeps = { tmdb?: Tmdb; rottenTomatoes?: RottenTomatoes; events: Events; enqueue: (input: EnqueueInput) => Job; services?: Services };
 // A command that a caller sent. A search command lists the entries that it started and the search jobs of those entries.
 // The search ends when its jobs end, so a command that a restart interrupted still ends, and a later search of the same entry does not change it.
 export type CompatCommand = {

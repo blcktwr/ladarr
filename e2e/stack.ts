@@ -23,7 +23,7 @@ echo '{"format":{"duration":"2700.0","format_name":"matroska,webm"},"streams":[{
 `;
 
 // The real server (packages/server/src/index.ts) in its own process, on a temp config folder.
-// TMDB, the Torznab indexer, qBittorrent, and ffprobe are local fakes. Nothing reaches a real service.
+// TMDB, Rotten Tomatoes, the Torznab indexer, qBittorrent, and ffprobe are local fakes. Nothing reaches a real service.
 export async function startStack() {
   // A short path, because the folder paths show in the pages, and a long path can break a narrow layout.
   const dir = realpathSync(mkdtempSync('/tmp/ladarr-e2e-'));
@@ -60,6 +60,8 @@ export async function startStack() {
         LADARR_WEB_DIR: join(ROOT, 'packages/webapp/dist'),
         LADARR_TMDB_BASE_URL: tmdb.url,
         LADARR_TMDB_IMAGE_URL: `${tmdb.url}/t/p`,
+        // Without this value, the server calls the real search.
+        LADARR_ROTTEN_TOMATOES_URL: `${tmdb.url}/rotten-tomatoes`,
         // The tests and the benchmark call the server without a URL base.
         LADARR_URL_BASE: '',
         // The proxy ports are not part of this test stack. The tests that need them start the app directly.

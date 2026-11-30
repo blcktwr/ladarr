@@ -1,12 +1,12 @@
 import type { LibraryType } from '@ladarr/shared/enums';
-import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, PersonCredits, PlanRequest, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, SettingsResponse, TitleDetail, TitlePreview, TitleSummary, TorrentUploadPreview, UpgradeQuality } from '@ladarr/shared/types';
+import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, PersonCredits, PlanRequest, RatingsResponse, RottenTomatoesRatings, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, SettingsResponse, TitleDetail, TitlePreview, TitleSummary, TorrentUploadPreview, UpgradeQuality } from '@ladarr/shared/types';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowLeft, Ban, ChevronDown, ChevronUp, Download, Plus, Trash2 } from 'lucide-react';
 import { Link as RouterLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { api, ApiError, upload } from '../../lib/api.ts';
 import { ResultItem } from '../search/result-item.tsx';
-import { Actions, ActionMenu, Backdrop, Badge, Button, Checkbox, DropFileField, Dropdown, EmptyState, Gallery, Modal, MultiSelect, Pane, Section, Spinner, SubMenu, Table, Text, Thumbnail, type ThumbnailState } from 'nebula';
+import { Actions, ActionMenu, Backdrop, Badge, Button, Checkbox, DropFileField, Dropdown, EmptyState, Gallery, Modal, MultiSelect, Pane, Score, Section, Spinner, SubMenu, Table, Text, Thumbnail, type ThumbnailState } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { Link, LoadFailed, LoadingGallery, pageWidth, pageWidthContent } from '../../components/index.ts';
 import { ModalActions } from '../../components/modal-actions.tsx';
@@ -16,7 +16,15 @@ import { useLive } from '../../lib/live.ts';
 import { StatusText } from '../../lib/status.tsx';
 import { useQueueNotice } from '../../lib/queue-notice.ts';
 import imdbLogo from '../../assets/imdb-logo.svg';
+import popcornmeterCertified from '../../assets/popcornmeter-certified.svg';
+import popcornmeterEmpty from '../../assets/popcornmeter-empty.svg';
+import popcornmeterNegative from '../../assets/popcornmeter-negative.svg';
+import popcornmeterPositive from '../../assets/popcornmeter-positive.svg';
 import tmdbLogo from '../../assets/tmdb-logo.svg';
+import tomatometerCertified from '../../assets/tomatometer-certified.svg';
+import tomatometerEmpty from '../../assets/tomatometer-empty.svg';
+import tomatometerNegative from '../../assets/tomatometer-negative.svg';
+import tomatometerPositive from '../../assets/tomatometer-positive.svg';
 import { BulkActions, PlanDialog, useSelection } from './library-bulk.tsx';
 import { AddManuallyDialog, ImportBackupDialog } from './catalog-import.tsx';
 import { FileInfoDialog } from './library-files.tsx';
@@ -474,22 +482,6 @@ function Controls({ children }: { children?: ReactNode }) {
   );
 }
 
-// The logos open the title on IMDb and TMDB.
-function TitleLinks({ imdbId, tmdbId, mediaType }: { imdbId: string | null; tmdbId: number; mediaType: string }) {
-  return (
-    <div className="flex items-center gap-6">
-      <a href={`https://www.themoviedb.org/${mediaType === 'tv' ? 'tv' : 'movie'}/${tmdbId}`} target="_blank" rel="noreferrer">
-        <img src={tmdbLogo} alt="TMDB" className="h-5 w-auto" />
-      </a>
-      {imdbId !== null && (
-        <a href={`https://www.imdb.com/title/${imdbId}/`} target="_blank" rel="noreferrer">
-          <img src={imdbLogo} alt="IMDb" className="h-5 w-auto" />
-        </a>
-      )}
-    </div>
-  );
-}
-
 // A TMDB date is a day with no time zone. UTC keeps the browser from moving it to the day before.
 const formatDate = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString(getLanguage(), { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -552,6 +544,26 @@ const factsOf = (header: Header, mediaType?: string) =>
     header.genres.join(', '),
   ].filter(Boolean);
 
+const tomatometer = { 'Certified Fresh': tomatometerCertified, Fresh: tomatometerPositive, Rotten: tomatometerNegative };
+
+// The search gives no certification for the audience, so a high score stands for it.
+const popcornmeter = (score: number) => (score >= 90 ? popcornmeterCertified : score >= 60 ? popcornmeterPositive : popcornmeterNegative);
+
+const percent = (score?: number) => (score === undefined ? '--' : `${score}%`);
+
+// A score that Rotten Tomatoes does not give, or that did not arrive, shows the empty icon.
+function RottenTomatoesScores({ mediaType, tmdbId }: { mediaType: string; tmdbId: number }) {
+  const { data, isPending } = useQuery<RatingsResponse>({ queryKey: [`/search/${mediaType}/${tmdbId}/ratings`] });
+  if (isPending) return null;
+  const { criticsRating, criticsScore, audienceScore }: Partial<RottenTomatoesRatings> = data?.ratings ?? {};
+  return (
+    <>
+      <Score image={criticsRating ? tomatometer[criticsRating] : tomatometerEmpty} label={t('Rotten Tomatoes critics')} size="lg">{percent(criticsScore)}</Score>
+      <Score image={audienceScore === undefined ? popcornmeterEmpty : popcornmeter(audienceScore)} label={t('Rotten Tomatoes audience')} size="lg">{percent(audienceScore)}</Score>
+    </>
+  );
+}
+
 // The hero of a title has one shape for a movie and for a series. The parts below it are the ones that differ.
 // The children are the extra facts of a person. A photo of a person is not a poster, so it has its own size.
 function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities, onQuality, type, state, stateLabel, controls, children }: { header: Header; posterSize?: 'w342' | 'h632'; mediaType?: string; tmdbId?: number; qualities?: DownloadedQuality[]; onQuality?: (quality: DownloadedQuality) => void; type?: string; state?: ThumbnailState; stateLabel?: string; controls?: ReactNode; children?: ReactNode }) {
@@ -568,15 +580,24 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities
             <Thumbnail size="lg" image={posterUrl(header.posterPath, posterSize) ?? ''} title="" year="" type={type} state={state} stateLabel={stateLabel} />
           </div>
           <div className="grid gap-3 grow basis-64 min-w-0 self-center">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Text variant="title">{`${header.title}${header.year ? ` (${header.year})` : ''}`}</Text>
-              {header.rating !== null && <Badge>{header.rating.toFixed(1)}</Badge>}
+              {mediaType !== undefined && header.imdbId !== null && <Score image={imdbLogo} label="IMDb" href={`https://www.imdb.com/title/${header.imdbId}/`} />}
             </div>
-            {facts.length > 0 && <Text>{facts.join(' | ')}</Text>}
+            {(facts.length > 0 || header.originalLanguage) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {facts.length > 0 && <Text>{facts.join(' | ')}</Text>}
+                {header.originalLanguage && <LanguageBadge code={header.originalLanguage} />}
+              </div>
+            )}
             {header.overview && <Text>{header.overview}</Text>}
-            {mediaType !== undefined && tmdbId !== undefined && <TitleLinks imdbId={header.imdbId} tmdbId={tmdbId} mediaType={mediaType} />}
             {header.date && <Text variant="small">{formatDate(header.date)}</Text>}
-            {header.originalLanguage && <LanguageBadge code={header.originalLanguage} />}
+            {mediaType !== undefined && tmdbId !== undefined && (
+              <div className="flex flex-wrap items-center gap-6">
+                <Score image={tmdbLogo} label="TMDB" href={`https://www.themoviedb.org/${mediaType === 'tv' ? 'tv' : 'movie'}/${tmdbId}`}>{header.rating?.toFixed(1)}</Score>
+                <RottenTomatoesScores mediaType={mediaType} tmdbId={tmdbId} />
+              </div>
+            )}
             {qualities && qualities.length > 0 && (
               <div className="mt-4 flex items-center gap-2">
                 {qualities.map((quality) => (

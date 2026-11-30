@@ -1,11 +1,14 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { RT_MOVIE, RT_SHOW } from '../packages/server/tests/helpers/test-rotten-tomatoes.ts';
 
 // A small TMDB for tests. It knows one movie and one series, and it speaks the part of API v3 that ladarr uses.
+// It also answers the Rotten Tomatoes search.
 // The benchmark also asks for movies 900001 to 900026. Each one is a movie with a name from this list.
 const MOVIE = { id: 2, title: 'Movie Name', original_title: 'Movie Name', release_date: '2019-06-01', overview: 'A movie for the end-to-end tests.', original_language: 'en', poster_path: '/movie-poster.svg', backdrop_path: '/movie-backdrop.svg', genre_ids: [28] };
 const SERIES = { id: 1, name: 'Show Name', original_name: 'Show Name', first_air_date: '2020-01-01', overview: 'A series for the end-to-end tests.', original_language: 'en', poster_path: null, genre_ids: [35] };
 const TWO_SEASONS = { id: 3, name: 'Two Seasons', original_name: 'Two Seasons', first_air_date: '2021-01-01', overview: 'A series with two seasons for the end-to-end tests.', original_language: 'en', poster_path: null };
+const RT_TWO_SEASONS = { title: 'Two Seasons', releaseYear: 2021, vanity: 'two_seasons', rottenTomatoes: { criticsScore: 40, audienceScore: 90, certifiedFresh: false } };
 // A movie in Japanese, from Spain, with French audio too. No list of the fake has it.
 const FOREIGN_MOVIE = { ...MOVIE, id: 6, title: 'Foreign Movie', original_title: 'Foreign Movie', original_language: 'ja', genres: [{ id: 28, name: 'Action' }], origin_country: ['ES'], production_countries: [{ iso_3166_1: 'ES', name: 'Spain' }], spoken_languages: [{ iso_639_1: 'ja', english_name: 'Japanese' }, { iso_639_1: 'fr', english_name: 'French' }], status: 'Released', runtime: 100, release_dates: { results: [{ iso_3166_1: 'ES', release_dates: [{ type: 4, release_date: '2019-06-01T00:00:00.000Z', certification: '16' }] }] } };
 // A movie and a series with no original language.
@@ -36,6 +39,8 @@ export async function startFakeTmdb() {
     const path = url.pathname;
     // The image host.
     if (path.startsWith('/t/p/')) return void res.writeHead(200, { 'content-type': 'image/svg+xml' }).end(IMAGE);
+    // The same hits for every search. The server selects one.
+    if (path === '/rotten-tomatoes') return send({ results: [{ index: 'content_rt', hits: [RT_MOVIE, RT_SHOW, RT_TWO_SEASONS] }] });
     if (path === '/configuration') return send({});
     if (path === '/configuration/languages') return send([{ iso_639_1: 'en', english_name: 'English', name: 'English' }, { iso_639_1: 'es', english_name: 'Spanish', name: 'Español' }, { iso_639_1: 'hi', english_name: 'Hindi', name: 'हिन्दी' }, { iso_639_1: 'ja', english_name: 'Japanese', name: '日本語' }]);
     if (path === '/search/multi') {

@@ -26,6 +26,7 @@ import { reset } from './system/reset.ts';
 import { uploads as migrationUploads } from './helpers/migration.ts';
 import { firstUnwritable } from './core/permissions.ts';
 import { UPDATE_EXIT_CODE } from './system/exit.ts';
+import { createRottenTomatoes } from './metadata/rotten-tomatoes.ts';
 import { createTmdb } from './metadata/tmdb.ts';
 import { createWebhooks } from './core/webhook.ts';
 import { createWorker } from './core/worker.ts';
@@ -60,6 +61,7 @@ const tmdb = config.tmdbApiKey ? createTmdb({ apiKey: config.tmdbApiKey, baseUrl
 if (!tmdb) log.warn('No TMDB key is in this build, so titles cannot be searched');
 // Not awaited: the server starts at once, and the status shows the result when it arrives.
 else void withOutboundRequests(() => tmdb.check().then(({ ok, code }) => ok || log.warn('TMDB check failed', { code })));
+const rottenTomatoes = createRottenTomatoes({ url: config.rottenTomatoesUrl, cacheDir: config.cacheDir, enabled: () => db.data.settings.cache.data });
 
 const save = createSaver();
 const persist = () => save().catch((error) => log.error('could not save the database', { error }));
@@ -129,6 +131,7 @@ listen(
     devOrigin: config.devOrigin,
     heartbeat: () => worker.heartbeat,
     tmdb,
+    rottenTomatoes,
     configDir: config.configDir,
     backupDir: config.backupDir,
     restorer,
@@ -171,7 +174,7 @@ if (config.proxy) {
   const deps = { restorer, tmdb, events, enqueue: worker.enqueue, services };
   listen(sonarr({ ...deps, onChange: indexersChanged }), ports.Sonarr, 'sonarr');
   listen(radarr({ ...deps, onChange: indexersChanged }), ports.Radarr, 'radarr');
-  listen(seerr(deps), ports.Seerr, 'seerr');
+  listen(seerr({ ...deps, rottenTomatoes }), ports.Seerr, 'seerr');
 }
 
 let stopping = false;

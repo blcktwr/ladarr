@@ -72,30 +72,37 @@ async function expectBanned(page: Page, label: string, text: string) {
   await expect(badges(page)).toHaveCount(1);
 }
 
-// The badge is directly below the release date, and it keeps the size of a badge.
-async function expectPlace(page: Page, date: string, label: string) {
-  const lines = [page.getByRole('main').getByText(date, { exact: true }), button(page, label)];
-  for (const line of lines) await expect(line).toBeVisible();
+// The badge is on the line directly below the title, at the right of the facts if the title has them, and it keeps the size of a badge.
+async function expectPlace(page: Page, heading: string, facts: string | null, label: string) {
+  const main = page.getByRole('main');
+  const badge = button(page, label);
+  // The first element of the line is the badge itself when there are no facts.
+  const items = [main.getByRole('heading', { level: 1, name: heading, exact: true }), facts ? main.getByText(facts, { exact: true }) : badge, badge];
+  for (const item of items) await expect(item).toBeVisible();
   await expect.poll(async () => {
-    const [above, below] = await Promise.all(lines.map(async (line) => (await line.boundingBox())!));
-    const gap = below!.y - (above!.y + above!.height);
+    const [above, start, box] = await Promise.all(items.map(async (item) => (await item.boundingBox())!));
+    const gap = start!.y - (above!.y + above!.height);
+    const space = box!.x - (start!.x + start!.width);
     return {
-      sameColumn: Math.abs(below!.x - above!.x) <= 1,
+      sameColumn: Math.abs(start!.x - above!.x) <= 1,
       // Another line between the two needs more room than this.
       directlyBelow: gap >= -1 && gap <= 16,
-      height: Math.round(below!.height),
-      narrow: below!.width < 200,
+      sameLine: Math.abs(box!.y + box!.height / 2 - (start!.y + start!.height / 2)) <= 2,
+      atRight: !facts || (space >= 0 && space <= 16),
+      height: Math.round(box!.height),
+      narrow: box!.width < 200,
     };
-  }).toEqual({ sameColumn: true, directlyBelow: true, height: 24, narrow: true });
+  }).toEqual({ sameColumn: true, directlyBelow: true, sameLine: true, atRight: true, height: 24, narrow: true });
 }
 
-for (const { name, mediaType, tmdbId, date, language, facts } of [MOVIE, SERIES]) {
-  test(`shows the original language below the release date of a ${name}, in the language of the app`, async ({ page }) => {
+for (const { name, mediaType, tmdbId, heading, date, language, facts } of [MOVIE, SERIES]) {
+  test(`shows the original language on the facts line of a ${name}, in the language of the app`, async ({ page }) => {
     // The page shows no other language and no country.
     const expectPage = async (label: string, text: string, day: string) => {
       await expectNotBanned(page, label, text);
-      await expectPlace(page, day, label);
+      await expectPlace(page, heading, facts, label);
       if (facts) await expect(page.getByRole('main').getByText(facts, { exact: true })).toBeVisible();
+      await expect(page.getByRole('main').getByText(day, { exact: true })).toBeVisible();
       await expect(page.getByText(/French|francés|Spain|España/)).toHaveCount(0);
     };
 
@@ -174,7 +181,7 @@ test('shows a banned language as banned when the page opens', async ({ page }) =
 
   await open(page, 'movie', 6, true);
   await expectBanned(page, 'Remove: Japanese', 'Japanese');
-  await expectPlace(page, MOVIE.date.en, 'Remove: Japanese');
+  await expectPlace(page, MOVIE.heading, MOVIE.facts, 'Remove: Japanese');
   await button(page, 'Remove: Japanese').click();
   await expect.poll(saved).toEqual(['en', 'hi']);
   await expectNotBanned(page, 'Ban Japanese', 'Japanese');
@@ -282,10 +289,13 @@ for (const { name, mediaType, date } of [
 ]) {
   test(`shows no badge for a ${name} with no original language`, async ({ page }) => {
     const line = page.getByRole('main').getByText(date, { exact: true });
-    // With no file in the library, the release date is then the last line of its column.
+    // With no file in the library, the row of the scores is the one element below the release date. No score matches these titles.
     const expectNoBadge = async () => {
       await expect(line).toBeVisible();
-      await expect(line.locator('xpath=following-sibling::*')).toHaveCount(0);
+      const below = line.locator('xpath=following-sibling::*');
+      await expect(below).toHaveCount(1);
+      await expect(below.getByRole('img', { name: /^Rotten Tomatoes / })).toHaveCount(2);
+      await expect(below.getByText('--', { exact: true })).toHaveCount(2);
       await expect(badges(page)).toHaveCount(0);
     };
     await open(page, mediaType, 7, false);

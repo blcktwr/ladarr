@@ -43,6 +43,7 @@ import { calendarFeedTokenPost } from './routes/calendar/feed/post.ts';
 import { calendarGet } from './routes/calendar/get.ts';
 import { searchCast } from './routes/search/[mediaType]/[tmdbId]/cast/get.ts';
 import { searchTitle } from './routes/search/[mediaType]/[tmdbId]/get.ts';
+import { searchRatings } from './routes/search/[mediaType]/[tmdbId]/ratings/get.ts';
 import { searchRecommendations } from './routes/search/[mediaType]/[tmdbId]/recommendations/get.ts';
 import { searchSeasons } from './routes/search/[mediaType]/[tmdbId]/seasons/get.ts';
 import { searchGet } from './routes/search/get.ts';
@@ -158,7 +159,7 @@ import { webhookCreate } from './routes/webhook/post.ts';
 import { webhookTest } from './routes/webhook/test/post.ts';
 import type { AppOptions, EnqueueInput } from './types.ts';
 
-export function createApp({ services, urlBase = '', events = createEvents(), webDir, devOrigin, heartbeat, tmdb, configDir, backupDir, enqueue: enqueueInput, cancelJob, persist, restorer, indexers, installUpdate, pauseQueue, resumeQueue, restart, reset }: AppOptions = {}) {
+export function createApp({ services, urlBase = '', events = createEvents(), webDir, devOrigin, heartbeat, tmdb, rottenTomatoes, configDir, backupDir, enqueue: enqueueInput, cancelJob, persist, restorer, indexers, installUpdate, pauseQueue, resumeQueue, restart, reset }: AppOptions = {}) {
   const enqueue = enqueueInput ?? ((input: EnqueueInput) => enqueueJob(input));
   const api = express.Router();
   const setupChanged = (kind: 'indexers' | 'clients') => {
@@ -201,6 +202,7 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
   api.get('/search/:mediaType/:tmdbId', searchTargetHandler, searchTitle(tmdb));
   api.get('/search/:mediaType/:tmdbId/seasons', searchTargetHandler, searchSeasons(tmdb));
   api.get('/search/:mediaType/:tmdbId/cast', searchTargetHandler, searchCast(tmdb));
+  api.get('/search/:mediaType/:tmdbId/ratings', searchTargetHandler, searchRatings(tmdb, rottenTomatoes));
   api.get('/search/:mediaType/:tmdbId/recommendations', searchTargetHandler, searchRecommendations(tmdb));
   const feedTokenOnly = requireAuth({ allowApiKey: false });
   api.get('/calendar/feed', feedTokenOnly, calendarFeedTokenGet());
@@ -411,7 +413,7 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
   const seerr = express.Router();
   seerr.use(express.json({ limit: '100kb' }));
   if (restorer) seerr.use(restoreGate(restorer));
-  seerr.use(seerrRouter({ tmdb, events, enqueue, services }));
+  seerr.use(seerrRouter({ tmdb, rottenTomatoes, events, enqueue, services }));
   app.use(`${urlBase}/seerr/api/v1`, seerr, onError);
   app.use(`${urlBase}/seerr`, seerrWrongPath(urlBase));
 
