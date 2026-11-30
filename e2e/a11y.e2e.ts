@@ -38,7 +38,12 @@ const activityPage = open('/activity', (page) => expect(page.getByRole('table', 
 // A category of Settings. Each one has its own page for the checks.
 const settingsTab = (tab: string, ready: (page: Page) => Promise<unknown>): Opener => async (page) => {
   await page.goto(`${URL_BASE}/settings`);
-  await page.getByRole('tab', { name: tab }).click();
+  const item = page.getByRole('tab', { name: tab });
+  const menu = page.getByRole('button', { name: 'Settings menu', exact: true });
+  // Below 640 px the tabs are in a drawer that this button opens. A click on a tab closes the drawer.
+  await item.or(menu).first().waitFor();
+  if (!(await item.isVisible())) await menu.click();
+  await item.click();
   await ready(page);
 };
 // The row of the series in the master list of the queue.

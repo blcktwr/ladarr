@@ -1,10 +1,10 @@
 import type { LogEntry, LogsResponse } from '@ladarr/shared/types';
 import { useQuery } from '@tanstack/react-query';
-import { Copy, RotateCw } from 'lucide-react';
+import { Copy, Menu, RotateCw } from 'lucide-react';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { api } from '../../lib/api.ts';
-import { alert, Button, Confirm, Dropdown, EmptyState, Field, List, Pagination, Pane, SideMenu, Spinner, Switch, Tabs, Text } from 'nebula';
+import { alert, Button, Confirm, Dropdown, EmptyState, Field, List, Pagination, Pane, Panel, SideMenu, Spinner, Switch, Tabs, Text } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { LoadFailed } from '../../components/load-failed.tsx';
 import { t } from '../../i18n/index.ts';
@@ -280,10 +280,23 @@ const categories = [
   },
 ];
 
-export function Settings() {
+// The list of the sections, and Sign out. A larger screen shows it at the side of the page. A phone shows it in a drawer.
+function Sections({ category, onSelect }: { category: string; onSelect: (value: string) => void }) {
   const { logout } = useAuth();
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <SideMenu aria-label={t('Settings')} value={category} onValueChange={onSelect} items={categories.map(({ value, label }) => ({ value, label: t(label) }))} />
+      <Button variant="ghost-danger" onClick={() => void logout()}>
+        {t('Sign out')}
+      </Button>
+    </div>
+  );
+}
+
+export function Settings() {
   const { hash } = useLocation();
   const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
   // The hash names the section, so a link can open a section of the settings.
   const section = { '#quality': '#media', '#logs': '#telemetry', '#requests': '#telemetry' }[hash] ?? hash;
   const category = categories.find((item) => `#${item.value}` === section)?.value ?? 'general';
@@ -292,14 +305,18 @@ export function Settings() {
   // The side space is the one of the Navbar: its content column is 1200px wide and centred.
   return (
     <div className="mt-6 pb-6 px-[max(20px,(100cqw_-_1200px)_/_2)] grid items-start gap-6 sm:grid-cols-[max-content_minmax(0,1fr)]">
-      <div className="flex flex-col items-start gap-3">
-        <SideMenu aria-label={t('Settings')} value={category} onValueChange={setCategory} items={categories.map(({ value, label }) => ({ value, label: t(label) }))} />
-        <Button variant="ghost-danger" onClick={() => void logout()}>
-          {t('Sign out')}
-        </Button>
+      <div className="max-sm:hidden">
+        <Sections category={category} onSelect={setCategory} />
       </div>
       <div className="grid gap-4">
-        <Text variant="title">{t(active.label)}</Text>
+        <div className="flex items-center justify-between gap-4">
+          <Text variant="title">{t(active.label)}</Text>
+          <div className="sm:hidden">
+            <Panel label={t('Settings menu')} title={t('Settings')} open={menuOpen} onOpenChange={setMenuOpen} trigger={<Button iconOnly><Menu /></Button>}>
+              <Sections category={category} onSelect={(value) => { setCategory(value); setMenuOpen(false); }} />
+            </Panel>
+          </div>
+        </div>
         {active.content}
       </div>
     </div>

@@ -39,8 +39,8 @@ const PAGE_SIZE = 48;
 const column = `grid gap-8 ${pageWidth}`;
 // The catalog has the margins of the app.
 const catalog = 'grid gap-8 p-6';
-// The title of the catalog has a centered column, and its content aligns at its left edge.
-const catalogColumn = 'mx-auto w-[min(1200px,calc(100%-40px))]';
+// The title of the catalog has a centered column, and its content aligns at its left edge. On a narrow screen it has the width of the posters.
+const catalogColumn = 'mx-auto w-[min(1200px,calc(100%-40px))] max-sm:w-full';
 // The thumbnails of the catalog span the window. The column is as wide as the columns of thumbnails that fit in it,
 // so the room that a column does not fill goes in equal parts to each side (10rem per thumbnail and 1.5rem between
 // them). On a narrow screen the gallery has its own columns, so the tiles take the whole width.
@@ -472,7 +472,8 @@ function PreviewSeasons({ tmdbId, onAddSeason, pending }: { tmdbId: number; onAd
 type Header = { title: string; year: number | null; overview: string; posterPath: string | null; backdropPath: string | null; rating: number | null; runtime: number | null; genres: string[]; certification: string | null; originalLanguage: string; imdbId: string | null; tvdbId: number | null; date: string | null };
 
 // The row over the backdrop: the back button, and at the right the button that adds the title or the buttons of its actions.
-function Controls({ children }: { children?: ReactNode }) {
+// On a phone the actions are not in this row, so it has only Back and the menu. The header shows them under the scores.
+function Controls({ actions, children }: { actions?: ReactNode; children?: ReactNode }) {
   const navigate = useNavigate();
   // A page that the user opens first has no page before it in the app, so Back opens the catalog.
   const first = useLocation().key === 'default';
@@ -481,7 +482,12 @@ function Controls({ children }: { children?: ReactNode }) {
       <Button iconOnly aria-label={t('Back')} onClick={() => (first ? void navigate('/catalog') : void navigate(-1))}>
         <ArrowLeft />
       </Button>
-      {children}
+      {(actions || children) && (
+        <Actions>
+          <div className="contents max-sm:hidden">{actions}</div>
+          {children}
+        </Actions>
+      )}
     </div>
   );
 }
@@ -573,13 +579,13 @@ const heroRow = 'flex flex-wrap items-end gap-6 max-sm:grid max-sm:grid-cols-[au
 
 // The hero of a title has one shape for a movie and for a series. The parts below it are the ones that differ.
 // The children are the extra facts of a person. A photo of a person is not a poster, so it has its own size.
-function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities, onQuality, type, state, stateLabel, controls, children }: { header: Header; posterSize?: 'w342' | 'h632'; mediaType?: string; tmdbId?: number; qualities?: DownloadedQuality[]; onQuality?: (quality: DownloadedQuality) => void; type?: string; state?: ThumbnailState; stateLabel?: string; controls?: ReactNode; children?: ReactNode }) {
+function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities, onQuality, type, state, stateLabel, actions, controls, children }: { header: Header; posterSize?: 'w342' | 'h632'; mediaType?: string; tmdbId?: number; qualities?: DownloadedQuality[]; onQuality?: (quality: DownloadedQuality) => void; type?: string; state?: ThumbnailState; stateLabel?: string; actions?: ReactNode; controls?: ReactNode; children?: ReactNode }) {
   const facts = factsOf(header, mediaType);
   return (
     <Backdrop image={posterUrl(header.backdropPath, 'w1280') ?? ''} className="mb-8">
       {/* The image spans the window, and the controls lie over it at the top. The content keeps the width of the page. */}
       <div className={`${pageWidthContent} grid gap-4 max-sm:w-full`}>
-        <Controls>{controls}</Controls>
+        <Controls actions={actions}>{controls}</Controls>
         <div className={heroRow}>
           {/* The header has the title and the year, so the poster has no title and no year. */}
           <div className="max-sm:w-20">
@@ -607,6 +613,8 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities
                 <RottenTomatoesScores mediaType={mediaType} tmdbId={tmdbId} />
               </div>
             )}
+            {/* On a phone the actions fill the row under the scores. On a larger screen they are in the top row. */}
+            {actions && <div className="flex gap-3 sm:hidden [&>*]:grow">{actions}</div>}
             {qualities && qualities.length > 0 && (
               <div className="mt-4 flex items-center gap-2">
                 {qualities.map((quality) => (
@@ -849,37 +857,37 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
         stateLabel={state?.label}
         qualities={title?.downloadedQualities}
         onQuality={title ? setInfo : undefined}
+        actions={
+          pendingAdd && addLoading && (pendingAdd.kind === 'movie' || pendingAdd.season === null || oneSeason !== null) ? (
+            <Button pending>{t('Add')}</Button>
+          ) : title ? (
+            <>
+              {title.availability !== 'available' && !searched && (
+                <div className="grid" title={title.availability === 'waiting' ? (series ? t('Not aired') : availabilityLabel.waiting) : undefined}>
+                  <Button disabled={title.availability === 'waiting'} onClick={() => void run(() => search({ titleKey: title.key }))}>
+                    {t('Search')}
+                  </Button>
+                </div>
+              )}
+              <Button iconOnly aria-label={t('Notify')} aria-pressed={title.notify} onClick={() => void setNotify(title.key, !title.notify)}>
+                {title.notify ? <BellRing /> : <BellOff />}
+              </Button>
+              <Button variant="danger" onClick={() => setPlan({ request: { action: 'remove', keys: [title.key] }, subject: title.title })}>
+                {t('Delete')}
+              </Button>
+            </>
+          ) : series ? (
+            <Button onClick={() => startAdd(null)}>{t('Add')}</Button>
+          ) : (
+            <AddMovie result={header} onAdded={addedMovie} />
+          )
+        }
         controls={
-          <Actions>
-            {pendingAdd && addLoading && (pendingAdd.kind === 'movie' || pendingAdd.season === null || oneSeason !== null) ? (
-              <Button pending>{t('Add')}</Button>
-            ) : title ? (
-              <>
-                {title.availability !== 'available' && !searched && (
-                  <span title={title.availability === 'waiting' ? (series ? t('Not aired') : availabilityLabel.waiting) : undefined}>
-                    <Button disabled={title.availability === 'waiting'} onClick={() => void run(() => search({ titleKey: title.key }))}>
-                      {t('Search')}
-                    </Button>
-                  </span>
-                )}
-                <Button iconOnly aria-label={t('Notify')} aria-pressed={title.notify} onClick={() => void setNotify(title.key, !title.notify)}>
-                  {title.notify ? <BellRing /> : <BellOff />}
-                </Button>
-                <Button variant="danger" onClick={() => setPlan({ request: { action: 'remove', keys: [title.key] }, subject: title.title })}>
-                  {t('Delete')}
-                </Button>
-              </>
-            ) : series ? (
-              <Button onClick={() => startAdd(null)}>{t('Add')}</Button>
-            ) : (
-              <AddMovie result={header} onAdded={addedMovie} />
-            )}
-            <ActionMenu label={t('More actions')} items={[
-              ...(hasFile ? [{ label: t('Upgrade'), disabled: upgrades.data?.qualities.length === 0, onClick: () => setUpgrading(true) }] : []),
-              { label: t('Upload torrent'), onClick: () => { setMessage(''); selectTorrent(titleKey, 'default'); } },
-              { label: t('Attach download'), onClick: () => setAttaching(true) },
-            ]} />
-          </Actions>
+          <ActionMenu label={t('More actions')} items={[
+            ...(hasFile ? [{ label: t('Upgrade'), disabled: upgrades.data?.qualities.length === 0, onClick: () => setUpgrading(true) }] : []),
+            { label: t('Upload torrent'), onClick: () => { setMessage(''); selectTorrent(titleKey, 'default'); } },
+            { label: t('Attach download'), onClick: () => setAttaching(true) },
+          ]} />
         }
       />
       {hasFile && <UpgradeDialog titleKey={titleKey} qualities={upgrades.data?.qualities} error={upgrades.error} open={upgrading} onClose={() => setUpgrading(false)} />}

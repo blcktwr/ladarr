@@ -3,7 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { configure, startStack, URL_BASE, type Stack } from './stack.ts';
 
-// One server for all checks. The series and the movie are in the library. There is no backup, so its alert shows.
+// One server for all checks. The series and the movie are in the library, and the foreign movie (6) is not. There is no backup, so its alert shows.
 test.describe.configure({ mode: 'serial' });
 test.setTimeout(120_000);
 
@@ -67,10 +67,38 @@ async function openTitle(page: Page) {
   await expect(titleHeading(page)).toBeVisible();
 }
 
+// The title page of a movie that is not in the library. The fake TMDB gives it no cast and no recommendations.
+async function openNewTitle(page: Page) {
+  await page.goto(`${URL_BASE}/catalog/movie/6`);
+  await expect(main(page).getByRole('heading', { name: 'Foreign Movie (2019)', exact: true })).toBeVisible();
+}
+const headerButton = (page: Page, name: string) => main(page).getByRole('button', { name, exact: true });
+// The three scores of a title: TMDB, and the critics and the audience of Rotten Tomatoes.
+const scoreItems = (page: Page) =>
+  [
+    main(page).getByRole('link', { name: 'TMDB', exact: true }),
+    main(page).getByRole('img', { name: 'Rotten Tomatoes critics', exact: true }),
+    main(page).getByRole('img', { name: 'Rotten Tomatoes audience', exact: true }),
+  ].map((logo) => logo.locator('..'));
+
 // The general settings are taller than the window.
 async function openSettings(page: Page) {
   await page.goto(`${URL_BASE}/settings`);
   await expect(page.getByRole('button', { name: 'Rotate key' })).toBeEnabled();
+}
+// The menu of the sections. On a phone it is in a drawer that the menu button opens.
+const settingsMenu = (scope: Page | Locator) => scope.getByRole('tablist', { name: 'Settings', exact: true });
+const signOut = (scope: Page | Locator) => scope.getByRole('button', { name: 'Sign out', exact: true });
+const menuButton = (page: Page) => page.getByRole('button', { name: 'Settings menu', exact: true });
+const settingsDrawer = (page: Page) => page.getByRole('dialog', { name: 'Settings menu', exact: true });
+// The title of the page names the section.
+const sectionTitle = (page: Page, name: string) => page.getByRole('heading', { name, exact: true, level: 1 });
+// Opens the drawer of the settings menu on a phone.
+async function openMenu(page: Page) {
+  await openSettings(page);
+  await expect(menuButton(page)).toBeVisible();
+  await menuButton(page).click();
+  await expect(settingsDrawer(page)).toBeVisible();
 }
 
 // --- Measures ----------------------------------------------------------------------------------
@@ -92,6 +120,28 @@ async function smallInRow(figures: Locator, count: number) {
     expect(poster.width, `width of poster ${i + 1}`).toBeLessThanOrEqual(86);
     near(poster.top, boxes[0]!.top, `top of poster ${i + 1}`);
   }
+}
+
+// On a phone, the top row of the header has only Back at the left and More actions at the right, with a margin of 24px.
+// The buttons of the title are in a row under the scores, and that row spans the width of the content.
+async function expectButtonsUnderScores(page: Page, buttons: Locator[]) {
+  const { width } = await view(page);
+  const [back, more] = await Promise.all([box(headerButton(page, 'Back')), box(headerButton(page, 'More actions'))]);
+  near(back.left, 24, 'left edge of the back button', 2);
+  near(more.right, width - 24, 'right edge of the more actions button', 2);
+  near((more.top + more.bottom) / 2, (back.top + back.bottom) / 2, 'middle of the more actions button, against the back button', 2);
+  const scores = scoreItems(page);
+  // The Rotten Tomatoes scores show after their own request.
+  await expect(scores[2]!).toBeVisible();
+  const scoresBottom = Math.max(...(await Promise.all(scores.map(box))).map((b) => b.bottom));
+  const boxes = await Promise.all(buttons.map(box));
+  for (const [i, b] of boxes.entries()) {
+    expect(b.top, `top of button ${i + 1}, against the bottom of the scores`).toBeGreaterThanOrEqual(scoresBottom - 1);
+    expect(b.top, `top of button ${i + 1}, against the bottom of the top row`).toBeGreaterThanOrEqual(Math.max(back.bottom, more.bottom) - 1);
+  }
+  near(Math.min(...boxes.map((b) => b.left)), 24, 'left edge of the buttons', 2);
+  near(Math.max(...boxes.map((b) => b.right)), width - 24, 'right edge of the buttons', 2);
+  return boxes;
 }
 
 async function scrollToEnd(page: Page) {
@@ -221,16 +271,32 @@ test.describe('phone', () => {
 
   test('the three scores of a title are on one row', async ({ page }) => {
     await openTitle(page);
-    const scores = [
-      main(page).getByRole('link', { name: 'TMDB', exact: true }),
-      main(page).getByRole('img', { name: 'Rotten Tomatoes critics', exact: true }),
-      main(page).getByRole('img', { name: 'Rotten Tomatoes audience', exact: true }),
-    ].map((logo) => logo.locator('..'));
+    const scores = scoreItems(page);
     // The Rotten Tomatoes scores show after their own request.
     await expect(scores[2]!).toBeVisible();
     const [tmdb, critics, audience] = (await Promise.all(scores.map(box))).map((b) => (b.top + b.bottom) / 2);
     near(critics!, tmdb!, 'middle of the critics score, against TMDB', 2);
     near(audience!, tmdb!, 'middle of the audience score, against TMDB', 2);
+  });
+
+  test('the Add of a title that is not in the library is under the scores, as wide as the content', async ({ page }) => {
+    await openNewTitle(page);
+    const add = headerButton(page, 'Add');
+    await expect(add).toBeVisible();
+    await expectButtonsUnderScores(page, [add]);
+  });
+
+  test('the buttons of a title in the library are under the scores, up to the right edge of the content', async ({ page }) => {
+    await openTitle(page);
+    const [notify, remove] = [headerButton(page, 'Notify'), headerButton(page, 'Delete')];
+    await expect(notify).toBeVisible();
+    await expect(remove).toBeVisible();
+    // The Search shows only for a title that is not searched, so its place is not fixed.
+    const search = headerButton(page, 'Search');
+    const [, deleted] = await expectButtonsUnderScores(page, [notify, remove, ...((await search.count()) ? [search] : [])]);
+    // The title has a cast, and the cast is under the header.
+    const cast = await box(main(page).getByRole('region', { name: 'Cast', exact: true }));
+    expect(deleted!.bottom, 'bottom of the Delete button, against the top of the cast').toBeLessThanOrEqual(cast.top);
   });
 
   test('the type ribbon keeps its share of the poster', async ({ page }) => {
@@ -270,7 +336,8 @@ test.describe('phone', () => {
   });
 
   test('an open dialog covers the tab bar', async ({ page }) => {
-    await openSettings(page);
+    // On a phone the tabs are in the drawer, and a click on a tab closes it.
+    await openMenu(page);
     await page.getByRole('tab', { name: 'Connections' }).click();
     await page.getByRole('button', { name: 'Add indexer' }).click();
     await expect(page.getByRole('dialog', { name: 'Add an indexer' })).toBeVisible();
@@ -320,12 +387,59 @@ test.describe('phone', () => {
     near(title.left, (await box(posters(page).first())).left, 'left edge of the title', 2);
   });
 
+  test('the title of the catalog starts at the left edge of the posters', async ({ page }) => {
+    await openCatalog(page);
+    const title = await box(main(page).getByRole('heading', { name: 'Catalog', exact: true, level: 1 }));
+    near(title.left, (await box(posters(page).first())).left, 'left edge of the title', 2);
+  });
+
   test('a choice in the sort of discovery goes to the address and closes the list', async ({ page }) => {
     await openDiscovery(page);
     await sortBy(page).click();
     await page.getByRole('option', { name: 'TMDB rating (desc)', exact: true }).click();
     await expect(page).toHaveURL(/[?&]sort=rating\.desc(&|$)/);
     await expect(page.getByRole('listbox')).toBeHidden();
+  });
+
+  test('the settings menu is not on the page, and a button in the row of the title opens it', async ({ page }) => {
+    await openSettings(page);
+    await expect(settingsMenu(page)).toBeHidden();
+    await expect(signOut(page)).toBeHidden();
+    await expect(menuButton(page)).toBeVisible();
+    const [button, title] = await Promise.all([box(menuButton(page)), box(sectionTitle(page, 'General'))]);
+    near((button.top + button.bottom) / 2, (title.top + title.bottom) / 2, 'middle of the menu button, against the title', 4);
+    // The page has a margin of 20px on a phone.
+    near(button.right, (await view(page)).width - 20, 'right edge of the menu button', 4);
+  });
+
+  test('the settings menu opens as a drawer at the right edge of the window', async ({ page }) => {
+    await openMenu(page);
+    const drawer = settingsDrawer(page);
+    await settle(page);
+    const edge = await box(drawer);
+    near(edge.right, (await view(page)).width, 'right edge of the drawer', 2);
+    expect(edge.left, 'left edge of the drawer').toBeGreaterThan(0);
+    await expect(settingsMenu(drawer)).toBeVisible();
+    await expect(settingsMenu(drawer).getByRole('tab')).toHaveCount(6);
+    for (const name of ['General', 'Media', 'Connections', 'Telemetry', 'Backups', 'Help']) {
+      await expect(settingsMenu(drawer).getByRole('tab', { name, exact: true }), `tab ${name}`).toBeVisible();
+    }
+    await expect(signOut(drawer)).toBeVisible();
+  });
+
+  test('a tab of the drawer opens its section and closes the drawer', async ({ page }) => {
+    await openMenu(page);
+    await settingsMenu(settingsDrawer(page)).getByRole('tab', { name: 'Media', exact: true }).click();
+    await expect(settingsDrawer(page)).toBeHidden();
+    await expect(page).toHaveURL(/\/settings#media$/);
+    await expect(sectionTitle(page, 'Media')).toBeVisible();
+  });
+
+  test('Esc closes the drawer of the settings menu', async ({ page }) => {
+    await openMenu(page);
+    await page.keyboard.press('Escape');
+    await expect(settingsDrawer(page)).toBeHidden();
+    await expect(menuButton(page)).toBeVisible();
   });
 });
 
@@ -362,5 +476,27 @@ test.describe('desktop', () => {
     await openDiscovery(page);
     await expect(sortBy(page).getByText('Popularity (desc)', { exact: true })).toBeVisible();
     expect((await box(sortBy(page))).width, 'width of the sort field').toBeGreaterThan(150);
+  });
+
+  test('the Add of a title that is not in the library stays in the row of Back, left of More actions', async ({ page }) => {
+    await openNewTitle(page);
+    await expect(headerButton(page, 'Add')).toBeVisible();
+    const [add, back, more, tmdb] = await Promise.all([box(headerButton(page, 'Add')), box(headerButton(page, 'Back')), box(headerButton(page, 'More actions')), box(scoreItems(page)[0]!)]);
+    const middle = (b: Box) => (b.top + b.bottom) / 2;
+    near(middle(add), middle(back), 'middle of the Add button, against the back button', 2);
+    expect(add.left, 'left edge of the Add button, against the back button').toBeGreaterThanOrEqual(back.right);
+    expect(add.right, 'right edge of the Add button, against the more actions button').toBeLessThanOrEqual(more.left);
+    expect(add.left, 'left edge of the Add button, against the middle of the window').toBeGreaterThan(DESKTOP.width / 2);
+    expect(add.bottom, 'bottom of the Add button, against the top of the scores').toBeLessThanOrEqual(tmdb.top);
+  });
+
+  test('the settings menu stays on the page, and a tab changes the title', async ({ page }) => {
+    await openSettings(page);
+    await expect(settingsMenu(page)).toBeVisible();
+    await expect(signOut(page)).toBeVisible();
+    await expect(menuButton(page)).toBeHidden();
+    await settingsMenu(page).getByRole('tab', { name: 'Media', exact: true }).click();
+    await expect(sectionTitle(page, 'Media')).toBeVisible();
+    await expect(sectionTitle(page, 'General')).toBeHidden();
   });
 });

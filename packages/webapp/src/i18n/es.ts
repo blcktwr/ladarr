@@ -10,6 +10,7 @@ export const es: Record<string, string> = {
   'Folders': 'Carpetas',
   'Calendar': 'Calendario',
   'Settings': 'Configuración',
+  'Settings menu': 'Menú de configuración',
   'Sections': 'Secciones',
   'Search': 'Buscar',
   'Search...': 'Buscar...',
