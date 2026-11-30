@@ -1,6 +1,6 @@
 import type { DiscoveryFilters, DiscoveryPage, DiscoverySort, WatchProvider } from '@ladarr/shared/types';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { SlidersHorizontal } from 'lucide-react';
+import { ArrowUpDown, SlidersHorizontal } from 'lucide-react';
 import { Avatar, Button, Dropdown, EmptyState, Field, Gallery, Panel, SearchField, Slider, Spinner, SubMenu, Text, Tile } from 'nebula';
 import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router';
@@ -14,8 +14,8 @@ import { useSelection } from '../library/library-bulk.tsx';
 
 // The page has the margins of the app, as the catalog does.
 const page = 'grid gap-8 p-6';
-// The title has a centered column, and its content aligns at its left edge.
-const column = 'mx-auto w-[min(1200px,calc(100%-40px))]';
+// The title has a centered column, and its content aligns at its left edge. On a narrow screen it has the width of the posters.
+const column = 'mx-auto w-[min(1200px,calc(100%-40px))] max-sm:w-full';
 // The rows span the window. The column is as wide as the columns of thumbnails that fit in it, so the room that a
 // column does not fill goes in equal parts to each side (10rem per thumbnail and 1.5rem between them). On a narrow
 // screen the gallery has its own columns, so the tiles take the whole width.
@@ -257,7 +257,7 @@ export function Discovery() {
     <div className={page}>
       <div className={`${column} flex flex-wrap items-center justify-between gap-4`}>
         <Text variant="title">{t('Discovery')}</Text>
-        <div className="flex flex-wrap items-center gap-4">
+        <div className="flex flex-wrap items-center gap-4 max-sm:w-full max-sm:gap-2">
           <SubMenu
             aria-label={t('Type')}
             value={type}
@@ -268,18 +268,20 @@ export function Discovery() {
               { value: 'tv', label: t('Series') },
             ]}
           />
-          <Dropdown label={t('Sort by')} hideLabel reserve={false} value={sort} options={sorts} onValueChange={(value) => update({ sort: value === 'popularity.desc' ? '' : value ?? '' })} />
-          <Panel
-            label={t('Filters')}
-            title={t('Apply filter')}
-            trigger={
-              <Button iconOnly aria-label={t('Filters')}>
-                <SlidersHorizontal />
-              </Button>
-            }
-          >
-            <FilterPanel filters={filters} lists={lists.data} providers={providers.data} onChange={setFilters} />
-          </Panel>
+          <div className="flex items-center gap-4 max-sm:gap-2 max-sm:ml-auto">
+            <Dropdown label={t('Sort by')} hideLabel reserve={false} icon={<ArrowUpDown />} value={sort} options={sorts} onValueChange={(value) => update({ sort: value === 'popularity.desc' ? '' : value ?? '' })} />
+            <Panel
+              label={t('Filters')}
+              title={t('Apply filter')}
+              trigger={
+                <Button iconOnly aria-label={t('Filters')}>
+                  <SlidersHorizontal />
+                </Button>
+              }
+            >
+              <FilterPanel filters={filters} lists={lists.data} providers={providers.data} onChange={setFilters} />
+            </Panel>
+          </div>
         </div>
       </div>
       {pages[0]?.needsMatch && <Alert tone="warning">{t('This ID does not match exactly one series. Select the right one.')}</Alert>}

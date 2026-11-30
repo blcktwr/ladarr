@@ -36,6 +36,10 @@ const tab = (page: Page, name: string) => tabBar(page).getByRole('link', { name,
 const searchbox = (page: Page) => page.getByRole('searchbox', { name: 'Search', exact: true });
 // A poster that loads is a skeleton, and it does not count.
 const posters = (page: Page) => main(page).locator('figure:not([aria-busy])');
+// The controls at the top of the discovery page.
+const typeMenu = (page: Page) => main(page).getByRole('tablist', { name: 'Type', exact: true });
+const sortBy = (page: Page) => main(page).getByRole('combobox', { name: 'Sort by', exact: true });
+const filters = (page: Page) => main(page).getByRole('button', { name: 'Filters', exact: true });
 
 async function openCatalog(page: Page) {
   await page.goto(`${URL_BASE}/catalog`);
@@ -216,6 +220,47 @@ test.describe('phone', () => {
     );
     expect(reachable, 'tabs that are on top of the dialog').toEqual([]);
   });
+
+  test('the sort of discovery is a square button without the text of its value', async ({ page }) => {
+    await openDiscovery(page);
+    const sort = await box(sortBy(page));
+    expect(sort.width, 'width of the sort button').toBeLessThanOrEqual(48);
+    near(sort.width, sort.bottom - sort.top, 'width of the sort button, against its height', 2);
+    // A text for a screen reader only (1px or less) does not show.
+    const shown = await main(page)
+      .getByText('Popularity (desc)', { exact: true })
+      .evaluateAll((nodes) => nodes.filter((node) => node.checkVisibility() && node.getBoundingClientRect().width > 1 && node.getBoundingClientRect().height > 1).length);
+    expect(shown, 'texts of the sort value on the screen').toBe(0);
+  });
+
+  test('the type menu, the sort and the filters of discovery are on one row', async ({ page }) => {
+    await openDiscovery(page);
+    const [type, sort, filter] = await Promise.all([box(typeMenu(page)), box(sortBy(page)), box(filters(page))]);
+    const middle = (b: Box) => (b.top + b.bottom) / 2;
+    near(middle(sort), middle(type), 'middle of the sort button, against the type menu', 2);
+    near(middle(filter), middle(type), 'middle of the filters button, against the type menu', 2);
+  });
+
+  test('the filters button of discovery is at the right edge of the posters', async ({ page }) => {
+    await openDiscovery(page);
+    // The right edge of the last column of posters.
+    const edge = await posters(page).evaluateAll((figures) => Math.max(...figures.map((figure) => figure.getBoundingClientRect().right)));
+    near((await box(filters(page))).right, edge, 'right edge of the filters button', 2);
+  });
+
+  test('the title of discovery starts at the left edge of the posters', async ({ page }) => {
+    await openDiscovery(page);
+    const title = await box(main(page).getByRole('heading', { name: 'Discovery', exact: true, level: 1 }));
+    near(title.left, (await box(posters(page).first())).left, 'left edge of the title', 2);
+  });
+
+  test('a choice in the sort of discovery goes to the address and closes the list', async ({ page }) => {
+    await openDiscovery(page);
+    await sortBy(page).click();
+    await page.getByRole('option', { name: 'TMDB rating (desc)', exact: true }).click();
+    await expect(page).toHaveURL(/[?&]sort=rating\.desc(&|$)/);
+    await expect(page.getByRole('listbox')).toBeHidden();
+  });
 });
 
 // --- Tests: desktop ----------------------------------------------------------------------------
@@ -238,5 +283,11 @@ test.describe('desktop', () => {
       expect(widths.length).toBeGreaterThan(0);
       expect(widths, `widths of the posters on ${page.url()}`).toEqual(widths.map(() => 160));
     }
+  });
+
+  test('the sort of discovery shows its value in a wide field', async ({ page }) => {
+    await openDiscovery(page);
+    await expect(sortBy(page).getByText('Popularity (desc)', { exact: true })).toBeVisible();
+    expect((await box(sortBy(page))).width, 'width of the sort field').toBeGreaterThan(150);
   });
 });
