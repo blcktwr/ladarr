@@ -128,7 +128,7 @@ export function SystemVersion({ children }: { children: ReactNode }) {
         ) : installed ? (
           <Text variant="body" className="w-full text-center text-success">{t('Version {version} installed, the server will restart in {seconds}s...', { version: installed, seconds })}</Text>
         ) : (
-          result?.notes && <pre className="w-full overflow-x-auto">{result.notes}</pre>
+          result?.notes && <pre className="w-full whitespace-pre-wrap wrap-break-word">{result.notes}</pre>
         )}
         {failed && (
           <div role="alert">
