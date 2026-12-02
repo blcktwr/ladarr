@@ -63,9 +63,9 @@ type ThumbnailProps = (Content | ({ loading: true } & Partial<Content>)) & {
   status?: string;
   // With noCaption, the poster has no text under it. The title stays for a screen reader.
   noCaption?: boolean;
-  // Elements that show over the poster, on a scrim, when the pointer or the focus is on the poster. They are at the bottom center, such as buttons.
+  // Elements that show over the poster, on a scrim, when the pointer or the focus is on the poster. They are at the bottom center, such as buttons. They do not show on a narrow screen, so a tap opens the poster.
   overlay?: ReactNode;
-  // With onSelectedChange, a checkbox at the top right corner of the poster selects it. The checkbox shows when the pointer or the focus is on the poster. While it is on, it always shows.
+  // With onSelectedChange, a checkbox at the top right corner of the poster selects it. The checkbox shows when the pointer or the focus is on the poster. While it is on, it always shows. It does not show on a narrow screen.
   selected?: boolean;
   onSelectedChange?: (selected: boolean) => void;
   size?: keyof typeof sizes;
@@ -117,12 +117,12 @@ export function Thumbnail({ image = '', title = '', year = '', loading = false, 
           />
         )}
         {overlay && !loading && (
-          <div className="absolute inset-0 flex flex-wrap items-end justify-center gap-3 p-3 bg-night-deep/60 opacity-0 transition-opacity duration-200 ease-stone motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100">
+          <div className="absolute inset-0 max-sm:hidden flex flex-wrap items-end justify-center gap-3 p-3 bg-night-deep/60 opacity-0 transition-opacity duration-200 ease-stone motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100">
             {overlay}
           </div>
         )}
         {selectable && (
-          <div className={`absolute top-2 right-2 transition-opacity duration-200 ease-stone motion-reduce:transition-none ${selected ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}`}>
+          <div className={`absolute top-2 right-2 max-sm:hidden transition-opacity duration-200 ease-stone motion-reduce:transition-none ${selected ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}`}>
             <Checkbox aria-label={title} checked={selected} onCheckedChange={onSelectedChange} />
           </div>
         )}
