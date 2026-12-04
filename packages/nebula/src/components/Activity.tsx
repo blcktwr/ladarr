@@ -39,7 +39,8 @@ export function Activity({ status, task, queue, thumbnail, alert, done, download
           event.preventDefault();
           onClick(event);
         }}
-        className={`${tab} ${ghost} min-w-0 max-w-full`}
+        // The negative margin cancels the left padding of the tab, so the icon aligns with the start of the column.
+        className={`${tab} ${ghost} -ml-4.5 min-w-0 max-w-full`}
       >
         {/* A new task makes a new line, so it fades in and does not slide back from the right. It moves less than the padding, so it does not overflow. */}
         <span key={task ?? status} className={`flex items-center gap-2 min-w-0 transition-[translate,opacity] duration-500 ease-stone starting:opacity-0 motion-reduce:transition-none ${done ? 'translate-x-4 opacity-0 delay-400 motion-reduce:translate-x-0' : ''}`}>
