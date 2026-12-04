@@ -660,7 +660,6 @@ function GroupDetail({ group, filters, run }: { group: QueueGroupRow; filters: F
       stuckMessage = t('Episodes without a matching video file: {count}.', { count });
     }
   }
-  // A season with a missing release says how many it found, and takes a new search at once.
   const missing = status === 'not_found' || status === 'no_match';
   const message =
     status === 'fetching' ? null
@@ -681,7 +680,6 @@ function GroupDetail({ group, filters, run }: { group: QueueGroupRow; filters: F
             bar={bar}
             message={message}
             divider={!importing}
-            action={missing ? <Button onClick={() => void run('retry', [], { titleKey: group.titleKey, season: group.season })}>{t('Try again')}</Button> : undefined}
           >
             {stopped.length > 0 && <GroupFix group={summary} stopped={stopped} run={run} />}
           </DetailStatus>
