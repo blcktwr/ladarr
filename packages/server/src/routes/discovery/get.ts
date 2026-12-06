@@ -1,7 +1,7 @@
 import type { DiscoveryGenre, DiscoveryPage, DiscoveryRow, DiscoverySort } from '@ladarr/shared/types';
 import type { RequestHandler } from 'express';
 import { withoutBanned } from '../../helpers/banned.ts';
-import { inLibrary, MAX_QUERY, searchById } from '../../helpers/search.ts';
+import { inLibrary, MAX_QUERY, searchById, searchTitles } from '../../helpers/search.ts';
 import { discoveryGenres } from './genres.ts';
 import type { MediaType } from '@ladarr/shared/enums';
 import type { Tmdb } from '../../types.ts';
@@ -75,7 +75,7 @@ export function discoveryGet(tmdb: Tmdb | undefined): RequestHandler {
       const match = await searchById(query, type, source);
       const { results, people, totalPages } = match
         ? { results: page === 1 ? match.results : [], people: [], totalPages: 1 }
-        : await source.page(query, page);
+        : await searchTitles(query, page, source);
       const candidates = withoutBanned(results).filter((item) => {
         const genreId = genre?.[item.mediaType];
         return (!type || item.mediaType === type) &&

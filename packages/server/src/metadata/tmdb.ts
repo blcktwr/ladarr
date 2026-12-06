@@ -354,6 +354,13 @@ export function createTmdb({
         const raw = await get(`/find/${id}`, { external_source: 'tvdb_id' }) as TmdbRaw;
         return list(raw?.tv_results).map((item) => discoveryResult(item, 'tv'));
       },
+      // The movies and series of an actor. A title with two roles is twice in the cast, so it shows once.
+      async credits(id: number) {
+        const raw = await get(`/person/${id}/combined_credits`) as TmdbRaw;
+        const cast = list(raw?.cast).flatMap((item) =>
+          item?.media_type === 'movie' || item?.media_type === 'tv' ? [discoveryResult(item, item.media_type)] : []);
+        return [...new Map(cast.map((item) => [`${item.mediaType}:${item.tmdbId}`, item])).values()];
+      },
       async providers(mediaType: MediaType, id: number, region: string) {
         const raw = await get(`/${mediaType}/${id}/watch/providers`) as TmdbRaw;
         return Object.values(raw?.results?.[region] ?? {}).flatMap(list).map((provider) => String(provider.provider_id));

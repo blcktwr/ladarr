@@ -1,7 +1,8 @@
-import type { SearchResult } from '@ladarr/shared/types';
+import type { DiscoveryPerson, SearchResult } from '@ladarr/shared/types';
 import type { MediaType } from '@ladarr/shared/enums';
 import type { RequestHandler } from 'express';
 import { db } from '../core/db.ts';
+import { normalizeTitle } from '../library/grab/release.ts';
 import { availability, seriesCounts, titleKey } from '../library/library.ts';
 import { clock } from '../library/tools/api.ts';
 import { queueStatusOf } from '../library/tools/queue-status.ts';
@@ -61,6 +62,46 @@ export async function searchById<T>(query: string, type: MediaType | undefined, 
     if (found) return { results: [found] };
   }
   if (match[1]) return { results: [] };
+}
+
+// A year of 4 digits, with or without brackets. Another number, such as 11 or 3000, is part of the title.
+const YEAR = /\(?\b(?:19|20)\d{2}\b\)?/g;
+
+type Page<T> = { results: T[]; people: DiscoveryPerson[]; totalPages: number };
+type Source<T> = { page: (query: string, page: number) => Promise<Page<T>>; credits: (id: number) => Promise<T[]> };
+
+// TMDB matches a name or a title, never both. For "brad pitt benjamin" it gives nothing, so the first 2 or 3 words
+// are the name of an actor and the other words are part of a title in the credits of that actor.
+async function actorTitles<T extends { title: string }>(words: string[], source: Source<T>, keep: (item: T) => boolean) {
+  for (const size of [2, 3]) {
+    if (size >= words.length) break;
+    const [actor] = (await source.page(words.slice(0, size).join(' '), 1)).people;
+    if (!actor) continue;
+    const rest = words.slice(size);
+    const found = (await source.credits(actor.id)).filter((item) => keep(item) && rest.every((word) => normalizeTitle(item.title).includes(word)));
+    if (found.length) return found;
+  }
+  return [];
+}
+
+// Searches titles by name. A year in the text, such as "matrix 1999", keeps only the titles of that year.
+// A text with an actor and a title, such as "brad pitt benjamin", finds the titles of the actor.
+// shortcut: the year filter and the actor search read only the page that TMDB gives, as the other filters do.
+export async function searchTitles<T extends { title: string; date: string | null }>(query: string, page: number, source: Source<T>): Promise<Page<T>> {
+  const last = [...query.matchAll(YEAR)].at(-1);
+  const text = last ? `${query.slice(0, last.index)} ${query.slice(last.index + last[0].length)}`.replace(/\s+/g, ' ').trim() : query;
+  // A year alone is a title, such as 1917.
+  const year = last && text ? last[0].replace(/\D/g, '') : undefined;
+  const found = await source.page(year ? text : query, page);
+  const inYear = (item: T) => !year || !!item.date?.startsWith(year);
+  const results = found.results.filter(inYear);
+  if (results.length) return { ...found, results, people: year ? [] : found.people };
+
+  const words = normalizeTitle(year ? text : query).split(' ');
+  const credits = page === 1 && words.length >= 3 ? await actorTitles(words, source, inYear) : [];
+  if (credits.length) return { results: credits, people: [], totalPages: 1 };
+  // The year can be part of the title, such as 2049.
+  return year ? source.page(query, page) : found;
 }
 
 export const searchTarget =
