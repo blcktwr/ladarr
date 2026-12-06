@@ -301,8 +301,8 @@ function LibrarySeason({ titleKey, season }: { titleKey: string; season: number 
 }
 
 // A season of the series in its own container. A click on the container opens and closes the table of episodes. The
-// buttons at the right do the same for the keyboard, and the first one adds the season before the series is in the
-// library. A click inside the table does not close it.
+// chevron at the left does the same for the keyboard, and the button at the right adds the season before the series
+// is in the library. A click inside the table does not close it.
 function SeasonPane({ season, mapped, expanded, onToggle, add, children }: { season: SeasonSummary; mapped?: boolean; expanded: boolean; onToggle: () => void; add?: ReactNode; children?: ReactNode }) {
   const name = seasonName(season.seasonNumber);
   const title = season.names?.[getLanguage()] ?? season.names?.en ?? name;
@@ -316,13 +316,16 @@ function SeasonPane({ season, mapped, expanded, onToggle, add, children }: { sea
       <Pane>
         <section aria-label={name} className="grid w-full grid-cols-[minmax(0,1fr)] gap-5">
           <div className="flex items-center gap-4">
+            <Button iconOnly variant="plain" aria-expanded={expanded} aria-label={expanded ? t('Hide episodes of {name}', { name }) : t('Show episodes of {name}', { name })} onClick={onToggle}>
+              {expanded ? <ChevronUp /> : <ChevronDown />}
+            </Button>
             {!expanded && (
               <div className="shrink-0">
                 <Thumbnail size="xs" image={posterUrl(season.posterPath ?? null) ?? ''} title="" noCaption />
               </div>
             )}
             <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <Text variant="heading">
                   {expanded ? name : title}{!expanded && season.airDate && ` (${season.airDate.slice(0, 4)})`}
                 </Text>
@@ -333,12 +336,7 @@ function SeasonPane({ season, mapped, expanded, onToggle, add, children }: { sea
               )}
               {!expanded && mapped && <Text variant="small">{t('Manual mapping')}</Text>}
             </div>
-            <Actions>
-              {add}
-              <Button iconOnly variant="ghost" aria-expanded={expanded} aria-label={expanded ? t('Hide episodes of {name}', { name }) : t('Show episodes of {name}', { name })} onClick={onToggle}>
-                {expanded ? <ChevronUp /> : <ChevronDown />}
-              </Button>
-            </Actions>
+            <Actions>{add}</Actions>
           </div>
           {children && <div className="w-full cursor-default">{children}</div>}
         </section>

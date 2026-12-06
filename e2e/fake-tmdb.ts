@@ -8,6 +8,8 @@ import { RT_MOVIE, RT_SHOW } from '../packages/server/tests/helpers/test-rotten-
 const MOVIE = { id: 2, title: 'Movie Name', original_title: 'Movie Name', release_date: '2019-06-01', overview: 'A movie for the end-to-end tests.', original_language: 'en', poster_path: '/movie-poster.svg', backdrop_path: '/movie-backdrop.svg', genre_ids: [28] };
 const SERIES = { id: 1, name: 'Show Name', original_name: 'Show Name', first_air_date: '2020-01-01', overview: 'A series for the end-to-end tests.', original_language: 'en', poster_path: null, genre_ids: [35] };
 const TWO_SEASONS = { id: 3, name: 'Two Seasons', original_name: 'Two Seasons', first_air_date: '2021-01-01', overview: 'A series with two seasons for the end-to-end tests.', original_language: 'en', poster_path: null };
+// A series with one season that has a long name and a rating.
+const LONG_SEASON = { id: 9, name: 'Long Season', original_name: 'Long Season', first_air_date: '2021-01-01', overview: 'A series with a long season name for the end-to-end tests.', original_language: 'en', poster_path: null };
 const RT_TWO_SEASONS = { title: 'Two Seasons', releaseYear: 2021, vanity: 'two_seasons', rottenTomatoes: { criticsScore: 40, audienceScore: 90, certifiedFresh: false } };
 // A movie in Japanese, from Spain, with French audio too. No list of the fake has it.
 const FOREIGN_MOVIE = { ...MOVIE, id: 6, title: 'Foreign Movie', original_title: 'Foreign Movie', original_language: 'ja', genres: [{ id: 28, name: 'Action' }], origin_country: ['ES'], production_countries: [{ iso_3166_1: 'ES', name: 'Spain' }], spoken_languages: [{ iso_639_1: 'ja', english_name: 'Japanese' }, { iso_639_1: 'fr', english_name: 'French' }], status: 'Released', runtime: 100, release_dates: { results: [{ iso_3166_1: 'ES', release_dates: [{ type: 4, release_date: '2019-06-01T00:00:00.000Z', certification: '16' }] }] } };
@@ -116,6 +118,10 @@ export async function startFakeTmdb() {
     }
     if (path === '/tv/3/season/1') return send({ episodes: TWO_SEASONS_EPISODES[1] });
     if (path === '/tv/3/season/2') return send({ episodes: TWO_SEASONS_EPISODES[2] });
+    if (path === '/tv/9') {
+      return send({ ...LONG_SEASON, status: 'Ended', episode_run_time: [45], vote_count: 0, vote_average: 0, external_ids: {}, seasons: [{ season_number: 1, episode_count: 12, air_date: '2021-01-01', name: 'Awakening & The Daoyuan Class', vote_average: 8 }] });
+    }
+    if (path === '/tv/9/season/1') return send({ episodes: TWO_SEASONS_EPISODES[1] });
     if (path === '/find/55') return send({ tv_results: [{ ...SERIES }] });
     send({ status_message: 'Not found' }, 404);
   });

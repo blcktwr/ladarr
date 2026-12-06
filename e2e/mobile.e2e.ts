@@ -299,6 +299,27 @@ test.describe('phone', () => {
     expect(deleted!.bottom, 'bottom of the Delete button, against the top of the cast').toBeLessThanOrEqual(cast.top);
   });
 
+  test('the rating of a season with a long name stays clear of the buttons', async ({ page }) => {
+    await page.goto(`${URL_BASE}/catalog/tv/9`);
+    const season = main(page).getByRole('region', { name: 'Season 1', exact: true });
+    const rating = season.getByText('8.0', { exact: true });
+    await expect(rating).toBeVisible();
+    const [score, add, pane] = await Promise.all([box(rating), box(season.getByRole('button', { name: 'Add Season 1', exact: true })), box(season)]);
+    expect(score.right, 'right edge of the rating, against the left edge of the buttons').toBeLessThanOrEqual(add.left);
+    expect(score.right, 'right edge of the rating, against the right edge of the container').toBeLessThanOrEqual(pane.right);
+  });
+
+  test('the chevron of a season is at the left of the poster and takes no room of a button', async ({ page }) => {
+    await page.goto(`${URL_BASE}/catalog/tv/9`);
+    const season = main(page).getByRole('region', { name: 'Season 1', exact: true });
+    const chevron = season.getByRole('button', { name: 'Show episodes of Season 1', exact: true });
+    await expect(chevron).toBeVisible();
+    const [arrow, poster, add] = await Promise.all([box(chevron), box(season.locator('figure')), box(season.getByRole('button', { name: 'Add Season 1', exact: true }))]);
+    expect(arrow.right, 'right edge of the chevron, against the left edge of the poster').toBeLessThanOrEqual(poster.left);
+    expect(arrow.right, 'right edge of the chevron, against the left edge of the add button').toBeLessThanOrEqual(add.left);
+    expect(arrow.width, 'width of the chevron, less than a button').toBeLessThan(40);
+  });
+
   test('the type ribbon keeps its share of the poster', async ({ page }) => {
     const measure = async () => {
       const poster = posters(page).filter({ hasText: 'Movie Name' });
