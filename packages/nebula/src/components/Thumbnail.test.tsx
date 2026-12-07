@@ -33,6 +33,12 @@ describe('Thumbnail', () => {
     expect(placeholder(container)).toBeTruthy();
   });
 
+  it('is narrower at 2xs than at xs', () => {
+    const width = (size: 'xs' | '2xs') => render(<Thumbnail image="/dune.jpg" title="Dune" size={size} noCaption />).container.querySelector('figure')!.className.match(/\bw-(\d+)\b/)![1];
+
+    expect(Number(width('2xs'))).toBeLessThan(Number(width('xs')));
+  });
+
   it('dims the thumbnail when dimmed is on', () => {
     const { container } = render(<Thumbnail image="/dune.jpg" title="Dune" year={2021} dimmed />);
 

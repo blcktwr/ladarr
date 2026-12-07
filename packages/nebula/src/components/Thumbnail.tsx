@@ -13,8 +13,8 @@ import { UpcomingIcon } from './indicators/UpcomingIcon.tsx';
 import { ValidatingIcon } from './indicators/ValidatingIcon.tsx';
 import { WaitingIcon } from './indicators/WaitingIcon.tsx';
 
-// The width of the poster. xs is for a row of a list, which has its own data next to the poster. md is the size of a list of posters. lg is for a single poster, such as on a Backdrop.
-const sizes = { xs: 'w-20', sm: 'w-32', md: 'w-40', lg: 'w-56' };
+// The width of the poster. 2xs is for a row of a list that has little room, such as on a phone. xs is for a row of a list, which has its own data next to the poster. md is the size of a list of posters. lg is for a single poster, such as on a Backdrop.
+const sizes = { '2xs': 'w-14', xs: 'w-20', sm: 'w-32', md: 'w-40', lg: 'w-56' };
 
 // The bookmark keeps its share of the poster at each size, also when the poster is narrower than its size. Its parts are
 // in em, and its text is 6.875% of the width of the poster (11px on md), so the text sets the whole shape.
