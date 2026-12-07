@@ -82,3 +82,44 @@ for (const mediaType of ['movie', 'tv'] as const) {
     }
   });
 }
+
+test.describe('phone', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('the quality badges of a title wrap inside the window', async ({ page, context }) => {
+    const stack = await startStack();
+    try {
+      const cookie = await stack.createOwner();
+      await context.addCookies([{ ...cookie, url: URL_BASE }]);
+      await configure(stack, { client: false });
+      expect((await stack.call('POST', '/library', { mediaType: 'tv', tmdbId: 1, add: 'paused' })).status).toBe(201);
+      await expect.poll(async () => (await stack.call('GET', '/library/tv:1/episodes?season=1')).body.episodes?.length).toBe(3);
+      await stack.server.stop();
+      const database = join(stack.folders.config, 'db.json');
+      const data: Data = JSON.parse(readFileSync(database, 'utf8'));
+      const qualities = ['2160p.WEB-DL', '1080p.WEB-DL', '1080p.BluRay'];
+      for (const [index, quality] of qualities.entries()) {
+        const number = index + 1;
+        const path = `Library.File.${number}.${quality}.mkv`;
+        const abs = join(stack.folders.tv, path);
+        writeFileSync(abs, 'video');
+        const { size, mtimeMs } = statSync(abs);
+        data.files[path] = { id: path, titleKey: 'tv:1', path, sizeBytes: size, mtimeMs, addedAt: Date.now(), missing: false, episodes: [{ season: 1, number }], download: null };
+        data.titles['tv:1']!.episodes.find((e) => e.season === 1 && e.number === number)!.fileId = path;
+      }
+      writeFileSync(database, JSON.stringify(data));
+      await stack.server.start();
+
+      await page.goto(`${URL_BASE}/catalog/tv/1`);
+      const badges = page.getByRole('button', { name: /^Show details of / });
+      await expect(badges).toHaveCount(3);
+      const { width } = await page.evaluate(() => ({ width: document.documentElement.clientWidth }));
+      for (const badge of await badges.all()) {
+        const { x, width: size } = (await badge.boundingBox())!;
+        expect(x + size).toBeLessThanOrEqual(width - 24 + 1);
+      }
+    } finally {
+      await stack.stop();
+    }
+  });
+});

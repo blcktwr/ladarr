@@ -617,7 +617,7 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities
             {/* On a phone the actions fill the row under the scores. On a larger screen they are in the top row. */}
             {actions && <div className="flex gap-3 sm:hidden [&>*]:grow">{actions}</div>}
             {qualities && qualities.length > 0 && (
-              <div className="mt-4 flex items-center gap-2">
+              <div className="mt-4 flex flex-wrap items-center gap-2">
                 {qualities.map((quality) => (
                   <Badge key={quality.label} onClick={onQuality ? () => onQuality(quality) : undefined} label={onQuality ? t('Show details of {quality}', { quality: quality.label }) : undefined}>
                     <Download aria-hidden="true" />
