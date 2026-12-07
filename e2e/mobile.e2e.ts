@@ -215,12 +215,12 @@ test.describe('phone', () => {
     });
   });
 
-  test('the search is the first row of the header, above the queue status', async ({ page }) => {
+  test('the queue status is the first row of the header, above the search', async ({ page }) => {
     await openCatalog(page);
     const search = await box(searchbox(page));
     const queue = await box(page.locator('a[href$="/activity"]'));
-    expect(search.top, 'top of the search').toBeLessThan(40);
-    expect(search.bottom, 'bottom of the search').toBeLessThanOrEqual(queue.top);
+    expect(queue.top, 'top of the queue status').toBeLessThan(40);
+    expect(queue.bottom, 'bottom of the queue status').toBeLessThanOrEqual(search.top);
     expect(search.width, 'width of the search').toBeGreaterThanOrEqual(340);
   });
 

@@ -22,7 +22,7 @@ type NavbarProps = {
 // the whole width, and the page fades into the fog below it. The top row holds the start, the logo and the menu;
 // under it is a row for the search.
 // The slab spans its container (the screen if there is none); its content sits in a centred 1200px column.
-// On a narrow screen the search is the first row, and the menu is a tab bar fixed to the bottom of the screen: a slab
+// On a narrow screen the start is the first row, the search is the row under it, and the menu is a tab bar fixed to the bottom of the screen: a slab
 // of the same stone, with a key of equal width for each item, its icon over its label.
 // className is for layout only, such as a margin.
 export function Navbar({ 'aria-label': label, items, value, onChange, logo, start, children, className = '' }: NavbarProps) {
@@ -54,7 +54,7 @@ export function Navbar({ 'aria-label': label, items, value, onChange, logo, star
           </NavigationMenu.List>
         </NavigationMenu.Root>
       </div>
-      {children && <div className="max-sm:order-first max-sm:pt-4">{children}</div>}
+      {children && <div className="max-sm:pt-3">{children}</div>}
     </header>
   );
 }
