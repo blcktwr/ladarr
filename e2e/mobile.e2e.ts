@@ -309,15 +309,14 @@ test.describe('phone', () => {
     expect(score.right, 'right edge of the rating, against the right edge of the container').toBeLessThanOrEqual(pane.right);
   });
 
-  test('the chevron of a season is at the left of the poster and takes no room of a button', async ({ page }) => {
+  test('a season has no chevron, and a click on its container opens the episodes', async ({ page }) => {
     await page.goto(`${URL_BASE}/catalog/tv/9`);
     const season = main(page).getByRole('region', { name: 'Season 1', exact: true });
-    const chevron = season.getByRole('button', { name: 'Show episodes of Season 1', exact: true });
-    await expect(chevron).toBeVisible();
-    const [arrow, poster, add] = await Promise.all([box(chevron), box(season.locator('figure')), box(season.getByRole('button', { name: 'Add Season 1', exact: true }))]);
-    expect(arrow.right, 'right edge of the chevron, against the left edge of the poster').toBeLessThanOrEqual(poster.left);
-    expect(arrow.right, 'right edge of the chevron, against the left edge of the add button').toBeLessThanOrEqual(add.left);
-    expect(arrow.width, 'width of the chevron, less than a button').toBeLessThan(40);
+    await expect(season.getByRole('button', { name: 'Add Season 1', exact: true })).toBeVisible();
+    await expect(season.getByRole('button', { name: 'Show episodes of Season 1', exact: true })).toBeHidden();
+    await expect(season.getByRole('table')).toBeHidden();
+    await season.getByText('Awakening & The Daoyuan Class').click();
+    await expect(season.getByRole('table')).toBeVisible();
   });
 
   test('the type ribbon keeps its share of the poster', async ({ page }) => {
@@ -538,6 +537,17 @@ test.describe('desktop', () => {
       expect(widths.length).toBeGreaterThan(0);
       expect(widths, `widths of the posters on ${page.url()}`).toEqual(widths.map(() => 160));
     }
+  });
+
+  test('the chevron of a season is at the left of the poster and takes no room of a button', async ({ page }) => {
+    await page.goto(`${URL_BASE}/catalog/tv/9`);
+    const season = main(page).getByRole('region', { name: 'Season 1', exact: true });
+    const chevron = season.getByRole('button', { name: 'Show episodes of Season 1', exact: true });
+    await expect(chevron).toBeVisible();
+    const [arrow, poster, add] = await Promise.all([box(chevron), box(season.locator('figure')), box(season.getByRole('button', { name: 'Add Season 1', exact: true }))]);
+    expect(arrow.right, 'right edge of the chevron, against the left edge of the poster').toBeLessThanOrEqual(poster.left);
+    expect(arrow.right, 'right edge of the chevron, against the left edge of the add button').toBeLessThanOrEqual(add.left);
+    expect(arrow.width, 'width of the chevron, less than a button').toBeLessThan(40);
   });
 
   test('the header of a title keeps its large poster beside the title', async ({ page }) => {
