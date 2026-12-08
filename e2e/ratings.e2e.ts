@@ -149,22 +149,64 @@ test('a title page shows the Rotten Tomatoes scores with their icons', async ({ 
   await expectTitle(page, 'movie/2', MOVIE);
 });
 
-test('the TMDB score shows while the Rotten Tomatoes scores load', async ({ page }) => {
+test('the TMDB score and the empty Rotten Tomatoes scores show while the scores load', async ({ page }) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route(`${URL_BASE}/api/search/tv/1/ratings`, async (route) => {
     await held;
     await route.continue();
   });
+  const critics = logo(page, 'Rotten Tomatoes critics').locator('..');
   try {
     await page.goto(`${URL_BASE}/catalog/tv/1`);
     await expectTmdb(page, 'tv/1', '8.1');
-    await expect(rottenLogos(page)).toHaveCount(0);
+    await expect(rottenLogos(page)).toHaveCount(2);
+    await expectValue(critics, '--');
+    await expectValue(logo(page, 'Rotten Tomatoes audience').locator('..'), '--');
   } finally {
     release();
   }
-  await expect(rottenLogos(page)).toHaveCount(2);
+  await expectValue(critics, '72%');
 });
+
+// A reply of 100% is the widest value.
+const WIDEST = { ratings: { title: 'Movie Name', year: 2019, url: 'https://www.rottentomatoes.com/m/movie_name', criticsRating: 'Certified Fresh', criticsScore: 100, audienceRating: 'Upright', audienceScore: 100 } };
+
+for (const [screen, viewport] of [['a wide screen', { width: 1280, height: 720 }], ['a phone', { width: 390, height: 844 }]] as const) {
+  for (const [scores, reply] of [['the scores', undefined], ['scores of 100%', WIDEST]] as const) {
+    test(`on ${screen}, ${scores} of Rotten Tomatoes arrive and nothing moves`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      let release = () => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      await page.route(`${URL_BASE}/api/search/movie/2/ratings`, async (route) => {
+        await held;
+        await (reply ? route.fulfill({ json: reply }) : route.continue());
+      });
+      const critics = logo(page, 'Rotten Tomatoes critics').locator('..');
+      // The title, the row of the scores, and each score.
+      const items = [
+        page.getByRole('main').getByRole('heading', { level: 1, name: MOVIE.heading, exact: true }),
+        link(page, 'TMDB').locator('../..'),
+        link(page, 'TMDB').locator('..'),
+        critics,
+        logo(page, 'Rotten Tomatoes audience').locator('..'),
+      ];
+      const boxes = () => Promise.all(items.map((item) => item.boundingBox()));
+      let before: Awaited<ReturnType<typeof boxes>>;
+      try {
+        await page.goto(`${URL_BASE}/catalog/movie/2`);
+        await expectTmdb(page, 'movie/2', MOVIE.rating);
+        await expect(rottenLogos(page)).toHaveCount(2);
+        await expectValue(critics, '--');
+        before = await boxes();
+      } finally {
+        release();
+      }
+      await expectValue(critics, reply ? '100%' : MOVIE.critics[0]);
+      expect(await boxes()).toEqual(before);
+    });
+  }
+}
 
 test('the page of a person has no logo of a title', async ({ page }) => {
   const main = page.getByRole('main');

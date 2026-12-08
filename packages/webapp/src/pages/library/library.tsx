@@ -564,8 +564,7 @@ const percent = (score?: number) => (score === undefined ? '--' : `${score}%`);
 
 // A score that Rotten Tomatoes does not give, or that did not arrive, shows the empty icon.
 function RottenTomatoesScores({ mediaType, tmdbId }: { mediaType: string; tmdbId: number }) {
-  const { data, isPending } = useQuery<RatingsResponse>({ queryKey: [`/search/${mediaType}/${tmdbId}/ratings`] });
-  if (isPending) return null;
+  const { data } = useQuery<RatingsResponse>({ queryKey: [`/search/${mediaType}/${tmdbId}/ratings`] });
   const { criticsRating, criticsScore, audienceScore }: Partial<RottenTomatoesRatings> = data?.ratings ?? {};
   return (
     <>
@@ -609,7 +608,7 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities
             </div>
             {header.overview && <Text>{header.overview}</Text>}
             {mediaType !== undefined && tmdbId !== undefined && (
-              <div className="flex flex-wrap items-center gap-6">
+              <div className="flex flex-wrap items-center gap-6 max-sm:gap-4">
                 <Score image={tmdbLogo} label="TMDB" href={`https://www.themoviedb.org/${mediaType === 'tv' ? 'tv' : 'movie'}/${tmdbId}`}>{header.rating?.toFixed(1)}</Score>
                 <RottenTomatoesScores mediaType={mediaType} tmdbId={tmdbId} />
               </div>
