@@ -16,7 +16,7 @@ export function qualityOfFile(file: MediaFile): { source: ReleaseSource; resolut
 export function downloadedQuality(file: MediaFile): DownloadedQuality | null {
   const { source, resolution } = qualityOfFile(file);
   if (resolution === null) return null;
-  return { resolution, label: source === 'unknown' ? `${resolution}p` : `${sourceLabel(source)} ${resolution}p` };
+  return { resolution, label: source === 'unknown' ? `${resolution}p` : `${sourceLabel(source)} ${resolution}p`, sizeBytes: file.sizeBytes };
 }
 
 // The files of a title, with the episode of each one. A paused title and a banned title have none.

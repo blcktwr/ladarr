@@ -43,8 +43,9 @@ for (const mediaType of ['movie', 'tv'] as const) {
       const web = page.getByRole('button', { name: 'Show details of WEB-DL 1080p', exact: true });
       const otherQuality = series ? 'BluRay 1080p' : '1080p';
       const other = page.getByRole('button', { name: `Show details of ${otherQuality}`, exact: true });
-      await expect(web).toHaveText('WEB-DL 1080p');
-      await expect(other).toHaveText(otherQuality);
+      // Each file is 5 bytes, and the badge adds the size of the files of its quality.
+      await expect(web).toHaveText(`WEB-DL 1080p (${series ? '10' : '5'} B)`);
+      await expect(other).toHaveText(`${otherQuality} (5 B)`);
       await expect(page.getByRole('button', { name: /^Show details of / })).toHaveCount(2);
 
       await web.click();

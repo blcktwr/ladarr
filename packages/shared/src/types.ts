@@ -149,7 +149,7 @@ export type SeasonSummary = {
 
 export type SeasonRow = SeasonSummary & { counts: EpisodeCounts; override: Override | null; numberingRevision?: number };
 
-export type DownloadedQuality = { resolution: number; label: string };
+export type DownloadedQuality = { resolution: number; label: string; sizeBytes: number };
 
 export type TitleDetail = TitleSummary & {
   // The bell of the title: each download of it sends a notice.

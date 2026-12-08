@@ -244,8 +244,8 @@ test('a title that has no file has Search, and a title that has a file has Upgra
     const body = await response.json();
     body.title.availability = 'available';
     body.title.downloadedQualities = [
-      { resolution: 2160, label: 'BluRay 2160p' },
-      { resolution: 1080, label: 'WEB-DL 1080p' },
+      { resolution: 2160, label: 'BluRay 2160p', sizeBytes: 40 * 1024 ** 3 },
+      { resolution: 1080, label: 'WEB-DL 1080p', sizeBytes: 6 * 1024 ** 3 },
     ];
     await route.fulfill({ response, json: body });
   });
@@ -253,7 +253,7 @@ test('a title that has no file has Search, and a title that has a file has Upgra
   await page.goto(`${URL_BASE}/catalog/movie/2`);
   await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Search', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^Show details of / })).toHaveText(['BluRay 2160p', 'WEB-DL 1080p']);
+  await expect(page.getByRole('button', { name: /^Show details of / })).toHaveText(['BluRay 2160p (40.0 GiB)', 'WEB-DL 1080p (6.0 GiB)']);
   await expect(page.getByRole('button', { name: 'Upgrade', exact: true })).toHaveCount(0);
   // Upgrade asks for a quality first, then for a plan of the title.
   await page.getByRole('button', { name: 'More actions', exact: true }).click();
@@ -278,8 +278,8 @@ test('a title that has no better quality has Upgrade disabled', async ({ page })
       body.title.availability = 'available';
       if (mediaType === 'tv') body.title.counts.available = 1;
       body.title.downloadedQualities = [
-        { resolution: 2160, label: 'BluRay 2160p' },
-        { resolution: 1080, label: 'WEB-DL 1080p' },
+        { resolution: 2160, label: 'BluRay 2160p', sizeBytes: 40 * 1024 ** 3 },
+        { resolution: 1080, label: 'WEB-DL 1080p', sizeBytes: 6 * 1024 ** 3 },
       ];
       await route.fulfill({ response, json: body });
     });

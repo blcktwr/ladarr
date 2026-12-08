@@ -57,7 +57,7 @@ function downloadedQualitiesOf(title: Title): DownloadedQuality[] {
   for (const file of Object.values(db.data.files)) {
     if (file.titleKey !== title.key || file.missing) continue;
     const quality = downloadedQuality(file);
-    if (quality) qualities.set(quality.label, quality);
+    if (quality) qualities.set(quality.label, { ...quality, sizeBytes: (qualities.get(quality.label)?.sizeBytes ?? 0) + quality.sizeBytes });
   }
   return [...qualities.values()].sort((a, b) => b.resolution - a.resolution);
 }

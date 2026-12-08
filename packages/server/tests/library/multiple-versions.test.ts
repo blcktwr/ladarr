@@ -71,8 +71,8 @@ describe('multiple versions of a title', () => {
       expect(readFileSync(join(pipe.folders.movies, added.path), 'utf8')).toBe('new-data');
       const { title } = (await api.get(`/library/${film.key}`)).body;
       expect(title.downloadedQualities).toEqual([
-        { resolution: 1080, label: 'WEB-DL 1080p' },
-        { resolution: 720, label: 'WEB-DL 720p' },
+        { resolution: 1080, label: 'WEB-DL 1080p', sizeBytes: added.sizeBytes },
+        { resolution: 720, label: 'WEB-DL 720p', sizeBytes: old.sizeBytes },
       ]);
       expect(title).not.toHaveProperty('resolutions');
 

@@ -10,7 +10,7 @@ import { Actions, ActionMenu, Backdrop, Badge, Button, Checkbox, DropFileField, 
 import { Alert } from '../../components/alert.tsx';
 import { Link, LoadFailed, LoadingGallery, pageWidth, pageWidthContent } from '../../components/index.ts';
 import { ModalActions } from '../../components/modal-actions.tsx';
-import { availabilityLabel, catalogPath, contentType, posterUrl, describeError, posterState, statusLabel } from '../../lib/format.ts';
+import { availabilityLabel, catalogPath, contentType, formatBytes, posterUrl, describeError, posterState, statusLabel } from '../../lib/format.ts';
 import { t, getLanguage } from '../../i18n/index.ts';
 import { useLive } from '../../lib/live.ts';
 import { StatusText } from '../../lib/status.tsx';
@@ -621,7 +621,7 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities
                 {qualities.map((quality) => (
                   <Badge key={quality.label} onClick={onQuality ? () => onQuality(quality) : undefined} label={onQuality ? t('Show details of {quality}', { quality: quality.label }) : undefined}>
                     <Download aria-hidden="true" />
-                    {quality.label}
+                    {`${quality.label} (${formatBytes(quality.sizeBytes)})`}
                   </Badge>
                 ))}
               </div>
