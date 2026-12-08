@@ -290,18 +290,29 @@ test('shows in Settings the list that the page of a title changes', async ({ pag
   await expect.poll(saved).toEqual([]);
 });
 
+test('the release date has the type of the facts line', async ({ page }) => {
+  await open(page, MOVIE.mediaType, MOVIE.tmdbId, false);
+  const main = page.getByRole('main');
+  const facts = main.getByText(MOVIE.facts, { exact: true });
+  const day = main.getByText(MOVIE.date.en, { exact: true });
+  await expect(facts).toBeVisible();
+  for (const property of ['font-family', 'font-size', 'font-weight', 'line-height', 'color']) {
+    await expect(day).toHaveCSS(property, await facts.evaluate((element, name) => getComputedStyle(element).getPropertyValue(name), property));
+  }
+});
+
 for (const { name, mediaType, date } of [
   { name: 'movie', mediaType: 'movie', date: 'June 1, 2019' },
   { name: 'series', mediaType: 'tv', date: 'January 1, 2021' },
 ]) {
   test(`shows no badge for a ${name} with no original language`, async ({ page }) => {
     const line = page.getByRole('main').getByText(date, { exact: true });
-    // With no file in the library, the row of the scores is the first element below the release date. The row of the buttons follows it. No score matches these titles.
+    // The row of the scores holds the logos of Rotten Tomatoes. No score matches these titles.
     const expectNoBadge = async () => {
       await expect(line).toBeVisible();
-      const below = line.locator('xpath=following-sibling::*[1]');
-      await expect(below.getByRole('img', { name: /^Rotten Tomatoes / })).toHaveCount(2);
-      await expect(below.getByText('--', { exact: true })).toHaveCount(2);
+      const row = page.getByRole('main').getByRole('img', { name: 'Rotten Tomatoes critics', exact: true }).locator('xpath=../..');
+      await expect(row.getByRole('img', { name: /^Rotten Tomatoes / })).toHaveCount(2);
+      await expect(row.getByText('--', { exact: true })).toHaveCount(2);
       await expect(badges(page)).toHaveCount(0);
     };
     await open(page, mediaType, 7, false);

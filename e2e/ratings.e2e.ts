@@ -89,26 +89,36 @@ async function expectTmdb(page: Page, path: string, rating: string | null) {
   await expect(score.locator('strong')).toHaveCount(0);
 }
 
-// One row directly below the release date holds TMDB, the critics, and the audience, in this order and 24 px apart.
-async function expectDateRow(page: Page, date: string) {
+// The release date is the first line of the texts of the title, directly above the title and in its column.
+async function expectDateAboveTitle(page: Page, { date, heading }: Title) {
   const items = [
-    // The date of the header comes first in the page. An episode can have the same date.
+    // An episode can have the same date, so the first match is the one of the header.
     page.getByRole('main').getByText(date, { exact: true }).first(),
+    page.getByRole('main').getByRole('heading', { level: 1, name: heading, exact: true }),
+  ];
+  await expect.poll(async () => {
+    const [line, title] = await Promise.all(items.map(async (item) => (await item.boundingBox())!));
+    const gap = title!.y - (line!.y + line!.height);
+    return { sameColumn: Math.abs(title!.x - line!.x) <= 1, directlyAbove: gap >= -1 && gap <= 16 };
+  }).toEqual({ sameColumn: true, directlyAbove: true });
+}
+
+// One row holds TMDB, the critics, and the audience, in this order and 24 px apart, in the column of the title.
+async function expectScoresRow(page: Page, heading: string) {
+  const items = [
+    page.getByRole('main').getByRole('heading', { level: 1, name: heading, exact: true }),
     link(page, 'TMDB').locator('..'),
     logo(page, 'Rotten Tomatoes critics').locator('..'),
     logo(page, 'Rotten Tomatoes audience').locator('..'),
   ];
   await expect.poll(async () => {
-    const [line, tmdb, critics, audience] = await Promise.all(items.map(async (item) => (await item.boundingBox())!));
-    // The large logos are the tallest, so their top is the top of the row.
-    const gap = critics!.y - (line!.y + line!.height);
+    const [title, tmdb, critics, audience] = await Promise.all(items.map(async (item) => (await item.boundingBox())!));
     return {
-      sameColumn: Math.abs(tmdb!.x - line!.x) <= 1,
-      directlyBelow: gap >= -1 && gap <= 16,
+      sameColumn: Math.abs(tmdb!.x - title!.x) <= 1,
       oneRow: Math.abs(audience!.y - critics!.y) <= 1 && tmdb!.y < critics!.y + critics!.height && tmdb!.y + tmdb!.height > critics!.y,
       gaps: [critics!.x - (tmdb!.x + tmdb!.width), audience!.x - (critics!.x + critics!.width)].map(Math.round),
     };
-  }).toEqual({ sameColumn: true, directlyBelow: true, oneRow: true, gaps: [24, 24] });
+  }).toEqual({ sameColumn: true, oneRow: true, gaps: [24, 24] });
 }
 
 async function expectTitle(page: Page, path: string, title: Title) {
@@ -118,7 +128,8 @@ async function expectTitle(page: Page, path: string, title: Title) {
     audience: await expectScore(page, 'Rotten Tomatoes audience', title.audience),
   };
   await expectTmdb(page, path, title.rating);
-  await expectDateRow(page, title.date);
+  await expectDateAboveTitle(page, title);
+  await expectScoresRow(page, title.heading);
   return shown;
 }
 

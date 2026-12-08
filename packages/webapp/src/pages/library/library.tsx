@@ -595,6 +595,7 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities
           {/* On a narrow screen the texts join the grid of the row: the title and the facts go beside the poster, and the rest goes under both. */}
           <div className="grid gap-3 grow basis-64 min-w-0 self-center max-sm:contents max-sm:[&>*:not(:first-child)]:col-span-2">
             <div className="grid gap-3">
+              {header.date && <Text>{formatDate(header.date)}</Text>}
               <div className="flex flex-wrap items-center gap-2">
                 <Text variant="title">{`${header.title}${header.year ? ` (${header.year})` : ''}`}</Text>
                 {mediaType !== undefined && header.imdbId !== null && <Score image={imdbLogo} label="IMDb" href={`https://www.imdb.com/title/${header.imdbId}/`} />}
@@ -607,7 +608,6 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities
               )}
             </div>
             {header.overview && <Text>{header.overview}</Text>}
-            {header.date && <Text variant="small">{formatDate(header.date)}</Text>}
             {mediaType !== undefined && tmdbId !== undefined && (
               <div className="flex flex-wrap items-center gap-6">
                 <Score image={tmdbLogo} label="TMDB" href={`https://www.themoviedb.org/${mediaType === 'tv' ? 'tv' : 'movie'}/${tmdbId}`}>{header.rating?.toFixed(1)}</Score>
