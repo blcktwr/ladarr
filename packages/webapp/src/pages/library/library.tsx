@@ -2,7 +2,7 @@ import type { LibraryType } from '@ladarr/shared/enums';
 import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, PersonCredits, PlanRequest, RatingsResponse, RottenTomatoesRatings, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, SettingsResponse, TitleDetail, TitlePreview, TitleSummary, TorrentUploadPreview, UpgradeQuality } from '@ladarr/shared/types';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowLeft, Ban, BellOff, BellRing, ChevronDown, ChevronUp, Download, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Ban, BellOff, BellRing, ChevronDown, ChevronUp, Download, Magnet, Plus, Trash2 } from 'lucide-react';
 import { Link as RouterLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { api, ApiError, upload } from '../../lib/api.ts';
 import { ResultItem } from '../search/result-item.tsx';
@@ -952,7 +952,7 @@ function TorrentDialog({ series, file, magnet, method, preview, applying, messag
   const assigned = preview?.files.flatMap(({ episodes }) => episodes.map(keyOf)) ?? [];
   return (
     <Modal open title={t('Upload torrent')} width={series ? 'lg' : 'md'} onOpenChange={(open) => { if (!open && !applying) onClose(); }} startActions={
-      magnet === undefined && <Button variant="ghost" disabled={applying} onClick={() => onMagnet('')}>{t('Magnet')}</Button>
+      magnet === undefined && <Button variant="link" disabled={applying} onClick={() => onMagnet('')}><Magnet />{t('Magnet')}</Button>
     } actions={
       <>
         <Button variant="ghost" disabled={applying} onClick={onClose}>{t('Cancel')}</Button>
