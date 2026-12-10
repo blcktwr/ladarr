@@ -6,7 +6,7 @@ import { ArrowLeft, Ban, BellOff, BellRing, ChevronDown, ChevronUp, Download, Pl
 import { Link as RouterLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { api, ApiError, upload } from '../../lib/api.ts';
 import { ResultItem } from '../search/result-item.tsx';
-import { Actions, ActionMenu, Backdrop, Badge, Button, Checkbox, DropFileField, Dropdown, EmptyState, Gallery, Modal, MultiSelect, Pane, Score, Section, Spinner, SubMenu, Table, Text, Thumbnail, type ThumbnailState } from 'nebula';
+import { Actions, ActionMenu, Backdrop, Badge, Button, Checkbox, DropFileField, Dropdown, EmptyState, Gallery, Modal, MultiSelect, Pane, Score, Section, Spinner, SubMenu, Table, Text, Textarea, Thumbnail, type ThumbnailState } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { Link, LoadFailed, LoadingGallery, pageWidth, pageWidthContent } from '../../components/index.ts';
 import { ModalActions } from '../../components/modal-actions.tsx';
@@ -693,7 +693,7 @@ function TitleExtras({ mediaType, tmdbId }: { mediaType: string; tmdbId: string 
 }
 
 type TorrentMethod = 'default' | 'folders';
-type TorrentSelection = { titleKey: string; method: TorrentMethod; file?: File; preview?: TorrentUploadPreview; message?: string };
+type TorrentSelection = { titleKey: string; method: TorrentMethod; file?: File; magnet?: string; preview?: TorrentUploadPreview; message?: string };
 
 // A title in the library and a title that is not in it have one tree. When the user adds the title, the page changes in place and does not mount again.
 function TitleView({ header, title, reload }: { header: TitleDetail | TitlePreview; title?: TitleDetail; reload: () => Promise<unknown> }) {
@@ -732,16 +732,18 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
 
   const torrentRoute = (key: string) => `/library/${key}/torrent`;
   const sendTorrent = <T,>(path: string, file: File) => upload<T>(path, file, undefined, 'application/x-bittorrent');
-  function selectTorrent(titleKey: string, method: TorrentMethod, file?: File) {
-    const request = { titleKey, file, method };
+  const sendMagnet = <T,>(path: string, magnet: string) => api<T>(path, { method: 'POST', body: { magnet } });
+  function selectTorrent(titleKey: string, method: TorrentMethod, file?: File, magnet?: string) {
+    const request = { titleKey, file, magnet, method };
     selection.current = request;
     setTorrent(request);
-    if (!series || !file) return;
+    if (!series || (!file && !magnet)) return;
     // The server replaces the previous preview for this torrent. Send these requests in order.
     previewQueue.current = previewQueue.current.then(async () => {
       if (selection.current !== request) return;
       try {
-        const preview = await sendTorrent<TorrentUploadPreview>(`${torrentRoute(titleKey)}${method === 'folders' ? '?method=folders' : ''}`, file);
+        const path = `${torrentRoute(titleKey)}${method === 'folders' ? '?method=folders' : ''}`;
+        const preview = file ? await sendTorrent<TorrentUploadPreview>(path, file) : await sendMagnet<TorrentUploadPreview>(path, magnet!);
         setTorrent((current) => current === request ? { ...request, preview } : current);
       } catch (error) {
         setTorrent((current) => current === request ? { ...request, message: torrentError(error) } : current);
@@ -755,8 +757,8 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
   }
 
   async function applyTorrent(review: TorrentSelection) {
-    const { titleKey, file, preview } = review;
-    if (!file || (series && !preview)) return;
+    const { titleKey, file, magnet, preview } = review;
+    if ((!file && !magnet) || (series && !preview)) return;
     const request = { ...review, message: undefined };
     setApplying(true);
     selection.current = request;
@@ -764,7 +766,7 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
     try {
       const result = preview
         ? await api<{ targets: number }>(`${torrentRoute(titleKey)}/apply`, { method: 'POST', body: { hash: preview.hash, version: preview.version, files: preview.files } })
-        : await sendTorrent<{ targets: number }>(torrentRoute(titleKey), file);
+        : file ? await sendTorrent<{ targets: number }>(torrentRoute(titleKey), file) : await sendMagnet<{ targets: number }>(torrentRoute(titleKey), magnet!);
       if (selection.current === request) closeTorrent();
       if (!title) void reload();
       queueNotice(result.targets);
@@ -894,9 +896,10 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
       {message && <Alert tone="danger">{message}</Alert>}
       {torrent && titleKey === torrent.titleKey && (
         <TorrentDialog
-          series={series} file={torrent.file} method={torrent.method} preview={torrent.preview} applying={applying} message={torrent.message}
+          series={series} file={torrent.file} magnet={torrent.magnet} method={torrent.method} preview={torrent.preview} applying={applying} message={torrent.message}
           onFile={(file) => selectTorrent(torrent.titleKey, torrent.method, file)}
-          onMethod={(method) => selectTorrent(torrent.titleKey, method, torrent.file)}
+          onMagnet={(magnet) => selectTorrent(torrent.titleKey, torrent.method, undefined, magnet)}
+          onMethod={(method) => selectTorrent(torrent.titleKey, method, torrent.file, torrent.magnet)}
           onClose={closeTorrent}
           onChange={(preview) => setTorrent({ ...torrent, preview })}
           onApply={() => void applyTorrent(torrent)}
@@ -922,6 +925,8 @@ function torrentError(error: unknown) {
   if (error instanceof ApiError) {
     switch (error.message) {
       case 'invalid_torrent': return t('Select a valid torrent file.');
+      case 'invalid_magnet': return t('Paste a valid magnet link.');
+      case 'magnet_unavailable': return t('The download client cannot read the magnet link.');
       case 'nothing_to_import': return t('The torrent has no file that Ladarr can import for this title.');
       case 'preview_changed': return t('Open the torrent file again.');
       case 'torrent_in_use': return t('A download already uses this torrent or target.');
@@ -933,9 +938,9 @@ function torrentError(error: unknown) {
   return describeError(error);
 }
 
-function TorrentDialog({ series, file, method, preview, applying, message, onFile, onMethod, onClose, onChange, onApply }: {
-  series: boolean; file?: File; method: TorrentMethod; preview?: TorrentUploadPreview; applying: boolean; message?: string;
-  onFile: (file: File) => void; onMethod: (method: TorrentMethod) => void; onClose: () => void;
+function TorrentDialog({ series, file, magnet, method, preview, applying, message, onFile, onMagnet, onMethod, onClose, onChange, onApply }: {
+  series: boolean; file?: File; magnet?: string; method: TorrentMethod; preview?: TorrentUploadPreview; applying: boolean; message?: string;
+  onFile: (file: File) => void; onMagnet: (magnet: string) => void; onMethod: (method: TorrentMethod) => void; onClose: () => void;
   onChange: (preview: TorrentUploadPreview) => void; onApply: () => void;
 }) {
   const keyOf = ({ season, number }: { season: number; number: number }) => `${season}:${number}`;
@@ -946,14 +951,18 @@ function TorrentDialog({ series, file, method, preview, applying, message, onFil
   const byKey = new Map(options.map(({ value, label }) => [value, label]));
   const assigned = preview?.files.flatMap(({ episodes }) => episodes.map(keyOf)) ?? [];
   return (
-    <Modal open title={t('Upload torrent')} width={series ? 'lg' : 'md'} onOpenChange={(open) => { if (!open && !applying) onClose(); }} actions={
+    <Modal open title={t('Upload torrent')} width={series ? 'lg' : 'md'} onOpenChange={(open) => { if (!open && !applying) onClose(); }} startActions={
+      magnet === undefined && <Button variant="ghost" disabled={applying} onClick={() => onMagnet('')}>{t('Magnet')}</Button>
+    } actions={
       <>
         <Button variant="ghost" disabled={applying} onClick={onClose}>{t('Cancel')}</Button>
-        <Button pending={applying} disabled={series ? !preview || !assigned.length || new Set(assigned).size !== assigned.length : !file} onClick={onApply}>{t('Import')}</Button>
+        <Button pending={applying} disabled={series ? !preview || !assigned.length || new Set(assigned).size !== assigned.length : !file && !magnet} onClick={onApply}>{t('Import')}</Button>
       </>
     }>
       {message && <div role="alert"><Text>{message}</Text></div>}
-      <DropFileField label={t('Torrent file')} placeholder={t('Drop or choose a file')} accept=".torrent,application/x-bittorrent" value={file?.name} disabled={applying} width="full" onFile={onFile} />
+      {magnet === undefined
+        ? <DropFileField label={t('Torrent file')} placeholder={t('Drop or choose a file')} accept=".torrent,application/x-bittorrent" value={file?.name} disabled={applying} width="full" onFile={onFile} />
+        : <Textarea label={t('Magnet link')} value={magnet} disabled={applying} width="full" onValueChange={(value) => onMagnet(value)} />}
       {series && <Dropdown label={t('Mapping method')} value={method} disabled={applying} options={[
         { value: 'default', label: t('Default') },
         { value: 'folders', label: t('Numeric bulk mapping by folder') },
@@ -972,7 +981,7 @@ function TorrentDialog({ series, file, method, preview, applying, message, onFil
             }}
           />;
         })}
-      </div> : series && file && !message && <Spinner label={t('Loading')} />}
+      </div> : series && (file || magnet) && !message && <Spinner label={t('Loading')} />}
     </Modal>
   );
 }

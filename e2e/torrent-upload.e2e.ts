@@ -16,6 +16,7 @@ async function openUpload(page: Page) {
 }
 
 const input = (buffer: Buffer) => ({ name: 'chosen.torrent', mimeType: 'application/x-bittorrent', buffer });
+const magnetOf = (name: string, hash: string) => `magnet:?xt=urn:btih:${hash}&dn=${encodeURIComponent(name)}`;
 
 test('reviews folder mapping before download and keeps the accepted file and original torrent across a restart', async ({ page, context }) => {
   test.setTimeout(150_000);
@@ -111,6 +112,86 @@ test('reviews folder mapping before download and keeps the accepted file and ori
     expect(readFileSync(join(stack.folders.tv, files.find((f) => f.episodes[0]?.number === 3)!.path), 'utf8')).toBe('C'.repeat(1000));
     expect(stack.tracker.state.searches).toEqual([]);
     expect(stack.tracker.state.downloads).toEqual([]);
+  } finally {
+    await stack.stop();
+  }
+});
+
+test('imports a movie from a magnet link', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const stack = await startStack();
+  try {
+    const cookie = await stack.createOwner();
+    await context.addCookies([{ ...cookie, url: URL_BASE }]);
+    await configure(stack);
+    await stack.call('POST', '/library', { mediaType: 'movie', tmdbId: 2, add: 'paused' });
+    const name = 'Movie magnet';
+    const files = ['Feature.mkv'];
+    const hash = hashOf(name, files);
+    stack.qbit.metadata.set(hash, files.map((file) => `${name}/${file}`));
+
+    await page.goto(`${URL_BASE}/catalog/movie/2`);
+    const dialog = await openUpload(page);
+    const link = dialog.getByRole('textbox', { name: 'Magnet link' });
+    const magnet = dialog.getByRole('button', { name: 'Magnet', exact: true });
+    const importButton = dialog.getByRole('button', { name: 'Import', exact: true });
+    await expect(link).toHaveCount(0);
+    const [magnetBox, importBox] = [await magnet.boundingBox(), await importButton.boundingBox()];
+    expect(Math.abs(magnetBox!.y + magnetBox!.height / 2 - (importBox!.y + importBox!.height / 2))).toBeLessThan(2);
+
+    await magnet.click();
+    await expect(link).toBeVisible();
+    await expect(dialog.getByLabel('Torrent file', { exact: true })).toHaveCount(0);
+    await expect(magnet).toHaveCount(0);
+    await expect(importButton).toBeDisabled();
+
+    await link.fill('not a magnet link');
+    await importButton.click();
+    await expect(dialog.getByText('Paste a valid magnet link.', { exact: true })).toBeVisible();
+
+    await link.fill(magnetOf('Unknown magnet', hashOf('Unknown magnet', files)));
+    await importButton.click();
+    await expect(dialog.getByText('The download client cannot read the magnet link.', { exact: true })).toBeVisible();
+
+    await link.fill(magnetOf(name, hash));
+    await importButton.click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => stack.qbit.torrents.has(hash)).toBe(true);
+    expect(stack.qbit.receivedTorrents).toEqual([]);
+  } finally {
+    await stack.stop();
+  }
+});
+
+test('maps the episodes of a series magnet before it imports', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const stack = await startStack();
+  try {
+    const cookie = await stack.createOwner();
+    await context.addCookies([{ ...cookie, url: URL_BASE }]);
+    await configure(stack);
+    await stack.call('POST', '/library', { mediaType: 'tv', tmdbId: 1, add: 'future' });
+    await expect.poll(async () => (await stack.call('GET', '/library/tv:1/episodes?season=1')).body.episodes?.length).toBe(3);
+    const pack = 'Magnet folders';
+    const paths = ['Season 1/1.mkv', 'Season 2/1.mkv'];
+    const hash = hashOf(pack, paths);
+    stack.qbit.metadata.set(hash, paths.map((path) => `${pack}/${path}`));
+
+    await page.goto(`${URL_BASE}/catalog/tv/1`);
+    const dialog = await openUpload(page);
+    await dialog.getByRole('button', { name: 'Magnet', exact: true }).click();
+    await dialog.getByRole('textbox', { name: 'Magnet link' }).fill(magnetOf(pack, hash));
+    const second = dialog.getByRole('combobox', { name: /Season 2\/1\.mkv/ });
+    await expect(second).toHaveValue('Unassigned');
+    const method = dialog.getByRole('combobox', { name: 'Mapping method' });
+    await method.click();
+    await page.getByRole('option', { name: 'Numeric bulk mapping by folder' }).click();
+    await expect(second).toHaveValue(/S01E02.*Episode 2/i);
+
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(async () => ['waiting_slot', 'downloading'].includes((await stack.call('GET', '/queue/entries/tv:1:1x2')).body.entry?.phase)).toBe(true);
+    expect(stack.qbit.receivedTorrents).toEqual([]);
   } finally {
     await stack.stop();
   }

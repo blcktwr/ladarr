@@ -363,8 +363,8 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
       return;
     }
     const saved = db.data.torrents[hash];
-    if (!saved) return block(entries, 'upload_source_missing', 'torrent file is missing');
-    const source = { torrent: Buffer.from(saved, 'base64') };
+    const source = saved ? { torrent: Buffer.from(saved, 'base64') } : ref.magnet ? { magnet: ref.magnet } : null;
+    if (!source) return block(entries, 'upload_source_missing', 'torrent file is missing');
     const own = new Set(entries.map((entry) => entry.id));
     if (!hasFreeSlot(clients, connection.id, own)) {
       steps.writeAll(entries, steps.wait.noSlot(connection.config.name));

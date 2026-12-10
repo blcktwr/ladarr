@@ -10,6 +10,7 @@ import { entryId, forgetSource, isActive, phaseOfEntry } from '../../../library/
 import * as steps from '../../../library/downloads/steps.ts';
 import { enqueueUpload, findUpload, uploadHash, uploadInUse, uploadOwner } from '../../../library/downloads/upload.ts';
 import { folderMapping } from '../../../library/grab/folder-mapping.ts';
+import { hashOfMagnet } from '../../../library/grab/source.ts';
 import { torrentInfo } from '../../../library/grab/torrent.ts';
 import { presentFile } from '../../../library/imports/plan.ts';
 import { draftTitle } from '../../../library/imports/source.ts';
@@ -21,7 +22,8 @@ const KEY = /^(movie|tv):([1-9]\d*)$/;
 const MAX_PREVIEWS = 8;
 const PREVIEW_MS = 10 * 60_000;
 const episodeKey = ({ season, number }: EpisodeRef) => `${season}:${number}`;
-type Preview = { title: Title; draft: boolean; torrent: QueueTorrent; bytes: Buffer; paths: string[]; expires: number; catalog: Map<string, number> };
+type Source = { torrent: Buffer } | { magnet: string };
+type Preview = { title: Title; draft: boolean; torrent: Pick<QueueTorrent, 'hash' | 'name' | 'totalBytes'>; source: Source; paths: string[]; expires: number; catalog: Map<string, number> };
 type Handler = RequestHandler<{ key: string }>;
 
 function proposed(paths: string[], title: Title, folders: boolean): TorrentUploadFile[] {
@@ -65,7 +67,7 @@ function reviewed(files: unknown, paths: string[], title: Title): TorrentUploadF
 export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, enqueue }: LibraryDeps, persist?: () => void | Promise<void>) {
   const previews = new Map<string, Preview>();
 
-  async function start({ title: proposed, draft, torrent, bytes, catalog: identity }: Preview, files: TorrentUploadFile[]) {
+  async function start({ title: proposed, draft, torrent, source, catalog: identity }: Preview, files: TorrentUploadFile[]) {
     let title = proposed;
     const expected = draft ? undefined : title;
     const stale = draft ? { status: 409, error: 'preview_changed' } : { status: 404, error: 'not_found' };
@@ -118,8 +120,8 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
       }
       if (!targets.length) {
         if (!replay) return { status: 409, error: 'nothing_to_import' };
-        if (active && uploadHash(active) === hash && !db.data.torrents[hash]) {
-          db.data.torrents[hash] = bytes.toString('base64');
+        if (active && uploadHash(active) === hash && !db.data.torrents[hash] && 'torrent' in source) {
+          db.data.torrents[hash] = source.torrent.toString('base64');
           await (persist ? persist() : db.write());
         }
         return { hash, targets: replay };
@@ -140,12 +142,12 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
         if (!isActive(entry)) queue.request(entry, 'torrent uploaded');
         else queue.retryAttempt(entry, 'torrent uploaded');
         Object.assign(entry, {
-          search: null, transferHash: hash, clientId: handle.id, source: { torrent: true }, manualMatch: null,
+          search: null, transferHash: hash, clientId: handle.id, source: 'torrent' in source ? { torrent: true } : { magnet: source.magnet }, manualMatch: null,
           importTries: 0, importResult: null, replaceDestination: undefined, partialPack: null, continuation: null,
           numbering: structuredClone(title.numbering ?? null),
           release: {
             guid: `uploaded:${hash}`, indexerId: 0, indexerName: 'Upload torrent', title: name, sizeBytes: totalBytes,
-            infoHash: hash, link: null, magnet: null, kind: title.mediaType === 'movie' ? 'single' : 'pack',
+            infoHash: hash, link: null, magnet: 'magnet' in source ? source.magnet : null, kind: title.mediaType === 'movie' ? 'single' : 'pack',
             seeders: null, manual: true, external: !owner, uploadPath: path, uploadOwner: owner,
           },
         });
@@ -157,7 +159,8 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
         return entry;
       });
       steps.writeAll(entries, steps.byUser.uploaded(name));
-      db.data.torrents[hash] = savedUpload ?? bytes.toString('base64');
+      const saved = savedUpload ?? ('torrent' in source ? source.torrent.toString('base64') : undefined);
+      if (saved) db.data.torrents[hash] = saved;
       if (!download) enqueueUpload(enqueue, entries, hash);
       else if (download.torrent.complete) enqueue({ type: 'import.run', payload: { hash }, dedupeKey: `import:${hash}` });
       await (persist ? persist() : db.write());
@@ -171,15 +174,42 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
     const id = Number(rawId);
     if ((mediaType !== 'movie' && mediaType !== 'tv') || !Number.isSafeInteger(id)) return void res.status(404).json({ error: 'not_found' });
     const stored = visibleTitle(req.params.key);
-    if (!req.is('application/x-bittorrent')) return void res.status(415).json({ error: 'invalid_torrent' });
+    const json = req.is('application/json');
+    if (!json && !req.is('application/x-bittorrent')) return void res.status(415).json({ error: 'invalid_torrent' });
     if (req.query.method !== undefined && req.query.method !== 'folders') return void res.status(400).json({ error: 'invalid_request' });
-    let torrent: QueueTorrent;
-    try {
-      torrent = torrentInfo(req.body, true);
-    } catch {
-      return void res.status(400).json({ error: 'invalid_torrent' });
+    let torrent: Preview['torrent'];
+    let source: Source;
+    let paths: string[];
+    if (json) {
+      const magnet = req.body?.magnet;
+      const hash = typeof magnet === 'string' ? hashOfMagnet(magnet) : undefined;
+      if (!hash) return void res.status(400).json({ error: 'invalid_magnet' });
+      const connection = clients.next();
+      if (!connection) return void res.status(409).json({ error: 'client_missing' });
+      const aborted = new AbortController();
+      res.on('close', () => aborted.abort());
+      let files: string[];
+      try {
+        files = await connection.api.metadataFiles(magnet, hash, aborted.signal);
+      } catch (error) {
+        if (error instanceof ClientError) return void res.status(502).json({ error: error.code === 'rejected' ? 'client_rejected' : 'client_unreachable' });
+        throw error;
+      }
+      if (!files.some(Boolean)) return void res.status(422).json({ error: 'magnet_unavailable' });
+      torrent = { hash, name: new URL(magnet).searchParams.get('dn') || hash, totalBytes: 0 };
+      source = { magnet };
+      paths = files.filter((path) => isVideoFile(path) && !isSample(path));
+    } else {
+      let info: QueueTorrent;
+      try {
+        info = torrentInfo(req.body, true);
+      } catch {
+        return void res.status(400).json({ error: 'invalid_torrent' });
+      }
+      torrent = info;
+      source = { torrent: req.body as Buffer };
+      paths = info.files.filter(({ path, sizeBytes }) => sizeBytes > 0 && isVideoFile(path) && !isSample(path)).map(({ path }) => path);
     }
-    const paths = torrent.files.filter(({ path, sizeBytes }) => sizeBytes > 0 && isVideoFile(path) && !isSample(path)).map(({ path }) => path);
     if (!paths.length || (mediaType === 'movie' && paths.length !== 1)) return void res.status(422).json({ error: 'nothing_to_import' });
     let title = stored;
     if (!title) {
@@ -188,7 +218,7 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
       if (!rootId || db.data.roots[rootId]?.mediaType !== mediaType) return void res.status(400).json({ error: 'root_required' });
       ({ title } = await draftTitle(tmdb, mediaType, id, rootId));
     }
-    const preview = { torrent, title, draft: !stored, bytes: req.body as Buffer, paths, expires: Date.now() + PREVIEW_MS, catalog: new Map(title.episodes.map((episode) => [episodeKey(episode), episode.tmdbId])) };
+    const preview = { torrent, title, draft: !stored, source, paths, expires: Date.now() + PREVIEW_MS, catalog: new Map(title.episodes.map((episode) => [episodeKey(episode), episode.tmdbId])) };
     if (title.mediaType === 'movie') {
       const result = await start(preview, [{ path: paths[0]!, episodes: [] }]);
       return void res.status('status' in result ? result.status : 200).json(result);

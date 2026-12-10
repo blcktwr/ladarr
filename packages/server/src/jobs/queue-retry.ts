@@ -157,8 +157,8 @@ export function queueRetryHandler({ queue, finder, clients, enqueue, events }: Q
     }
     release.uploadOwner = undefined;
     release.external = true;
-    if (!db.data.torrents[hash]) return queue.block(entry, { code: 'upload_source_missing' }, 'torrent file is missing');
-    entry.source = { torrent: true };
+    if (!db.data.torrents[hash] && !release.magnet) return queue.block(entry, { code: 'upload_source_missing' }, 'torrent file is missing');
+    entry.source = db.data.torrents[hash] ? { torrent: true } : { magnet: release.magnet! };
     queue.enter(entry, 'waiting_slot', 'retry: the target has its torrent', release.title);
     enqueueUpload(enqueue, [entry], hash);
   }
