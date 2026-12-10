@@ -2,21 +2,25 @@ import { hotkeysCoreFeature, syncDataLoaderFeature } from '@headless-tree/core';
 import { useTree } from '@headless-tree/react';
 import { Folder } from 'lucide-react';
 import { useEffect, useMemo, type ReactNode } from 'react';
+import { pressed } from '../theme/stone.ts';
 
 export type TreeNode = {
   key: string;
   name: string;
   size?: string;
   icon?: ReactNode;
+  // A disabled file cannot be selected.
+  disabled?: boolean;
   children?: TreeNode[];
 };
 
-type TreeProps = { 'aria-label': string; items: TreeNode[] };
+// With onSelect, a click, Enter, or Space on a file selects it. selected is the key of the selected file.
+type TreeProps = { 'aria-label': string; items: TreeNode[]; selected?: string; onSelect?: (key: string) => void };
 
 const focus = 'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-3';
 const iconSlot = 'mt-1 shrink-0 text-fog [&>svg]:size-3.5';
 
-export function Tree({ 'aria-label': label, items }: TreeProps) {
+export function Tree({ 'aria-label': label, items, selected, onSelect }: TreeProps) {
   const nodes = useMemo(() => {
     const result = new Map<string, TreeNode>();
     const add = (children: TreeNode[]) => {
@@ -48,13 +52,16 @@ export function Tree({ 'aria-label': label, items }: TreeProps) {
     <div role="region" aria-label={label} className="w-full min-w-0 font-sans text-ink">
       <div {...tree.getContainerProps(label)}>
         {tree.getItems().map((item) => {
-          const { name, size, icon } = item.getItemData();
-          const style = { paddingInlineStart: `${item.getItemMeta().level * 16}px` };
+          const { name, size, icon, disabled } = item.getItemData();
+          const style = { paddingInlineStart: `${item.getItemMeta().level * 16 + (onSelect ? 8 : 0)}px` };
+          const props = item.getProps();
+          const choose = onSelect && !disabled ? () => onSelect(item.getId()) : undefined;
+          const look = choose ? (item.getId() === selected ? pressed : 'cursor-pointer pointed:bg-(--recess-lit)') : disabled ? 'opacity-35 cursor-not-allowed' : '';
           return item.isFolder() ? (
             <button
               key={item.getId()}
               type="button"
-              {...item.getProps()}
+              {...props}
               onFocus={() => item.setFocused()}
               onKeyDownCapture={(event) => {
                 if (!['Enter', ' ', 'ArrowRight', 'ArrowLeft'].includes(event.key)) return;
@@ -76,11 +83,23 @@ export function Tree({ 'aria-label': label, items }: TreeProps) {
           ) : (
             <div
               key={item.getId()}
-              {...item.getProps()}
+              {...props}
               aria-label={`${name} ${size ?? ''}`}
+              aria-selected={onSelect ? item.getId() === selected : props['aria-selected']}
+              aria-disabled={disabled || undefined}
               onFocus={() => item.setFocused()}
+              onClick={(event) => {
+                props.onClick?.(event);
+                choose?.();
+              }}
+              onKeyDown={(event) => {
+                props.onKeyDown?.(event);
+                if (!choose || (event.key !== 'Enter' && event.key !== ' ')) return;
+                event.preventDefault();
+                choose();
+              }}
               style={style}
-              className={`grid grid-cols-[14px_minmax(0,1fr)_max-content] items-start gap-x-2 min-h-[34px] py-1.5 ${focus}`}
+              className={`grid grid-cols-[14px_minmax(0,1fr)_max-content] items-start gap-x-2 min-h-[34px] py-1.5 ${onSelect ? 'pr-2 rounded-md' : ''} ${look} ${focus}`}
             >
               <span aria-hidden="true" className={iconSlot}>{icon}</span>
               <span className="min-w-0 text-[15px]/[22px] text-ink [overflow-wrap:anywhere]">{name}</span>{' '}
