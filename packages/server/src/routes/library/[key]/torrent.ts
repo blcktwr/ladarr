@@ -180,6 +180,7 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
     let torrent: Preview['torrent'];
     let source: Source;
     let paths: string[];
+    let contents: { path: string; sizeBytes: number | null }[];
     if (json) {
       const magnet = req.body?.magnet;
       const hash = typeof magnet === 'string' ? hashOfMagnet(magnet) : undefined;
@@ -188,17 +189,16 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
       if (!connection) return void res.status(409).json({ error: 'client_missing' });
       const aborted = new AbortController();
       res.on('close', () => aborted.abort());
-      let files: string[];
       try {
-        files = await connection.api.metadataFiles(magnet, hash, aborted.signal);
+        contents = await connection.api.metadata(magnet, hash, aborted.signal);
       } catch (error) {
         if (error instanceof ClientError) return void res.status(502).json({ error: error.code === 'rejected' ? 'client_rejected' : 'client_unreachable' });
         throw error;
       }
-      if (!files.some(Boolean)) return void res.status(422).json({ error: 'magnet_unavailable' });
+      if (!contents.some(({ path }) => path)) return void res.status(422).json({ error: 'magnet_unavailable' });
       torrent = { hash, name: new URL(magnet).searchParams.get('dn') || hash, totalBytes: 0 };
       source = { magnet };
-      paths = files.filter((path) => isVideoFile(path) && !isSample(path));
+      paths = contents.map(({ path }) => path).filter((path) => isVideoFile(path) && !isSample(path));
     } else {
       let info: QueueTorrent;
       try {
@@ -208,9 +208,10 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
       }
       torrent = info;
       source = { torrent: req.body as Buffer };
+      contents = info.files;
       paths = info.files.filter(({ path, sizeBytes }) => sizeBytes > 0 && isVideoFile(path) && !isSample(path)).map(({ path }) => path);
     }
-    if (!paths.length || (mediaType === 'movie' && paths.length !== 1)) return void res.status(422).json({ error: 'nothing_to_import' });
+    if (!paths.length) return void res.status(422).json({ error: 'nothing_to_import' });
     let title = stored;
     if (!title) {
       if (!tmdb) return void res.status(503).json({ error: 'metadata_unavailable' });
@@ -219,7 +220,7 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
       ({ title } = await draftTitle(tmdb, mediaType, id, rootId));
     }
     const preview = { torrent, title, draft: !stored, source, paths, expires: Date.now() + PREVIEW_MS, catalog: new Map(title.episodes.map((episode) => [episodeKey(episode), episode.tmdbId])) };
-    if (title.mediaType === 'movie') {
+    if (title.mediaType === 'movie' && paths.length === 1) {
       const result = await start(preview, [{ path: paths[0]!, episodes: [] }]);
       return void res.status('status' in result ? result.status : 200).json(result);
     }
@@ -228,6 +229,7 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
     const version = randomUUID();
     previews.set(version, preview);
     const catalog = title.episodes.map(({ season, number, name }) => ({ season, number, name }));
+    if (title.mediaType === 'movie') return void res.json({ hash: torrent.hash, version, files: paths.map((path) => ({ path, episodes: [] })), catalog, contents });
     res.json({ hash: torrent.hash, version, files: proposed(paths, title, req.query.method === 'folders'), catalog });
   };
 
@@ -239,7 +241,7 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
     if (!KEY.test(key) || bannedKey(key) || (!db.data.titles[key] && !draft)) return void res.status(404).json({ error: 'not_found' });
     if (!preview || preview.title.key !== key || hash !== preview.torrent.hash || preview.expires <= Date.now()) return void res.status(409).json({ error: 'preview_changed' });
     const selections = reviewed(files, preview.paths, preview.title);
-    if (!selections) return void res.status(400).json({ error: 'invalid_request' });
+    if (!selections || (preview.title.mediaType === 'movie' && selections.length !== 1)) return void res.status(400).json({ error: 'invalid_request' });
     const result = await start(preview, selections);
     res.status('status' in result ? result.status : 200).json(result);
   };

@@ -2,11 +2,11 @@ import type { QueueActionName } from '@ladarr/shared/enums';
 import { RETRY_STATUSES } from '@ladarr/shared/queue';
 import type { Numbering, PlanRequest, QueueActionPreview, QueueEntryView, QueueGroupPage, QueueGroupRow, QueuePage, QueueRejectedRelease, QueueResolution, QueueRow, QueueSelection, QueueSummary, QueueTorrentDetail } from '@ladarr/shared/types';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Circle, ExternalLink, FileText, FileVideo, Info, LoaderCircle, Pause, Play, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Circle, ExternalLink, Info, LoaderCircle, Pause, Play, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Link as RouterLink } from 'react-router';
 import { api, ApiError } from '../../lib/api.ts';
-import { ActionMenu, Button, Details, Divider, EmptyState, List, Modal, Pagination, Pane, Panel, Progress, Row, Section, Spinner, SubMenu, Table, Text, Thumbnail, Tree, type TreeNode } from 'nebula';
+import { ActionMenu, Button, Details, Divider, EmptyState, List, Modal, Pagination, Pane, Panel, Progress, Row, Section, Spinner, SubMenu, Table, Text, Thumbnail, Tree } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { Confirm } from '../../components/confirm.tsx';
 import { JobsPanel } from './activity-jobs.tsx';
@@ -19,6 +19,7 @@ import { catalogPath, formatBytes, groupName, numberingRangeText, posterUrl, rea
 import { t } from '../../i18n/index.ts';
 import { commentParts } from '../../lib/links.ts';
 import { useLive } from '../../lib/live.ts';
+import { torrentTree } from '../../lib/torrent-tree.tsx';
 import { StatusText } from '../../lib/status.tsx';
 
 // A page of the queue. The table is not virtual, so it shows one page at a time.
@@ -160,39 +161,6 @@ function CommentText({ text }: { text: string }) {
   );
 }
 
-// The files of the torrent as a tree: the folders keep their files, and each level shows its files before its folders.
-function torrentTree(data: QueueTorrentDetail): TreeNode[] {
-  const items: TreeNode[] = [];
-  const folders = new Map<string, TreeNode>();
-  for (const file of data.files) {
-    const parts = file.path.split('/');
-    const start = parts.length > 1 && parts[0] === data.name ? 1 : 0;
-    let children = items;
-    for (let index = start; index < parts.length - 1; index++) {
-      const key = parts.slice(0, index + 1).join('/');
-      let folder = folders.get(key);
-      if (!folder) {
-        folder = { key, name: parts[index]!, children: [] };
-        folders.set(key, folder);
-        children.push(folder);
-      }
-      children = folder.children!;
-    }
-    children.push({
-      key: file.path,
-      name: parts[parts.length - 1]!,
-      size: file.sizeBytes === null ? undefined : formatBytes(file.sizeBytes),
-      icon: /\.(mkv|mp4|m4v|avi|mov|wmv|ts|webm)$/i.test(file.path) ? <FileVideo /> : <FileText />,
-    });
-  }
-  const filesFirst = (nodes: TreeNode[]) => {
-    nodes.sort((a, b) => Number(a.children !== undefined) - Number(b.children !== undefined));
-    for (const node of nodes) if (node.children) filesFirst(node.children);
-  };
-  filesFirst(items);
-  return items;
-}
-
 // The torrent metadata and file list.
 export function TorrentInfo({ path }: { path: string }) {
   const { data, error } = useQuery<QueueTorrentDetail | null>({
@@ -226,7 +194,7 @@ export function TorrentInfo({ path }: { path: string }) {
       />
       <Divider />
       <Section title={t('Files ({count})', { count: data.files.length })}>
-        <Tree aria-label={t('Files in the torrent')} items={torrentTree(data)} />
+        <Tree aria-label={t('Files in the torrent')} items={torrentTree(data.name, data.files)} />
       </Section>
     </>
   );

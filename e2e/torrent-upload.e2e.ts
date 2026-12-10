@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { hashOf, makeTorrent } from '../packages/server/tests/helpers/test-pipeline.ts';
 import { expect, test } from './fixtures.ts';
 import { configure, startStack, URL_BASE } from './stack.ts';
@@ -17,6 +17,13 @@ async function openUpload(page: Page) {
 
 const input = (buffer: Buffer) => ({ name: 'chosen.torrent', mimeType: 'application/x-bittorrent', buffer });
 const magnetOf = (name: string, hash: string) => `magnet:?xt=urn:btih:${hash}&dn=${encodeURIComponent(name)}`;
+
+async function expectError(dialog: Locator, field: Locator, message: string) {
+  await expect(dialog.getByText(message, { exact: true })).toBeVisible();
+  await expect(field).toHaveAttribute('aria-invalid', 'true');
+  await expect(field).toHaveAccessibleDescription(message);
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+}
 
 test('reviews folder mapping before download and keeps the accepted file and original torrent across a restart', async ({ page, context }) => {
   test.setTimeout(150_000);
@@ -48,7 +55,7 @@ test('reviews folder mapping before download and keeps the accepted file and ori
     ]);
     await chooser.setFiles(input(makeTorrent(movie, movieFile)));
     expect(submissions).toHaveLength(0);
-    await movieDialog.getByRole('button', { name: 'Import', exact: true }).click();
+    await movieDialog.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect.poll(() => stack.qbit.torrents.has(movieHash)).toBe(true);
     expect(submissions).toHaveLength(1);
 
@@ -95,7 +102,7 @@ test('reviews folder mapping before download and keeps the accepted file and ori
     const apply = dialog.getByRole('button', { name: 'Import', exact: true });
     await page.route('**/api/library/tv:1/torrent/apply', (route) => route.fulfill({ status: 502, json: { error: 'client_unreachable' } }), { times: 1 });
     await apply.click();
-    await expect(dialog.getByText('The download client does not answer.', { exact: true })).toBeVisible();
+    await expectError(dialog, dialog.getByLabel('Torrent file', { exact: true }), 'The download client does not answer.');
     await apply.click();
     await expect(dialog).toHaveCount(0);
     await expect.poll(async () => (await stack.call('GET', '/queue/entries/tv:1:1x3')).body.entry?.phase).toBe('waiting_slot');
@@ -134,27 +141,81 @@ test('imports a movie from a magnet link', async ({ page, context }) => {
     const dialog = await openUpload(page);
     const link = dialog.getByRole('textbox', { name: 'Magnet link' });
     const magnet = dialog.getByRole('button', { name: 'Magnet', exact: true });
-    const importButton = dialog.getByRole('button', { name: 'Import', exact: true });
+    const continueButton = dialog.getByRole('button', { name: 'Continue', exact: true });
     await expect(link).toHaveCount(0);
-    const [magnetBox, importBox] = [await magnet.boundingBox(), await importButton.boundingBox()];
-    expect(Math.abs(magnetBox!.y + magnetBox!.height / 2 - (importBox!.y + importBox!.height / 2))).toBeLessThan(2);
+    const [magnetBox, continueBox] = [await magnet.boundingBox(), await continueButton.boundingBox()];
+    expect(Math.abs(magnetBox!.y + magnetBox!.height / 2 - (continueBox!.y + continueBox!.height / 2))).toBeLessThan(2);
 
     await magnet.click();
     await expect(link).toBeVisible();
     await expect(dialog.getByLabel('Torrent file', { exact: true })).toHaveCount(0);
     await expect(magnet).toHaveCount(0);
-    await expect(importButton).toBeDisabled();
+    await expect(continueButton).toBeDisabled();
 
     await link.fill('not a magnet link');
-    await importButton.click();
-    await expect(dialog.getByText('Paste a valid magnet link.', { exact: true })).toBeVisible();
+    await continueButton.click();
+    await expectError(dialog, link, 'Paste a valid magnet link.');
 
     await link.fill(magnetOf('Unknown magnet', hashOf('Unknown magnet', files)));
-    await importButton.click();
-    await expect(dialog.getByText('The download client cannot read the magnet link.', { exact: true })).toBeVisible();
+    await continueButton.click();
+    await expectError(dialog, link, 'The download client cannot read the magnet link.');
 
     await link.fill(magnetOf(name, hash));
-    await importButton.click();
+    await continueButton.click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => stack.qbit.torrents.has(hash)).toBe(true);
+    expect(stack.qbit.receivedTorrents).toEqual([]);
+  } finally {
+    await stack.stop();
+  }
+});
+
+test('imports the chosen file of a movie magnet with several videos', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const stack = await startStack();
+  try {
+    const cookie = await stack.createOwner();
+    await context.addCookies([{ ...cookie, url: URL_BASE }]);
+    await configure(stack);
+    await stack.call('POST', '/library', { mediaType: 'movie', tmdbId: 2, add: 'paused' });
+    const name = 'Two films';
+    const files = [{ file: 'One.mkv', length: 2048 }, { file: 'notes.nfo', length: 100 }, { file: 'sample.mkv', length: 1024 }, { file: 'Two.mkv', length: 3072 }];
+    const hash = hashOf(name, files.map(({ file }) => file));
+    stack.qbit.metadata.set(hash, files.map(({ file, length }) => ({ path: `${name}/${file}`, length })));
+
+    await page.goto(`${URL_BASE}/catalog/movie/2`);
+    const dialog = await openUpload(page);
+    await dialog.getByRole('button', { name: 'Magnet', exact: true }).click();
+    await dialog.getByRole('textbox', { name: 'Magnet link' }).fill(magnetOf(name, hash));
+    const importButton = dialog.getByRole('button', { name: 'Import', exact: true });
+    await expect(importButton).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+
+    const tree = dialog.getByRole('region', { name: 'Files in the torrent', exact: true });
+    const one = tree.getByRole('treeitem', { name: 'One.mkv 2.0 KiB', exact: true });
+    const two = tree.getByRole('treeitem', { name: 'Two.mkv 3.0 KiB', exact: true });
+    await expect(one).toBeVisible();
+    await expect(tree.getByRole('treeitem')).toHaveCount(4);
+    for (const disabled of [tree.getByRole('treeitem', { name: 'notes.nfo 100 B', exact: true }), tree.getByRole('treeitem', { name: 'sample.mkv 1.0 KiB', exact: true })]) {
+      await expect(disabled).toHaveAttribute('aria-disabled', 'true');
+    }
+    for (const video of [one, two]) await expect(video).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(tree.getByRole('treeitem', { selected: true })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0);
+    await expect(importButton).toBeDisabled();
+    expect(stack.qbit.torrents.has(hash)).toBe(false);
+
+    await one.click();
+    await expect(one).toHaveAttribute('aria-selected', 'true');
+    await expect(importButton).toBeEnabled();
+    await two.click();
+    await expect(two).toHaveAttribute('aria-selected', 'true');
+    await expect(one).toHaveAttribute('aria-selected', 'false');
+    const [apply] = await Promise.all([
+      page.waitForRequest('**/api/library/movie:2/torrent/apply'),
+      importButton.click(),
+    ]);
+    expect(apply.postDataJSON().files).toEqual([{ path: `${name}/Two.mkv`, episodes: [] }]);
     await expect(dialog).toHaveCount(0);
     await expect.poll(() => stack.qbit.torrents.has(hash)).toBe(true);
     expect(stack.qbit.receivedTorrents).toEqual([]);

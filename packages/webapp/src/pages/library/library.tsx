@@ -6,7 +6,7 @@ import { ArrowLeft, Ban, BellOff, BellRing, ChevronDown, ChevronUp, Download, Ma
 import { Link as RouterLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { api, ApiError, upload } from '../../lib/api.ts';
 import { ResultItem } from '../search/result-item.tsx';
-import { Actions, ActionMenu, Backdrop, Badge, Button, Checkbox, DropFileField, Dropdown, EmptyState, Gallery, Modal, MultiSelect, Pane, Score, Section, Spinner, SubMenu, Table, Text, Textarea, Thumbnail, type ThumbnailState } from 'nebula';
+import { Actions, ActionMenu, Backdrop, Badge, Button, Checkbox, DropFileField, Dropdown, EmptyState, Gallery, Modal, MultiSelect, Pane, Score, Section, Spinner, SubMenu, Table, Text, Textarea, Thumbnail, Tree, type ThumbnailState } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { Link, LoadFailed, LoadingGallery, pageWidth, pageWidthContent } from '../../components/index.ts';
 import { ModalActions } from '../../components/modal-actions.tsx';
@@ -16,6 +16,7 @@ import { useLive } from '../../lib/live.ts';
 import { StatusText } from '../../lib/status.tsx';
 import { useQueueNotice } from '../../lib/queue-notice.ts';
 import { askNotifications } from '../../lib/push.ts';
+import { torrentTree } from '../../lib/torrent-tree.tsx';
 import imdbLogo from '../../assets/imdb-logo.svg';
 import popcornmeterCertified from '../../assets/popcornmeter-certified.svg';
 import popcornmeterEmpty from '../../assets/popcornmeter-empty.svg';
@@ -693,7 +694,7 @@ function TitleExtras({ mediaType, tmdbId }: { mediaType: string; tmdbId: string 
 }
 
 type TorrentMethod = 'default' | 'folders';
-type TorrentSelection = { titleKey: string; method: TorrentMethod; file?: File; magnet?: string; preview?: TorrentUploadPreview; message?: string };
+type TorrentSelection = { titleKey: string; method: TorrentMethod; file?: File; magnet?: string; preview?: TorrentUploadPreview; path?: string; message?: string };
 
 // A title in the library and a title that is not in it have one tree. When the user adds the title, the page changes in place and does not mount again.
 function TitleView({ header, title, reload }: { header: TitleDetail | TitlePreview; title?: TitleDetail; reload: () => Promise<unknown> }) {
@@ -757,16 +758,18 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
   }
 
   async function applyTorrent(review: TorrentSelection) {
-    const { titleKey, file, magnet, preview } = review;
-    if ((!file && !magnet) || (series && !preview)) return;
+    const { titleKey, file, magnet, preview, path } = review;
+    if ((!file && !magnet) || (series && !preview) || (!series && preview && !path)) return;
     const request = { ...review, message: undefined };
     setApplying(true);
     selection.current = request;
     setTorrent(request);
     try {
+      const files = series ? preview?.files : [{ path: path!, episodes: [] }];
       const result = preview
-        ? await api<{ targets: number }>(`${torrentRoute(titleKey)}/apply`, { method: 'POST', body: { hash: preview.hash, version: preview.version, files: preview.files } })
-        : file ? await sendTorrent<{ targets: number }>(torrentRoute(titleKey), file) : await sendMagnet<{ targets: number }>(torrentRoute(titleKey), magnet!);
+        ? await api<{ targets: number }>(`${torrentRoute(titleKey)}/apply`, { method: 'POST', body: { hash: preview.hash, version: preview.version, files } })
+        : file ? await sendTorrent<{ targets: number } | TorrentUploadPreview>(torrentRoute(titleKey), file) : await sendMagnet<{ targets: number } | TorrentUploadPreview>(torrentRoute(titleKey), magnet!);
+      if ('version' in result) return setTorrent((current) => current === request ? { ...request, preview: result } : current);
       if (selection.current === request) closeTorrent();
       if (!title) void reload();
       queueNotice(result.targets);
@@ -896,12 +899,13 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
       {message && <Alert tone="danger">{message}</Alert>}
       {torrent && titleKey === torrent.titleKey && (
         <TorrentDialog
-          series={series} file={torrent.file} magnet={torrent.magnet} method={torrent.method} preview={torrent.preview} applying={applying} message={torrent.message}
+          series={series} file={torrent.file} magnet={torrent.magnet} method={torrent.method} preview={torrent.preview} path={torrent.path} applying={applying} message={torrent.message}
           onFile={(file) => selectTorrent(torrent.titleKey, torrent.method, file)}
           onMagnet={(magnet) => selectTorrent(torrent.titleKey, torrent.method, undefined, magnet)}
           onMethod={(method) => selectTorrent(torrent.titleKey, method, torrent.file, torrent.magnet)}
           onClose={closeTorrent}
           onChange={(preview) => setTorrent({ ...torrent, preview })}
+          onPath={(path) => setTorrent({ ...torrent, path })}
           onApply={() => void applyTorrent(torrent)}
         />
       )}
@@ -938,10 +942,10 @@ function torrentError(error: unknown) {
   return describeError(error);
 }
 
-function TorrentDialog({ series, file, magnet, method, preview, applying, message, onFile, onMagnet, onMethod, onClose, onChange, onApply }: {
-  series: boolean; file?: File; magnet?: string; method: TorrentMethod; preview?: TorrentUploadPreview; applying: boolean; message?: string;
+function TorrentDialog({ series, file, magnet, method, preview, path, applying, message, onFile, onMagnet, onMethod, onClose, onChange, onPath, onApply }: {
+  series: boolean; file?: File; magnet?: string; method: TorrentMethod; preview?: TorrentUploadPreview; path?: string; applying: boolean; message?: string;
   onFile: (file: File) => void; onMagnet: (magnet: string) => void; onMethod: (method: TorrentMethod) => void; onClose: () => void;
-  onChange: (preview: TorrentUploadPreview) => void; onApply: () => void;
+  onChange: (preview: TorrentUploadPreview) => void; onPath: (path: string) => void; onApply: () => void;
 }) {
   const keyOf = ({ season, number }: { season: number; number: number }) => `${season}:${number}`;
   const options = (preview?.catalog ?? []).map((episode) => ({
@@ -950,24 +954,31 @@ function TorrentDialog({ series, file, magnet, method, preview, applying, messag
   }));
   const byKey = new Map(options.map(({ value, label }) => [value, label]));
   const assigned = preview?.files.flatMap(({ episodes }) => episodes.map(keyOf)) ?? [];
+  // A movie with several videos shows the files of the torrent, and the user chooses the file of the movie.
+  const choosing = !series && preview;
+  const contents = preview?.contents ?? [];
+  const root = contents[0]?.path.split('/')[0];
+  const name = root && contents.every(({ path }) => path.startsWith(`${root}/`)) ? root : '';
   return (
     <Modal open title={t('Upload torrent')} width={series ? 'lg' : 'md'} onOpenChange={(open) => { if (!open && !applying) onClose(); }} startActions={
       magnet === undefined && <Button variant="link" disabled={applying} onClick={() => onMagnet('')}><Magnet />{t('Magnet')}</Button>
     } actions={
       <>
         <Button variant="ghost" disabled={applying} onClick={onClose}>{t('Cancel')}</Button>
-        <Button pending={applying} disabled={series ? !preview || !assigned.length || new Set(assigned).size !== assigned.length : !file && !magnet} onClick={onApply}>{t('Import')}</Button>
+        <Button pending={applying} disabled={series ? !preview || !assigned.length || new Set(assigned).size !== assigned.length : choosing ? !path : !file && !magnet} onClick={onApply}>
+          {series || choosing ? t('Import') : t('Continue')}
+        </Button>
       </>
     }>
-      {message && <div role="alert"><Text>{message}</Text></div>}
       {magnet === undefined
-        ? <DropFileField label={t('Torrent file')} placeholder={t('Drop or choose a file')} accept=".torrent,application/x-bittorrent" value={file?.name} disabled={applying} width="full" onFile={onFile} />
-        : <Textarea label={t('Magnet link')} value={magnet} disabled={applying} width="full" onValueChange={(value) => onMagnet(value)} />}
+        ? <DropFileField label={t('Torrent file')} placeholder={t('Drop or choose a file')} accept=".torrent,application/x-bittorrent" value={file?.name} disabled={applying} error={message} width="full" onFile={onFile} />
+        : <Textarea label={t('Magnet link')} value={magnet} disabled={applying} error={message} width="full" onValueChange={(value) => onMagnet(value)} />}
+      {choosing && <Tree aria-label={t('Files in the torrent')} items={torrentTree(name, contents, preview.files.map((file) => file.path))} selected={path} onSelect={(key) => { if (!applying) onPath(key); }} />}
       {series && <Dropdown label={t('Mapping method')} value={method} disabled={applying} options={[
         { value: 'default', label: t('Default') },
         { value: 'folders', label: t('Numeric bulk mapping by folder') },
       ]} onValueChange={(value) => { if ((value === 'default' || value === 'folders') && value !== method) onMethod(value); }} />}
-      {preview ? <div className="grid gap-2">
+      {series && preview ? <div className="grid gap-2">
         {preview.files.map((file) => {
           const selected = file.episodes.map(keyOf);
           return <MultiSelect key={file.path} label={file.path} value={selected} options={options} disabled={applying} width="full"

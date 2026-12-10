@@ -50,7 +50,7 @@ async function preview(magnet: string, method = ''): Promise<Preview> {
   return result.body;
 }
 
-const apply = ({ hash, version, files }: Preview) => api.post('/library/tv:1/torrent/apply', { hash, version, files });
+const apply = ({ hash, version, files }: Preview, key = 'tv:1') => api.post(`/library/${key}/torrent/apply`, { hash, version, files });
 
 function accepted(result: { status: number; body: unknown }) {
   expect(result.status, JSON.stringify(result.body)).toBeGreaterThanOrEqual(200);
@@ -103,6 +103,7 @@ describe('title magnet upload', () => {
     const { hash, magnet } = known(name, paths);
     const fromFile = await uploadFile('tv:1', makeTorrent(name, paths), method);
     expect(fromFile.status, JSON.stringify(fromFile.body)).toBe(200);
+    expect(Object.keys(fromFile.body).sort()).toEqual(['catalog', 'files', 'hash', 'version']);
     expect((fromFile.body as Preview).files.map(({ episodes }) => episodes)).toEqual(mapped);
     const view = await preview(magnet, method);
     expect(Object.keys(view).sort()).toEqual(['catalog', 'files', 'hash', 'version']);
@@ -158,15 +159,70 @@ describe('title magnet upload', () => {
     expect(adds()).toEqual([]);
   });
 
-  it('rejects a movie magnet without exactly one video file that is not a sample', async () => {
+  it('rejects a movie magnet without a video file that is not a sample', async () => {
     pipe.db.data.titles['movie:2'] = film();
-    for (const [name, files] of [['Two films', ['One.mkv', 'Two.mkv']], ['Only a sample', ['sample.mkv', 'notes.nfo']]] as const) {
-      const result = await upload('movie:2', known(name, [...files]).magnet);
-      expect(result.status, JSON.stringify(result.body)).toBe(422);
-      expect(result.body).toEqual({ error: 'nothing_to_import' });
-    }
+    const result = await upload('movie:2', known('Only a sample', ['sample.mkv', 'notes.nfo']).magnet);
+    expect(result.status, JSON.stringify(result.body)).toBe(422);
+    expect(result.body).toEqual({ error: 'nothing_to_import' });
     expect(pipe.db.data.queue).toEqual({});
     expect(adds()).toEqual([]);
+  });
+
+  it('previews every video and every file of a movie magnet with several videos, in torrent order, before any queue change', async () => {
+    pipe.db.data.titles['movie:2'] = film();
+    const name = 'Two films';
+    const { hash, magnet } = known(name, ['Two.mkv', 'sample.mkv', 'notes.nfo', 'One.mkv']);
+    const result = await upload('movie:2', magnet);
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(result.body).toEqual({
+      hash, version: expect.any(String), catalog: [],
+      files: [{ path: `${name}/Two.mkv`, episodes: [] }, { path: `${name}/One.mkv`, episodes: [] }],
+      contents: [
+        { path: `${name}/Two.mkv`, sizeBytes: null }, { path: `${name}/sample.mkv`, sizeBytes: null },
+        { path: `${name}/notes.nfo`, sizeBytes: null }, { path: `${name}/One.mkv`, sizeBytes: null },
+      ],
+    });
+    expect(pipe.db.data.queue).toEqual({});
+    expect(pipe.db.data.files).toEqual({});
+    expect(adds()).toEqual([]);
+  });
+
+  it('gives the size that the client reports for each file of a movie magnet with several videos, and null for a file without a length', async () => {
+    pipe.db.data.titles['movie:2'] = film();
+    const name = 'Two films';
+    const hash = hashOf(name, ['One.mkv', 'notes.nfo', 'sample.mkv', 'Two.mkv']);
+    pipe.qbit.metadata.set(hash, [
+      { path: `${name}/One.mkv`, length: 2_000_000 }, `${name}/notes.nfo`,
+      { path: `${name}/sample.mkv`, length: 1_000 }, { path: `${name}/Two.mkv`, length: 3_000_000 },
+    ]);
+    const result = await upload('movie:2', magnetOf(name, hash));
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(result.body).toEqual({
+      hash, version: expect.any(String), catalog: [],
+      files: [{ path: `${name}/One.mkv`, episodes: [] }, { path: `${name}/Two.mkv`, episodes: [] }],
+      contents: [
+        { path: `${name}/One.mkv`, sizeBytes: 2_000_000 }, { path: `${name}/notes.nfo`, sizeBytes: null },
+        { path: `${name}/sample.mkv`, sizeBytes: 1_000 }, { path: `${name}/Two.mkv`, sizeBytes: 3_000_000 },
+      ],
+    });
+    expect(pipe.db.data.queue).toEqual({});
+    expect(adds()).toEqual([]);
+  });
+
+  it('applies the chosen file of a movie magnet with several videos and sends the magnet to the client', async () => {
+    const item = pipe.db.data.titles['movie:2'] = film();
+    const name = 'Two films';
+    const { hash, magnet } = known(name, ['One.mkv', 'Two.mkv']);
+    const result = await upload(item.key, magnet);
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    const chosen = await apply({ ...result.body, files: [{ path: `${name}/Two.mkv`, episodes: [] }] }, item.key);
+    accepted(chosen);
+    expect(chosen.body).toEqual({ hash, targets: 1 });
+    expect(pipe.queue.get(item.key)).toMatchObject({ source: { magnet }, release: { magnet, uploadPath: `${name}/Two.mkv`, infoHash: hash } });
+    expect(pipe.db.data.torrents[hash]).toBeUndefined();
+    await until(() => pipe.qbit.torrents.has(hash));
+    expect(added()).toEqual([magnet]);
+    expect(pipe.qbit.receivedTorrents).toEqual([]);
   });
 
   it('answers client_missing when no download client is configured', async () => {

@@ -37,7 +37,7 @@ async function preview(file: Buffer, method = ''): Promise<Preview> {
   return result.body;
 }
 
-const apply = ({ hash, version, files }: Preview) => api.post('/library/tv:1/torrent/apply', { hash, version, files });
+const apply = ({ hash, version, files }: Preview, key = 'tv:1') => api.post(`/library/${key}/torrent/apply`, { hash, version, files });
 
 function accepted(result: { status: number; body: unknown }) {
   expect(result.status, JSON.stringify(result.body)).toBeGreaterThanOrEqual(200);
@@ -301,11 +301,67 @@ describe('title torrent upload', () => {
     expect(adds()).toEqual([]);
   });
 
-  it('rejects an invalid file, oversize upload, and ambiguous movie before any queue change', async () => {
+  it('rejects an invalid file and oversize upload before any queue change', async () => {
     pipe.db.data.titles['movie:2'] = film();
-    for (const bytes of [Buffer.from('invalid'), Buffer.alloc(5 * MIB + 1), makeTorrent('Two films', ['One.mkv', 'Two.mkv'])]) {
+    for (const bytes of [Buffer.from('invalid'), Buffer.alloc(5 * MIB + 1)]) {
       expect([400, 409, 413, 415, 422]).toContain((await upload('movie:2', bytes)).status);
     }
+    expect(pipe.db.data.queue).toEqual({});
+    expect(pipe.db.data.files).toEqual({});
+    expect(adds()).toEqual([]);
+  });
+
+  it('previews every video and every file with its size of a movie torrent with several videos, in torrent order, before any queue change', async () => {
+    pipe.db.data.titles['movie:2'] = film();
+    const name = 'Two films';
+    const files = ['Two.mkv', 'sample.mkv', 'notes.nfo', 'One.mkv'];
+    const result = await upload('movie:2', makeTorrent(name, files));
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(result.body).toEqual({
+      hash: hashOf(name, files), version: expect.any(String), catalog: [],
+      files: [{ path: `${name}/Two.mkv`, episodes: [] }, { path: `${name}/One.mkv`, episodes: [] }],
+      contents: files.map((file) => ({ path: `${name}/${file}`, sizeBytes: 1000 })),
+    });
+    expect(pipe.db.data.queue).toEqual({});
+    expect(pipe.db.data.files).toEqual({});
+    expect(adds()).toEqual([]);
+  });
+
+  it('imports only the chosen file of a movie torrent with several videos', async () => {
+    const name = 'Two films';
+    const files = ['One.mkv', 'Two.mkv'];
+    const hash = hashOf(name, files);
+    const item = pipe.db.data.titles['movie:2'] = film();
+    pipe.db.data.indexers = {};
+    const result = await upload(item.key, makeTorrent(name, files));
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    const chosen = await apply({ ...result.body, files: [{ path: `${name}/Two.mkv`, episodes: [] }] }, item.key);
+    accepted(chosen);
+    expect(chosen.body).toEqual({ hash, targets: 1 });
+    expect(pipe.queue.get(item.key)).toMatchObject({ transferHash: hash, source: { torrent: true }, release: { uploadPath: `${name}/Two.mkv` } });
+    await until(() => pipe.qbit.torrents.has(hash));
+    pipe.complete(name, { 'One.mkv': 'A'.repeat(1000), 'Two.mkv': 'B'.repeat(1000) }, hash);
+    await until(() => pipe.queue.get(item.key)?.state.kind === 'available');
+    expect(readFileSync(join(pipe.folders.movies, pipe.db.data.files[item.fileId!]!.path), 'utf8')).toBe('B'.repeat(1000));
+    expect(Object.keys(pipe.db.data.files)).toHaveLength(1);
+    expect(adds()).toHaveLength(1);
+  });
+
+  it('rejects a movie apply without exactly one previewed file and no episodes, or with a changed version', async () => {
+    pipe.db.data.titles['movie:2'] = film();
+    const name = 'Two films';
+    const result = await upload('movie:2', makeTorrent(name, ['One.mkv', 'Two.mkv']));
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    const view = result.body as Preview;
+    const [one, two] = view.files;
+    for (const files of [[], [one!, two!], [{ path: `${name}/Other.mkv`, episodes: [] }], [{ path: one!.path, episodes: [point(1)] }]]) {
+      const answer = await apply({ ...view, files }, 'movie:2');
+      expect(answer.status, JSON.stringify(answer.body)).toBe(400);
+      expect(answer.body).toEqual({ error: 'invalid_request' });
+    }
+    const changed = await apply({ ...view, version: 'unknown', files: [one!] }, 'movie:2');
+    expect(changed.status, JSON.stringify(changed.body)).toBe(409);
+    expect(changed.body).toEqual({ error: 'preview_changed' });
     expect(pipe.db.data.queue).toEqual({});
     expect(pipe.db.data.files).toEqual({});
     expect(adds()).toEqual([]);
@@ -405,7 +461,7 @@ describe('downloads from a title page', () => {
     const name = 'Movie upload';
     const files = ['Feature.mkv'];
     const hash = hashOf(name, files);
-    expect((await upload(key, makeTorrent(name, ['One.mkv', 'Two.mkv']))).status).toBe(422);
+    expect((await upload(key, makeTorrent(name, ['sample.mkv', 'notes.nfo']))).status).toBe(422);
     expect(pipe.db.data.titles[key]).toBeUndefined();
     expect(pipe.db.data.queue).toEqual({});
     expect(adds()).toEqual([]);
@@ -414,6 +470,27 @@ describe('downloads from a title page', () => {
     expect(pipe.db.data.titles[key]).toMatchObject({ paused: true, rootId: 'movie' });
     expect(Object.keys(pipe.db.data.queue)).toEqual([key]);
     expect(pipe.queue.get(key)).toMatchObject({ transferHash: hash, release: { uploadPath: `${name}/Feature.mkv` } });
+    await until(() => pipe.qbit.torrents.has(hash));
+    expect(pipe.tracker.state.searches).toEqual([]);
+  });
+
+  it('adds a catalog movie paused only when the user applies a file of a torrent with several videos', async () => {
+    const key = `movie:${MOVIE_ID}`;
+    const name = 'Two films';
+    const files = ['One.mkv', 'Two.mkv'];
+    const hash = hashOf(name, files);
+    const result = await upload(key, makeTorrent(name, files));
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(pipe.db.data.titles[key]).toBeUndefined();
+    expect(pipe.db.data.queue).toEqual({});
+    expect(adds()).toEqual([]);
+
+    const chosen = await apply({ ...result.body, files: [{ path: `${name}/One.mkv`, episodes: [] }] }, key);
+    accepted(chosen);
+    expect(chosen.body).toEqual({ hash, targets: 1 });
+    expect(pipe.db.data.titles[key]).toMatchObject({ paused: true, rootId: 'movie' });
+    expect(Object.keys(pipe.db.data.queue)).toEqual([key]);
+    expect(pipe.queue.get(key)).toMatchObject({ transferHash: hash, release: { uploadPath: `${name}/One.mkv` } });
     await until(() => pipe.qbit.torrents.has(hash));
     expect(pipe.tracker.state.searches).toEqual([]);
   });

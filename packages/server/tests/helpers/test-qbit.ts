@@ -47,7 +47,8 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
   const trackers = new Map<string, FakeTracker[]>();
   // The files of a torrent, with the part of each one that the client reports. A torrent without an entry here has one file.
   const fileLists = new Map<string, { name: string; size: number; progress?: number }[]>();
-  const metadata = new Map<string, string[] | null>();
+  // The files that /torrents/fetchMetadata reports for a magnet. A file with a length also reports its size. `null` means the metadata is not ready yet.
+  const metadata = new Map<string, (string | { path: string; length: number })[] | null>();
   // The fields of /app/preferences that the tests use, and one that ladarr must never pass on.
   const preferences: Record<string, unknown> = { queueing_enabled: true, max_active_downloads: 3, max_active_torrents: 5, max_active_uploads: 3, web_ui_password: 'must-not-leave' };
   const calls: { path: string; body?: string }[] = [];
@@ -115,7 +116,7 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
       onAcquisition?.({ type: 'magnet', hash: hash ?? null });
       if (!hash || !metadata.has(hash)) return send(404);
       const paths = metadata.get(hash);
-      return paths ? send(200, { infohash_v1: hash, info: { files: paths.map((path) => ({ path })) } }) : send(202, { infohash_v1: hash });
+      return paths ? send(200, { infohash_v1: hash, info: { files: paths.map((file) => typeof file === 'string' ? { path: file } : file) } }) : send(202, { infohash_v1: hash });
     }
     if (path === 'torrents/trackers') {
       const hash = url.searchParams.get('hash') ?? '';

@@ -172,6 +172,24 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
     return text;
   }
 
+  async function metadata(magnet: string, hash: string, signal: AbortSignal, onPending?: () => void): Promise<{ path: string; sizeBytes: number | null }[]> {
+    const end = Date.now() + 60_000;
+    do {
+      signal.throwIfAborted();
+      const res = await call('torrents/fetchMetadata', { method: 'POST', body: new URLSearchParams({ source: magnet }) }, true);
+      if (res.status === 404) return [];
+      if (res.status === 200) {
+        const data = await res.json().catch(() => null);
+        if (data?.infohash_v1 !== hash || !Array.isArray(data.info?.files)) return [];
+        return data.info.files.map((file: { path?: unknown; length?: unknown }) => ({ path: str(file?.path), sizeBytes: typeof file?.length === 'number' ? file.length : null }));
+      }
+      if (res.status !== 202) return [];
+      onPending?.();
+      await delay(1_000, undefined, { signal });
+    } while (Date.now() < end);
+    return [];
+  }
+
   return {
     async test() {
       signedIn = config.auth.type === 'apiKey';
@@ -266,22 +284,11 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
     },
 
     async metadataFiles(magnet: string, hash: string, signal: AbortSignal, onPending?: () => void): Promise<string[]> {
-      const end = Date.now() + 60_000;
-      do {
-        signal.throwIfAborted();
-        const res = await call('torrents/fetchMetadata', { method: 'POST', body: new URLSearchParams({ source: magnet }) }, true);
-        if (res.status === 404) return [];
-        if (res.status === 200) {
-          const data = await res.json().catch(() => null);
-          if (data?.infohash_v1 !== hash || !Array.isArray(data.info?.files)) return [];
-          return data.info.files.map((file: { path?: unknown }) => str(file?.path));
-        }
-        if (res.status !== 202) return [];
-        onPending?.();
-        await delay(1_000, undefined, { signal });
-      } while (Date.now() < end);
-      return [];
+      return (await metadata(magnet, hash, signal, onPending)).map((file) => file.path);
     },
+
+    // The files of a magnet and their sizes. The client gets them from the peers and does not download the torrent.
+    metadata,
 
     // Removes one torrent. The data stays on the disk unless `deleteFiles` is true.
     async remove(hash: string, deleteFiles = false) {

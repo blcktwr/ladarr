@@ -32,7 +32,7 @@ import type { Phase, QueueState, Status, Tab } from './queue.ts';
 export type EpisodeRef = { season: number; number: number };
 
 export type TorrentUploadFile = { path: string; episodes: EpisodeRef[] };
-export type TorrentUploadPreview = { hash: string; version: string; files: TorrentUploadFile[]; catalog: { season: number; number: number; name?: string }[] };
+export type TorrentUploadPreview = { hash: string; version: string; files: TorrentUploadFile[]; catalog: { season: number; number: number; name?: string }[]; contents?: { path: string; sizeBytes: number | null }[] };
 
 // One correspondence between the episodes of the catalog and the episodes of a release. The catalog episodes run from
 // `from` to `to`, and the release numbers the first one as `releaseFrom`. The release end follows from the length.
