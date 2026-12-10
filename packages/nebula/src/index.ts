@@ -52,6 +52,7 @@ export { Tabs, type TabItem } from './components/Tabs.tsx';
 export { TagInput } from './components/TagInput.tsx';
 export type { TagOption } from './components/TagInput.tsx';
 export { Text } from './components/Text.tsx';
+export { Textarea } from './components/Textarea.tsx';
 export { Thumbnail } from './components/Thumbnail.tsx';
 export type { ThumbnailState } from './components/Thumbnail.tsx';
 export { Tile } from './components/Tile.tsx';

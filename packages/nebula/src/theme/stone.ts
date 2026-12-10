@@ -85,6 +85,8 @@ const tableField = 'bg-field-small hover:not-data-disabled:bg-field-small-hover'
 export const flatTable = `${flatSurface} h-11 ${tableField}`;
 // A small field, for a value in a row of a table or a dense form. Its stone differs from a field, so it shows on a recess.
 export const flatSmall = `${flatSurface} h-7 ${tableField}`;
+// A field of several lines of text. It has no fixed height, so its rows set it.
+export const flatArea = `${flatSurface} bg-field hover:not-data-disabled:bg-field-hover`;
 // A field that holds a row of chips. It grows with the chips, and its focus ring shows for the input inside it.
 export const flatField = `${flatSurface} min-h-11 bg-field hover:not-data-disabled:bg-field-hover focus-within:inset-ring-3 focus-within:inset-ring-accent`;
 // A tag inside a field. It is flat, so it reads as a value and not as a key.
