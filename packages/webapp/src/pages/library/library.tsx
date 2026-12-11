@@ -774,7 +774,9 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
       if (!title) void reload();
       queueNotice(result.targets);
     } catch (error) {
-      setTorrent((current) => current === request ? { ...request, message: torrentError(error) } : current);
+      // A movie goes back to the first stage, where the input shows the error.
+      const back = series ? request : { ...request, preview: undefined, path: undefined };
+      setTorrent((current) => current === request ? { ...back, message: torrentError(error) } : current);
     } finally {
       setApplying(false);
     }
@@ -960,8 +962,8 @@ function TorrentDialog({ series, file, magnet, method, preview, path, applying, 
   const root = contents[0]?.path.split('/')[0];
   const name = root && contents.every(({ path }) => path.startsWith(`${root}/`)) ? root : '';
   return (
-    <Modal open title={t('Upload torrent')} width={series ? 'lg' : 'md'} onOpenChange={(open) => { if (!open && !applying) onClose(); }} startActions={
-      magnet === undefined && <Button variant="link" disabled={applying} onClick={() => onMagnet('')}><Magnet />{t('Magnet')}</Button>
+    <Modal open title={choosing ? t('Choose the file') : t('Upload torrent')} width={series ? 'lg' : 'md'} onOpenChange={(open) => { if (!open && !applying) onClose(); }} startActions={
+      !choosing && magnet === undefined && <Button variant="link" disabled={applying} onClick={() => onMagnet('')}><Magnet />{t('Magnet')}</Button>
     } actions={
       <>
         <Button variant="ghost" disabled={applying} onClick={onClose}>{t('Cancel')}</Button>
@@ -970,9 +972,9 @@ function TorrentDialog({ series, file, magnet, method, preview, path, applying, 
         </Button>
       </>
     }>
-      {magnet === undefined
+      {!choosing && (magnet === undefined
         ? <DropFileField label={t('Torrent file')} placeholder={t('Drop or choose a file')} accept=".torrent,application/x-bittorrent" value={file?.name} disabled={applying} error={message} width="full" onFile={onFile} />
-        : <Textarea label={t('Magnet link')} value={magnet} disabled={applying} error={message} width="full" onValueChange={(value) => onMagnet(value)} />}
+        : <Textarea label={t('Magnet link')} value={magnet} disabled={applying} error={message} width="full" onValueChange={(value) => onMagnet(value)} />)}
       {choosing && <Tree aria-label={t('Files in the torrent')} items={torrentTree(name, contents, preview.files.map((file) => file.path))} selected={path} onSelect={(key) => { if (!applying) onPath(key); }} />}
       {series && <Dropdown label={t('Mapping method')} value={method} disabled={applying} options={[
         { value: 'default', label: t('Default') },

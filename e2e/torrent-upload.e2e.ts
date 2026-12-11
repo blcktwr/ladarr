@@ -187,11 +187,16 @@ test('imports the chosen file of a movie magnet with several videos', async ({ p
     const dialog = await openUpload(page);
     await dialog.getByRole('button', { name: 'Magnet', exact: true }).click();
     await dialog.getByRole('textbox', { name: 'Magnet link' }).fill(magnetOf(name, hash));
-    const importButton = dialog.getByRole('button', { name: 'Import', exact: true });
-    await expect(importButton).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Import', exact: true })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
 
-    const tree = dialog.getByRole('region', { name: 'Files in the torrent', exact: true });
+    const choose = page.getByRole('dialog', { name: 'Choose the file' });
+    await expect(choose).toBeVisible();
+    await expect(choose.getByRole('textbox', { name: 'Magnet link' })).toHaveCount(0);
+    await expect(choose.getByLabel('Torrent file', { exact: true })).toHaveCount(0);
+    await expect(choose.getByRole('button', { name: 'Magnet', exact: true })).toHaveCount(0);
+    const importButton = choose.getByRole('button', { name: 'Import', exact: true });
+    const tree = choose.getByRole('region', { name: 'Files in the torrent', exact: true });
     const one = tree.getByRole('treeitem', { name: 'One.mkv 2.0 KiB', exact: true });
     const two = tree.getByRole('treeitem', { name: 'Two.mkv 3.0 KiB', exact: true });
     await expect(one).toBeVisible();
@@ -201,7 +206,7 @@ test('imports the chosen file of a movie magnet with several videos', async ({ p
     }
     for (const video of [one, two]) await expect(video).not.toHaveAttribute('aria-disabled', 'true');
     await expect(tree.getByRole('treeitem', { selected: true })).toHaveCount(0);
-    await expect(dialog.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0);
+    await expect(choose.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0);
     await expect(importButton).toBeDisabled();
     expect(stack.qbit.torrents.has(hash)).toBe(false);
 
@@ -216,9 +221,42 @@ test('imports the chosen file of a movie magnet with several videos', async ({ p
       importButton.click(),
     ]);
     expect(apply.postDataJSON().files).toEqual([{ path: `${name}/Two.mkv`, episodes: [] }]);
-    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect.poll(() => stack.qbit.torrents.has(hash)).toBe(true);
     expect(stack.qbit.receivedTorrents).toEqual([]);
+  } finally {
+    await stack.stop();
+  }
+});
+
+test('goes back to the torrent file when the import of the chosen file fails', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const stack = await startStack();
+  try {
+    const cookie = await stack.createOwner();
+    await context.addCookies([{ ...cookie, url: URL_BASE }]);
+    await configure(stack);
+    await stack.call('POST', '/library', { mediaType: 'movie', tmdbId: 2, add: 'paused' });
+
+    await page.goto(`${URL_BASE}/catalog/movie/2`);
+    const dialog = await openUpload(page);
+    const field = dialog.getByLabel('Torrent file', { exact: true });
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), field.click()]);
+    await chooser.setFiles(input(makeTorrent('Two films', ['One.mkv', 'Two.mkv'])));
+    await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+
+    const choose = page.getByRole('dialog', { name: 'Choose the file' });
+    const tree = choose.getByRole('region', { name: 'Files in the torrent', exact: true });
+    await expect(tree).toBeVisible();
+    await expect(choose.getByLabel('Torrent file', { exact: true })).toHaveCount(0);
+    await expect(choose.getByRole('button', { name: 'Magnet', exact: true })).toHaveCount(0);
+    await tree.getByRole('treeitem', { name: /^Two\.mkv/ }).click();
+    stack.qbit.control.down = true;
+    await choose.getByRole('button', { name: 'Import', exact: true }).click();
+
+    await expectError(dialog, field, 'The download client does not answer.');
+    await expect(dialog.getByText('chosen.torrent', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Files in the torrent', exact: true })).toHaveCount(0);
   } finally {
     await stack.stop();
   }

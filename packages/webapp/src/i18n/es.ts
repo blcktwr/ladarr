@@ -926,6 +926,7 @@ export const es: Record<string, string> = {
   'Attach a download to {label}': 'Vincular una descarga a {label}',
   'Attach download': 'Vincular descarga',
   'Upload torrent': 'Subir torrent',
+  'Choose the file': 'Elige el archivo',
   'Magnet': 'Magnet',
   'Magnet link': 'Enlace magnet',
   'Paste a valid magnet link.': 'Pega un enlace magnet válido.',
