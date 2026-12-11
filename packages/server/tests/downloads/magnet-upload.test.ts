@@ -209,6 +209,17 @@ describe('title magnet upload', () => {
     expect(adds()).toEqual([]);
   });
 
+  it('gives the release of a movie magnet the total size of all its files, and counts a file without a length as 0', async () => {
+    const item = pipe.db.data.titles['movie:2'] = film();
+    const name = 'Sized movie';
+    const hash = hashOf(name, ['Feature.mkv', 'notes.nfo', 'sample.mkv']);
+    pipe.qbit.metadata.set(hash, [{ path: `${name}/Feature.mkv`, length: 4_000_000 }, { path: `${name}/notes.nfo`, length: 2_000 }, `${name}/sample.mkv`]);
+    const result = await upload(item.key, magnetOf(name, hash));
+    accepted(result);
+    expect(result.body).toEqual({ hash, targets: 1 });
+    expect(pipe.queue.get(item.key)?.release).toMatchObject({ uploadPath: `${name}/Feature.mkv`, sizeBytes: 4_002_000 });
+  });
+
   it('applies the chosen file of a movie magnet with several videos and sends the magnet to the client', async () => {
     const item = pipe.db.data.titles['movie:2'] = film();
     const name = 'Two films';

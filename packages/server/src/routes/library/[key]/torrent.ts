@@ -196,7 +196,7 @@ export function libraryTorrent(queue: Queue, clients: Clients, { tmdb, events, e
         throw error;
       }
       if (!contents.some(({ path }) => path)) return void res.status(422).json({ error: 'magnet_unavailable' });
-      torrent = { hash, name: new URL(magnet).searchParams.get('dn') || hash, totalBytes: 0 };
+      torrent = { hash, name: new URL(magnet).searchParams.get('dn') || hash, totalBytes: contents.reduce((sum, { sizeBytes }) => sum + (sizeBytes ?? 0), 0) };
       source = { magnet };
       paths = contents.map(({ path }) => path).filter((path) => isVideoFile(path) && !isSample(path));
     } else {
