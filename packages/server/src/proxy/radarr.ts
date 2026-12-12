@@ -4,7 +4,7 @@ import { db } from '../core/db.ts';
 import { bannedId, isBanned, visibleTitle } from '../helpers/banned.ts';
 import { onError } from '../core/errors.ts';
 import { inbound } from '../core/log.ts';
-import { candidate, clock, firstProfileId, hasFiles, isObject, noTmdb, notFound, notFoundPath, notSupported, parseId, presentFile, profileId, readOptions, readPlacement, refuse, tmdbProblem } from './common.ts';
+import { candidate, clock, firstProfileId, hasFiles, isObject, noTmdb, notFound, notFoundPath, notSupported, parseId, presentFile, profileId, qualityOf, readOptions, readPlacement, refuse, rootNumber, tmdbProblem } from './common.ts';
 import { adapter } from './indexer.ts';
 import { AddError, addTitle } from '../library/tools/add.ts';
 import { availability } from '../library/library.ts';
@@ -22,6 +22,7 @@ export function movieResource(title: Title, inLibrary: boolean) {
   return {
     id: inLibrary ? title.tmdbId : 0,
     title: meta.title,
+    sortTitle: meta.title.toLowerCase(),
     originalTitle: meta.originalTitle,
     overview: meta.overview,
     year: meta.year ?? 0,
@@ -36,7 +37,7 @@ export function movieResource(title: Title, inLibrary: boolean) {
     hasFile: Boolean(file),
     tags: [],
     ...(inLibrary && root ? { rootFolderPath: root.path, path: join(root.path, folder), qualityProfileId: profileId(title.preset ?? firstProfileId()), added: new Date(title.addedAt).toISOString() } : {}),
-    ...(file && root ? { sizeOnDisk: file.sizeBytes, movieFile: { movieId: title.tmdbId, relativePath: posix.relative(folder, file.path), path: join(root.path, file.path), size: file.sizeBytes, dateAdded: new Date(file.addedAt).toISOString() } } : {}),
+    ...(file && root ? { sizeOnDisk: file.sizeBytes, movieFile: { id: rootNumber(file.id), movieId: title.tmdbId, relativePath: posix.relative(folder, file.path), path: join(root.path, file.path), size: file.sizeBytes, dateAdded: new Date(file.addedAt).toISOString(), quality: qualityOf(file) } } : {}),
   };
 }
 

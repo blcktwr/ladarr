@@ -59,9 +59,10 @@ import { settingsPatch } from './routes/settings/patch.ts';
 import { librarySearchStart } from './routes/library/search/post.ts';
 import { librarySearchPreview } from './routes/library/search/preview/post.ts';
 import { restoreGate } from './system/restore.ts';
-import { wrongPath } from './proxy/router.ts';
+import { adapterAuth, wrongPath } from './proxy/router.ts';
 import { seerrRouter, seerrWrongPath } from './proxy/seerr.ts';
 import { adapter } from './proxy/indexer.ts';
+import { indexerSystemStatus } from './routes/indexers/adapter/system/status/get.ts';
 import { onError } from './core/errors.ts';
 import { createEvents } from './core/events.ts';
 import { indexersGet } from './routes/indexers/get.ts';
@@ -400,6 +401,8 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
     onError,
   );
   // Any other path under the adapter name gets a JSON answer. The page fallback below would answer with HTML.
+  // Bazarr asks for the version at /api/system/status, without v3.
+  app.get(`${urlBase}/sonarr/api/system/status`, adapterAuth(), indexerSystemStatus('sonarr', { urlBase: `${urlBase}/sonarr` }));
   app.use(`${urlBase}/sonarr`, wrongPath(urlBase));
 
   app.use(
@@ -415,6 +418,7 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
     }),
     onError,
   );
+  app.get(`${urlBase}/radarr/api/system/status`, adapterAuth(), indexerSystemStatus('radarr', { urlBase: `${urlBase}/radarr` }));
   app.use(`${urlBase}/radarr`, wrongPath(urlBase));
 
   const seerr = express.Router();

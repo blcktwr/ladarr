@@ -2,7 +2,7 @@ import type { MediaType } from '@ladarr/shared/enums';
 import type { RequestHandler, Response } from 'express';
 import { db, profilesInOrder } from '../core/db.ts';
 import { TmdbError } from '../metadata/tmdb.ts';
-import type { Placement, Title, TitleMeta } from '../types.ts';
+import type { MediaFile, Placement, ReleaseSource, Title, TitleMeta } from '../types.ts';
 
 export const notFound = (res: Response, detail: string) => void res.status(404).json({ message: 'NotFound', detail });
 
@@ -56,6 +56,14 @@ export const hasFiles = (title: Title) => Boolean(title.fileId) || title.episode
 export function presentFile(fileId: string | null) {
   const file = fileId ? db.data.files[fileId] : undefined;
   return file && !file.missing ? file : undefined;
+}
+
+// The quality of a file in the shape of Sonarr and Radarr: "Bluray-1080p". Bazarr splits the name on "-" into the source and the resolution.
+const SOURCE_NAMES: Partial<Record<ReleaseSource, string>> = { webdl: 'WEBDL', webrip: 'WEBRip', bluray: 'Bluray', remux: 'Remux', rawhd: 'RawHD', hdtv: 'HDTV', sdtv: 'SDTV', dvd: 'DVD', cam: 'CAM', telesync: 'TELESYNC' };
+export function qualityOf(file: MediaFile) {
+  const source = file.source ? SOURCE_NAMES[file.source] : undefined;
+  const resolution = file.resolution ? `${file.resolution}p` : undefined;
+  return { quality: { name: [source, resolution].filter(Boolean).join('-') || 'Unknown', ...(file.resolution ? { resolution: file.resolution } : {}) } };
 }
 
 // A title that is not in the library yet. A lookup shows it with the same builders as a title of the library.

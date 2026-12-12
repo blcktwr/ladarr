@@ -4,7 +4,7 @@ import { db } from '../core/db.ts';
 import { isBanned, withoutBanned } from '../helpers/banned.ts';
 import { onError } from '../core/errors.ts';
 import { inbound } from '../core/log.ts';
-import { candidate, clock, firstProfileId, hasFiles, isObject, noTmdb, notFound, notFoundPath, notSupported, parseId, presentFile, profileId, readOptions, readPlacement, refuse, tmdbProblem } from './common.ts';
+import { candidate, clock, firstProfileId, hasFiles, isObject, noTmdb, notFound, notFoundPath, notSupported, parseId, presentFile, profileId, qualityOf, readOptions, readPlacement, refuse, rootNumber, tmdbProblem } from './common.ts';
 import { adapter } from './indexer.ts';
 import { AddError, addTitle } from '../library/tools/add.ts';
 import { isMonitored, seriesCounts } from '../library/library.ts';
@@ -68,6 +68,7 @@ export function seriesResource(title: Title, inLibrary: boolean) {
   return {
     id: inLibrary ? title.tmdbId : 0,
     title: meta.title,
+    sortTitle: meta.title.toLowerCase(),
     originalTitle: meta.originalTitle,
     overview: meta.overview,
     year: meta.year ?? 0,
@@ -85,6 +86,8 @@ export function seriesResource(title: Title, inLibrary: boolean) {
     monitorNewItems: 'all',
     monitored: inLibrary && !title.paused,
     seasons,
+    images: [],
+    alternateTitles: [],
     tags: [],
     ...(inLibrary && root
       ? {
@@ -104,6 +107,7 @@ export function seriesResource(title: Title, inLibrary: boolean) {
 
 // The Sonarr ID of an episode is its TMDB episode ID. It is not a TVDB ID, and the resource has no tvdbId field.
 function episodeResource(title: Title, episode: Episode) {
+  const file = presentFile(episode.fileId);
   return {
     id: episode.tmdbId,
     seriesId: title.tmdbId,
@@ -111,7 +115,8 @@ function episodeResource(title: Title, episode: Episode) {
     episodeNumber: episode.number,
     title: episode.name,
     airDate: episode.airDate ?? undefined,
-    hasFile: Boolean(presentFile(episode.fileId)),
+    hasFile: Boolean(file),
+    episodeFileId: file ? rootNumber(file.id) : 0,
     monitored: isMonitored(title, episode),
   };
 }
@@ -247,6 +252,22 @@ export function sonarrRoutes(deps: CompatDeps) {
     const title = own(parseId(req.query.seriesId));
     if (!title) return notFound(res, 'No series has this ID.');
     res.json(title.episodes.map((episode) => episodeResource(title, episode)));
+  });
+
+  // A file that covers more than one episode shows once.
+  router.get('/episodeFile', (req, res) => {
+    const title = own(parseId(req.query.seriesId));
+    if (!title) return notFound(res, 'No series has this ID.');
+    const root = db.data.roots[title.rootId];
+    const seen = new Set<string>();
+    const files = [];
+    for (const episode of title.episodes) {
+      const file = presentFile(episode.fileId);
+      if (!root || !file || seen.has(file.id)) continue;
+      seen.add(file.id);
+      files.push({ id: rootNumber(file.id), seriesId: title.tmdbId, seasonNumber: episode.season, path: join(root.path, file.path), size: file.sizeBytes, quality: qualityOf(file) });
+    }
+    res.json(files);
   });
 
   router.put('/episode/monitor', async (req, res) => {
