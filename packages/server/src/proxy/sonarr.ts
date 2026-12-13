@@ -6,6 +6,8 @@ import { onError } from '../core/errors.ts';
 import { inbound } from '../core/log.ts';
 import { candidate, clock, firstProfileId, hasFiles, isObject, noTmdb, notFound, notFoundPath, notSupported, parseId, presentFile, profileId, qualityOf, readOptions, readPlacement, refuse, rootNumber, tmdbProblem } from './common.ts';
 import { adapter } from './indexer.ts';
+import { adapterAuth } from './router.ts';
+import { indexerSystemStatus } from '../routes/indexers/adapter/system/status/get.ts';
 import { AddError, addTitle } from '../library/tools/add.ts';
 import { isMonitored, seriesCounts } from '../library/library.ts';
 import { folderName } from '../library/naming.ts';
@@ -299,6 +301,8 @@ export function sonarr(options: AdapterOptions) {
   app.disable('x-powered-by');
   app.use(inbound());
   app.use('/api/v3', adapter('sonarr', { ...options, urlBase: '' }), onError);
+  // Bazarr asks for the version at /api/system/status, without v3.
+  app.get('/api/system/status', adapterAuth(), indexerSystemStatus('sonarr'));
   app.use(notFoundPath('/api/v3'));
   return app;
 }

@@ -43,6 +43,7 @@ async function start() {
     sonarr: new FakeSonarr(`${sonarrUrl}/api/v3`, pipe.db.data.apiKey),
     radarr: new FakeRadarr(`${radarrUrl}/api/v3`, pipe.db.data.apiKey),
     sonarrUrl,
+    radarrUrl,
     seerrUrl,
   };
 }
@@ -60,6 +61,16 @@ describe('proxy ports', () => {
   it('serves the Radarr API at the root of its port', async () => {
     const { radarr } = await start();
     expect(await radarr.getSystemStatus()).toMatchObject({ appName: 'Radarr', version: '5.0.0.0', urlBase: '' });
+  });
+
+  it('answers the version without v3 on the Sonarr and Radarr ports, as Bazarr asks for it', async () => {
+    const { key, sonarrUrl, radarrUrl } = await start();
+    for (const [url, version] of [[sonarrUrl, '4.0.0.0'], [radarrUrl, '5.0.0.0']] as const) {
+      const res = await fetch(`${url}/api/system/status?apikey=${key}`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ version });
+      expect((await fetch(`${url}/api/system/status`)).status).toBe(401);
+    }
   });
 
   it.each([
