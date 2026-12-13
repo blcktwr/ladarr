@@ -210,9 +210,6 @@ const categories = [
           </SystemVersion>
         </Pane>
         <Pane>
-          <Bridges />
-        </Pane>
-        <Pane>
           <CacheSettings />
         </Pane>
       </>
@@ -251,6 +248,9 @@ const categories = [
         </Pane>
         <Pane>
           <PushSettings />
+        </Pane>
+        <Pane>
+          <Bridges />
         </Pane>
       </>
     ),
