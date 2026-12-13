@@ -443,7 +443,6 @@ export type Torrent = {
   savePath: string;
   contentPath: string;
   category: string;
-  tags: string;
   seeds: number;
   peers: number;
   addedAt: number;
@@ -563,7 +562,8 @@ export type QueueTorrent = {
   send?: true;
   clientId: string | null;
   status: 'verify' | 'prepared' | 'uncertain' | 'accepted';
-  addTag?: string;
+  // The time of the first add, in ms. It tells the torrent that ladarr sent from one that the user added.
+  sentAt?: number;
 };
 export type QueueTurn = {
   id: string;

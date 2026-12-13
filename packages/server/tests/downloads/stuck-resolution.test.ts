@@ -631,9 +631,9 @@ describe.each(['movie', 'tv'] as const)('technical retry contract: %s', (mediaTy
     let job;
     if (boundary === 'send reconciliation') {
       const torrent = prepared(entry);
-      Object.assign(torrent, { status: 'uncertain', clientId: 'client-1', addTag: 'original' });
+      Object.assign(torrent, { status: 'uncertain', clientId: 'client-1', sentAt: Date.now() });
       const { hash } = addDownload([], mediaType, false);
-      pipe!.qbit.torrents.set(torrent.hash, { ...pipe!.qbit.torrents.get(hash)!, hash: torrent.hash, tags: 'original' });
+      pipe!.qbit.torrents.set(torrent.hash, { ...pipe!.qbit.torrents.get(hash)!, hash: torrent.hash });
       const found = await client.find(torrent.hash);
       expect(found).not.toBeNull();
       vi.spyOn(client, 'find').mockImplementationOnce(() => hold(found));
@@ -711,9 +711,9 @@ describe.each(['movie', 'tv'] as const)('technical retry contract: %s', (mediaTy
     beginFetch(entry);
     const torrent = prepared(entry);
     const { hash } = torrent;
-    Object.assign(torrent, { status: 'uncertain', clientId: 'client-1', addTag: 'accepted-before-reply' });
+    Object.assign(torrent, { status: 'uncertain', clientId: 'client-1', sentAt: Date.now() });
     const clientTorrent = addDownload([], mediaType, false);
-    pipe!.qbit.torrents.set(hash, { ...pipe!.qbit.torrents.get(clientTorrent.hash)!, hash, tags: torrent.addTag! });
+    pipe!.qbit.torrents.set(hash, { ...pipe!.qbit.torrents.get(clientTorrent.hash)!, hash });
     pipe!.queue.block(entry, { code: 'client_unreachable' }, 'send failed');
     pipe!.queue.transitionItem(turnOf(entry), { kind: 'blocked', at: 'fetching', problem: { code: 'client_unreachable' } });
     const { retry } = createRetry({ queue: pipe!.queue, enqueue });
@@ -769,6 +769,99 @@ describe.each(['movie', 'tv'] as const)('technical retry contract: %s', (mediaTy
     expect(pipe!.tracker.state.searches).toEqual([]);
     expect(pipe!.tracker.state.downloads).toEqual([]);
     expect(pipe!.qbit.calls.filter((call) => call.path === 'torrents/add')).toEqual([]);
+  });
+});
+
+describe('the send time of a torrent', () => {
+  const addForms = () => pipe!.qbit.calls.filter((call) => call.path === 'torrents/add').map((call) => JSON.parse(call.body!) as Record<string, string>);
+
+  // A send job for a selected movie torrent. `adds` holds the selection at each add call.
+  async function sending(status: 'prepared' | 'uncertain', sentAt?: number) {
+    const { entry } = await setup('movie', 'fetching', 'client_unreachable');
+    selectRelease(entry);
+    beginFetch(entry);
+    const torrent = prepared(entry);
+    if (status === 'uncertain') Object.assign(torrent, { status, clientId: 'client-1', sentAt });
+    await pipe!.worker.pause();
+    pipe!.db.data.queuePaused = false;
+    const deps = grabDeps();
+    const client = deps.clients.get('client-1')!.api;
+    const add = client.add.bind(client);
+    const adds: QueueTorrent[] = [];
+    vi.spyOn(client, 'add').mockImplementation((...args) => {
+      adds.push(structuredClone(turnOf(entry).selected[torrent.hash]!));
+      return add(...args);
+    });
+    return { entry, torrent, adds, run: () => queueSendHandler(deps).run(sendJob(entry, torrent), signal()) };
+  }
+
+  // The client has the hash of the selection, added at `addedOn` seconds.
+  function inClient(torrent: QueueTorrent, addedOn: number) {
+    const { hash } = addDownload([], 'movie', false);
+    pipe!.qbit.torrents.set(torrent.hash, { ...pipe!.qbit.torrents.get(hash)!, hash: torrent.hash, added_on: addedOn });
+  }
+
+  it('records the send time on the selection and sends no tag', async () => {
+    const { entry, torrent, adds, run } = await sending('prepared');
+    const before = Date.now();
+
+    await run();
+
+    expect(adds).toEqual([expect.objectContaining({ status: 'uncertain', clientId: 'client-1', sentAt: expect.any(Number) })]);
+    expect(adds[0]!.sentAt).toBeGreaterThanOrEqual(before);
+    expect(adds[0]!.sentAt).toBeLessThanOrEqual(Date.now());
+    expect(addForms()).toHaveLength(1);
+    expect(addForms()[0]).not.toHaveProperty('tags');
+    expect(pipe!.qbit.torrents.get(torrent.hash)).toMatchObject({ tags: '' });
+    expect(turnOf(entry).selected[torrent.hash]?.status).toBe('accepted');
+  });
+
+  it('adopts a torrent that the client added in the same second as the send', async () => {
+    const { entry, torrent, adds, run } = await sending('uncertain', 10_500);
+    inClient(torrent, 10);
+
+    await run();
+
+    expect(turnOf(entry).selected[torrent.hash]?.status).toBe('accepted');
+    expect(entry.transferHash).toBe(torrent.hash);
+    expect(adds).toEqual([]);
+    expect(addForms()).toEqual([]);
+  });
+
+  it('blocks on a torrent that the client added before the send, and sends nothing', async () => {
+    const { entry, torrent, adds, run } = await sending('uncertain', 10_500);
+    inClient(torrent, 9);
+
+    await run();
+
+    expect(turnOf(entry).state).toMatchObject({ kind: 'blocked', at: 'fetching', problem: { code: 'torrent_exists' } });
+    expect(turnOf(entry).selected[torrent.hash]?.status).not.toBe('accepted');
+    expect(adds).toEqual([]);
+    expect(addForms()).toEqual([]);
+  });
+
+  it('keeps the first send time when it sends the torrent again', async () => {
+    const first = Date.now() - 60_000;
+    const { entry, torrent, adds, run } = await sending('uncertain', first);
+
+    await run();
+
+    expect(adds).toEqual([expect.objectContaining({ status: 'uncertain', sentAt: first })]);
+    expect(addForms()).toHaveLength(1);
+    expect(addForms()[0]).not.toHaveProperty('tags');
+    expect(turnOf(entry).selected[torrent.hash]?.status).toBe('accepted');
+  });
+
+  it('returns a rejected selection to prepared without a send time', async () => {
+    const { entry, torrent, adds, run } = await sending('prepared');
+    pipe!.qbit.control.failAdds = true;
+
+    await expect(run()).rejects.toMatchObject({ code: 'rejected' });
+
+    expect(adds).toEqual([expect.objectContaining({ status: 'uncertain', sentAt: expect.any(Number) })]);
+    const selection = turnOf(entry).selected[torrent.hash]!;
+    expect(selection).toMatchObject({ status: 'prepared', clientId: null });
+    expect(selection.sentAt).toBeUndefined();
   });
 });
 

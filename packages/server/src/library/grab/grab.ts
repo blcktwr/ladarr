@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { db } from '../../core/db.ts';
 import { JobError } from '../../core/jobs.ts';
 import { bannedKey } from '../../helpers/banned.ts';
@@ -210,15 +209,14 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
       await save();
     };
     const owns = (found: Torrent) => {
-      const tags = found.tags.split(',').map((tag) => tag.trim());
-      if (torrent.addTag) return tags.includes(torrent.addTag);
+      // qBittorrent gives the add time in seconds.
+      if (torrent.sentAt) return found.addedAt >= Math.floor(torrent.sentAt / 1_000) * 1_000;
       const sentAt = db.data.sentTorrents[hash];
       if (torrent.status === 'uncertain' && sentAt && found.category === 'ladarr' && found.addedAt >= Math.floor(sentAt / 1_000) * 1_000) return true;
       return Object.values(db.data.queueItems).some((other) => {
         const selection = other.selected[hash];
         return other.titleKey === item.titleKey && selection?.status === 'accepted' &&
-          selection.clientId === connection.id && !selection.release.external &&
-          (!selection.addTag || tags.includes(selection.addTag));
+          selection.clientId === connection.id && !selection.release.external;
       });
     };
     const find = () => connection.api.find(hash);
@@ -287,11 +285,10 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
       wait();
       return;
     }
-    const previous = { status: torrent.status, clientId: torrent.clientId, addTag: torrent.addTag };
-    const addTag = torrent.addTag ?? `ladarr-${randomUUID()}`;
+    const previous = { status: torrent.status, clientId: torrent.clientId, sentAt: torrent.sentAt };
     torrent.status = 'uncertain';
     torrent.clientId = connection.id;
-    torrent.addTag = addTag;
+    torrent.sentAt ??= Date.now();
     const reset = (state = previous) => {
       if (getItem(item.id) !== item || item.selected[hash] !== torrent) return;
       Object.assign(torrent, state);
@@ -315,7 +312,7 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
     }
     let addError: unknown;
     try {
-      await connection.api.add(source, torrent.release.seed, addTag);
+      await connection.api.add(source, torrent.release.seed);
     } catch (error) {
       addError = error;
     }
@@ -328,7 +325,7 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
       if (added) return stop('torrent_exists', 'torrent belongs to the user');
     }
     if (addError instanceof ClientError && addError.code === 'rejected') {
-      if (previous.status === 'prepared') reset({ status: 'prepared', clientId: null, addTag: undefined });
+      if (previous.status === 'prepared') reset({ status: 'prepared', clientId: null, sentAt: undefined });
       await save();
       throw addError;
     }

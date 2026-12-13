@@ -68,7 +68,7 @@ describe('qBittorrent client', () => {
     await client.add({ magnet });
     const list = await client.list();
     expect(list).toHaveLength(2);
-    expect(list.every((t) => t.tags === '' && t.category === '')).toBe(true);
+    expect([...fake.torrents.values()].every((t) => t.tags === '' && t.category === '')).toBe(true);
     expect(list.find((t) => t.hash === hashA)).toBeDefined();
     const sent = fake.calls.filter((call) => call.path === 'torrents/add').map((call) => JSON.parse(call.body!));
     expect(sent.every((form) => !('tags' in form) && !('category' in form) && !('savepath' in form))).toBe(true);

@@ -285,7 +285,7 @@ test('movie: add, search, download, restart, import', async ({ page }) => {
   await openActivity(page);
   await expect(page.getByRole('banner')).toContainText(/Downloading\s*Movie Name \(2019\)/);
   const hash = hashOf(MOVIE_RELEASE, paths);
-  expect(stack.qbit.torrents.get(hash)).toMatchObject({ tags: expect.stringMatching(/^ladarr-/), save_path: stack.folders.downloads });
+  expect(stack.qbit.torrents.get(hash)).toMatchObject({ tags: '', save_path: stack.folders.downloads });
   expect(stack.tracker.state.downloads).toEqual([MOVIE_RELEASE]);
 
   // The client reports the download. The row keeps the stage until the transfer completes.

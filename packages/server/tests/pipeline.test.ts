@@ -41,7 +41,7 @@ describe('movie journey', () => {
     await until(() => stageOf(entry!) === 'downloading');
     expect(entry!.release).toMatchObject({ title: name, kind: 'single' });
     expect(entry!.transferHash).toBe(hash);
-    expect(pipe.qbit.torrents.get(hash)).toMatchObject({ tags: expect.stringMatching(/^ladarr-/), save_path: pipe.folders.downloads });
+    expect(pipe.qbit.torrents.get(hash)).toMatchObject({ tags: '', save_path: pipe.folders.downloads });
 
     pipe.complete(name, files, hash);
     await until(() => stageOf(entry!) === 'available');

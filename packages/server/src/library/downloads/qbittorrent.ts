@@ -82,7 +82,6 @@ function toTorrent(raw: Record<string, unknown>): Torrent | undefined {
     savePath: str(raw.save_path),
     contentPath: str(raw.content_path),
     category: str(raw.category),
-    tags: str(raw.tags),
     seeds: num(raw.num_seeds),
     peers: num(raw.num_leechs),
     addedAt: num(raw.added_on) * 1000,
@@ -200,13 +199,12 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
 
     // Adds a torrent. The caller must read the client again when this fails with 'unreachable', because the add may have worked.
     // `limits` are the share limits of one torrent. The time is in minutes. The client acts at the limit, as its own settings say.
-    async add(source: { torrent: Buffer } | { magnet: string }, limits?: { ratio: number | null; minutes: number | null } | null, tag?: string) {
+    async add(source: { torrent: Buffer } | { magnet: string }, limits?: { ratio: number | null; minutes: number | null } | null) {
       const form = new FormData();
       if ('torrent' in source) form.set('torrents', new Blob([new Uint8Array(source.torrent)], { type: 'application/x-bittorrent' }), 'release.torrent');
       else form.set('urls', source.magnet);
       if (limits?.ratio) form.set('ratioLimit', String(limits.ratio));
       if (limits?.minutes) form.set('seedingTimeLimit', String(Math.round(limits.minutes)));
-      if (tag) form.set('tags', tag);
       const res = await call('torrents/add', { method: 'POST', body: form });
       const answer = (await res.text()).trim();
       if (answer === 'Fails.') throw new ClientError('rejected', 'The download client did not accept the torrent.');

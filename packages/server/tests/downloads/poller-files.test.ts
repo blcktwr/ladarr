@@ -46,7 +46,6 @@ async function tick(series: Title, entries: QueueEntry[], files: File[]) {
     savePath: '/downloads',
     contentPath: `/downloads/${PACK}`,
     category: '',
-    tags: '',
     seeds: 1,
     peers: 1,
     addedAt: 0,
