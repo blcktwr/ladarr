@@ -425,6 +425,8 @@ export type ClientConfig = {
   enabled: boolean;
   // The most downloads that run at the same time in this client. Zero means no limit.
   maxDownloads: number;
+  // The seconds between two reads of the changes of the client, to find the torrents that the tracker deleted.
+  trackerSeconds: number;
 };
 export type QbittorrentErrorCode = 'rejected' | 'unreachable' | 'unexpected';
 export type Torrent = {
@@ -631,6 +633,8 @@ export type QueueEntry = {
   manualMatchRevision?: number;
   // Set when the user chose to replace the file that holds the destination name. The importer clears it.
   replaceDestination?: boolean;
+  // Set when the tracker deleted the torrent that gave the file of this target. The torrent leaves the client when the new download is in the library.
+  deleted?: { clientId: string; hash: string };
   importResult: ImportResult | null;
   // The numbering that the acquisition uses. It is saved with the release and stays through the download and the
   // import, so a change of the title cannot reinterpret the same torrent. Null before a release is selected.
@@ -648,12 +652,13 @@ export type StateHook = (entry: QueueEntry, before: QueueState) => void;
 export type Queue = ReturnType<typeof createQueue>;
 // What a search looks for. A season want accepts a pack only.
 // `upgradeQuality` is the quality of a manual upgrade. The want then accepts a release of exactly that quality.
+// `replace` is for a target whose file came from a torrent that the tracker deleted. The want then accepts any release that the profile accepts, and the import replaces the file.
 // `numbering` is the numbering snapshot of the search, so a later edit of the title does not change the decision.
 // `releaseSeason` is the season of the release that a season want asks for. It differs from the catalog season when
 // the release counts the seasons in another way.
 export type Want =
-  | { kind: typeof WANT_KIND.movie; title: Title; upgradeQuality?: string }
-  | { kind: typeof WANT_KIND.episode; title: Title; season: number; number: number; upgradeQuality?: string; numbering?: Numbering }
+  | { kind: typeof WANT_KIND.movie; title: Title; upgradeQuality?: string; replace?: true }
+  | { kind: typeof WANT_KIND.episode; title: Title; season: number; number: number; upgradeQuality?: string; replace?: true; numbering?: Numbering }
   | { kind: typeof WANT_KIND.season; title: Title; season: number; releaseSeason?: number; numbering?: Numbering };
 export type DecideContext = {
   settings: Settings;

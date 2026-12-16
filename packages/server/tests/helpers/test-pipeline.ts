@@ -19,6 +19,7 @@ import { createIndexerService } from '../../src/library/grab/torznab.ts';
 import { enqueue } from '../../src/core/jobs.ts';
 import { createLimiter } from '../../src/core/limiter.ts';
 import { createPoller } from '../../src/library/downloads/poller.ts';
+import { createWatch } from '../../src/library/downloads/watch.ts';
 import { createClients } from '../../src/library/downloads/client-api.ts';
 import { createQueue } from '../../src/library/downloads/queue.ts';
 import { startFakeQbit } from './test-qbit.ts';
@@ -122,6 +123,8 @@ type Options = {
   // The hook of the queue, for a test that watches the state changes.
   onState?: StateHook;
   onAcquisition?: (event: AcquisitionEvent) => void;
+  // The clock of the watch of the clients. A test moves it to pass the 15 minutes of the text read.
+  watchNow?: () => number;
   // More job handlers, for a test that needs the metadata or the first search.
   handlers?: (context: {
     db: Db;
@@ -157,7 +160,7 @@ export async function startPipeline(options: Options = {}) {
   const tracker = await startFakeTracker(record);
   const qbit = await startFakeQbit({ savePath: folders.downloads, onAcquisition: record });
   db.data.indexers[1] = indexerFixture({ baseUrl: `http://127.0.0.1:${tracker.port}/1/`, ...options.indexer });
-  const config: ClientConfig = { id: 'client-1', name: 'qBittorrent', type: 'qbittorrent', host: '127.0.0.1', port: qbit.port, auth: { type: 'password', username: 'admin', password: 'secret' }, enabled: true, maxDownloads: 0 };
+  const config: ClientConfig = { id: 'client-1', name: 'qBittorrent', type: 'qbittorrent', host: '127.0.0.1', port: qbit.port, auth: { type: 'password', username: 'admin', password: 'secret' }, enabled: true, maxDownloads: 0, trackerSeconds: 2 };
   db.data.downloadClients = [config];
 
   const events = createEvents();
@@ -198,6 +201,8 @@ export async function startPipeline(options: Options = {}) {
   };
   real = createWorker(save, handlers, { tickMs: 15 });
   const poller = createPoller({ queue, events, clients, enqueue: (input) => real.enqueue(input), intervalMs: 20 });
+  // The tests call `watch.tick()` themselves, and a test of the loop calls `watch.start()`.
+  const watch = createWatch({ queue, finder, clients, ...(options.watchNow ? { now: options.watchNow } : {}) });
   real.start();
   poller.start();
 
@@ -223,6 +228,7 @@ export async function startPipeline(options: Options = {}) {
     indexers,
     clients,
     poller,
+    watch,
     worker: real,
     events,
     importStatus,
@@ -235,6 +241,7 @@ export async function startPipeline(options: Options = {}) {
     api: (extra: Parameters<typeof startTestApp>[0] = {}) => startTestApp({ events, enqueue: (input) => real.enqueue(input), cancelJob: (id) => real.cancel(id), services: { queue, finder, poller, clients, importStatus }, ...extra }, db),
     async stop() {
       poller.stop();
+      watch.stop();
       await real.stop();
       limiter.stop();
       tracker.close();

@@ -10,6 +10,7 @@ import { enqueueSelection } from './library/grab/grab.ts';
 import { unfinishedImports } from './library/imports/importer.ts';
 import { createLimiter } from './core/limiter.ts';
 import { createPoller } from './library/downloads/poller.ts';
+import { createWatch } from './library/downloads/watch.ts';
 import { createQueue } from './library/downloads/queue.ts';
 import { enqueueUpload, uploadHash } from './library/downloads/upload.ts';
 import { createIndexerService } from './library/grab/torznab.ts';
@@ -74,6 +75,7 @@ const limiter = createLimiter(persist);
 const indexers = createIndexerService(limiter, {}, persist);
 const finder = createFinder({ queue, indexers, enqueue: (input) => worker.enqueue(input), clients });
 const poller = createPoller({ queue, events, clients, enqueue: (input) => worker.enqueue(input) });
+const watch = createWatch({ queue, finder, clients });
 const importStatus = createImportStatus(events);
 const worker = createWorker(
   save,
@@ -85,6 +87,7 @@ for (const job of Object.values(db.data.jobs)) {
 }
 worker.start();
 poller.start();
+watch.start();
 // An import that stopped in the middle runs again. Its journal says where to go on.
 for (const hash of unfinishedImports()) worker.enqueue({ type: 'import.run', payload: { hash }, dedupeKey: `import:${hash}` });
 // A local import has no journal. A target that stopped in one has no torrent to resume, so the folder is read again.
@@ -138,13 +141,16 @@ listen(
     reset: async () => {
       try {
         await poller.pause();
+        await watch.pause();
         await reset(config, save);
         poller.reset();
+        watch.reset();
         importStatus.reset();
         migrationUploads.clear();
         events.reset();
       } finally {
         poller.start();
+        watch.start();
       }
     },
     enqueue: worker.enqueue,
@@ -189,6 +195,7 @@ async function shutdown(signal: string, code = 0) {
       server.closeAllConnections();
     }
     poller.stop();
+    watch.stop();
     limiter.stop();
     // The worker aborts its jobs, waits for them, and saves the database.
     await worker.stop();

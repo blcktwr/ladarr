@@ -162,10 +162,10 @@ export function decide(release: RawRelease, want: Want, ctx: DecideContext, { in
     if (qualityOf(parsed.source, parsed.resolution) !== want.upgradeQuality) reject('not_an_upgrade');
     // The file of the target holds one episode. A file for several episodes would leave the other episodes without a file.
     if (kind === 'multi') reject('upgrade_needs_single');
-  } else if (want.kind === 'movie' && ctx.hasMovieFile(title) && !ctx.manual) reject('already_available');
+  } else if (want.kind === 'movie' && ctx.hasMovieFile(title) && !ctx.manual && !want.replace) reject('already_available');
   else if (want.kind === 'episode') {
     const episode = title.episodes.find((e) => e.season === want.season && e.number === want.number);
-    if (episode && ctx.hasFile(episode) && !ctx.manual) reject('already_available');
+    if (episode && ctx.hasFile(episode) && !ctx.manual && !want.replace) reject('already_available');
   }
 
   // A person can take any release by hand, so a manual choice has no rejection except the episode correspondence of the

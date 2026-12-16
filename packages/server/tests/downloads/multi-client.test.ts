@@ -20,7 +20,7 @@ afterEach(async () => {
 // A second client next to the one of the pipeline. Its save folder is the download folder, as the client of the pipeline has.
 async function addSecondClient() {
   extra = await startFakeQbit({ savePath: pipe!.folders.downloads });
-  const config: ClientConfig = { id: 'client-b', name: 'Second', type: 'qbittorrent', host: '127.0.0.1', port: extra.port, auth: { type: 'password', username: 'admin', password: 'secret' }, enabled: true, maxDownloads: 0 };
+  const config: ClientConfig = { id: 'client-b', name: 'Second', type: 'qbittorrent', host: '127.0.0.1', port: extra.port, auth: { type: 'password', username: 'admin', password: 'secret' }, enabled: true, maxDownloads: 0, trackerSeconds: 2 };
   pipe!.db.data.downloadClients.push(config);
   return config;
 }

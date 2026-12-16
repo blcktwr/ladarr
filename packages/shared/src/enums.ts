@@ -48,7 +48,7 @@ export type ClientState = 'unconfigured' | 'ok' | 'rejected' | 'unreachable';
 // The state of the torrent of a target, as the client writes it and as ladarr maps it.
 export type TorrentStatus = 'metadata' | 'queued' | 'checking' | 'moving' | 'downloading' | 'stalled' | 'paused' | 'complete' | 'seeding' | 'error' | 'unknown';
 
-export type TrackerStatus = 'disabled' | 'not_contacted' | 'working' | 'updating' | 'not_working' | 'unknown';
+export type TrackerStatus = 'disabled' | 'not_contacted' | 'working' | 'updating' | 'not_working' | 'tracker_error' | 'unknown';
 
 // The events that start a webhook.
 export type WebhookEventType = 'stuck' | 'available' | 'title_downloaded';

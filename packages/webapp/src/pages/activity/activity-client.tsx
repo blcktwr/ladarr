@@ -25,6 +25,7 @@ const trackerLabel: Record<TrackerStatus, string> = {
   working: 'working',
   updating: 'updating',
   not_working: 'not working',
+  tracker_error: 'tracker error',
   unknown: 'unknown',
 };
 

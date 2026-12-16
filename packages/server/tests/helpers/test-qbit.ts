@@ -38,10 +38,17 @@ type Options = {
   // The save folder of the client. A torrent that ladarr adds goes there.
   savePath?: string;
   onAcquisition?: (event: { type: 'magnet' | 'add'; hash: string | null }) => void;
+  // The name of the session cookie. 'QBT_SID' gives QBT_SID_<port>, like qBittorrent 5.x. 'SID' is the older name.
+  cookie?: 'SID' | 'QBT_SID';
+  // With bypass authentication, a call with no session starts one, and the answer to that call sets the cookie. The login sets none.
+  bypassAuth?: boolean;
 };
 
+// What the client remembers about the last /sync/maindata answer of one session.
+type Session = { rid: number; sent: Map<string, Record<string, unknown>> };
+
 // A small qBittorrent for tests. It speaks the part of the WebUI API that ladarr uses.
-export async function startFakeQbit({ flavor = '5', username = 'admin', password = 'secret', apiKey, savePath = '/downloads', onAcquisition }: Options = {}) {
+export async function startFakeQbit({ flavor = '5', username = 'admin', password = 'secret', apiKey, savePath = '/downloads', onAcquisition, cookie = 'SID', bypassAuth = false }: Options = {}) {
   const torrents = new Map<string, FakeTorrent>();
   const categories = new Map<string, { name: string; savePath: string }>();
   const trackers = new Map<string, FakeTracker[]>();
@@ -53,7 +60,13 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
   const preferences: Record<string, unknown> = { queueing_enabled: true, max_active_downloads: 3, max_active_torrents: 5, max_active_uploads: 3, web_ui_password: 'must-not-leave' };
   const calls: { path: string; body?: string }[] = [];
   const receivedTorrents: Buffer[] = [];
-  const sessions = new Set<string>();
+  // The sessions of a login or of bypass authentication, by cookie value. A client with an API key has one session for each key.
+  const sessions = new Map<string, Session>();
+  const keySessions = new Map<string, Session>();
+  // One line for each /sync/maindata call: the rid that the call sent, the rid of the answer, and whether the answer was a full one.
+  const syncs: { requested: number; rid: number; full: boolean }[] = [];
+  // qBittorrent 5.x puts the port of the web UI in the name of the cookie.
+  let cookieName: string = cookie;
   const control = {
     // The number of /torrents/add requests that do the work but never answer, like a timeout.
     swallowAdds: 0,
@@ -64,6 +77,8 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
     delayInfoMs: 0,
     // Waits after the answer to /torrents/add before the new torrent shows in /torrents/info, like a real client.
     listDelayMs: 0,
+    // The number of /torrents/delete requests that fail with status 500, and keep the torrent.
+    failDeletes: 0,
   };
   // The time when each torrent that a delayed add sent shows up in the list.
   const hiddenUntil = new Map<string, number>();
@@ -89,25 +104,64 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
     }
     calls.push({ path, body: JSON.stringify(form) });
 
+    // The headers that every answer of this call carries, for the cookie of a session that bypass authentication started.
+    const extraHeaders: Record<string, string> = {};
     const send = (status: number, body: unknown = '', headers: Record<string, string> = {}) => {
-      res.writeHead(status, headers);
+      res.writeHead(status, { ...extraHeaders, ...headers });
       res.end(typeof body === 'string' ? body : JSON.stringify(body));
     };
 
     if (path === 'auth/login') {
+      if (bypassAuth) return send(200, 'Ok.');
       if (control.loginFails > 0) {
         control.loginFails--;
         return send(200, 'Fails.');
       }
       if (form.username !== username || form.password !== password) return send(200, 'Fails.');
       const sid = Math.random().toString(36).slice(2);
-      sessions.add(sid);
-      return send(200, 'Ok.', { 'set-cookie': `SID=${sid}; HttpOnly; path=/` });
+      sessions.set(sid, { rid: 0, sent: new Map() });
+      return send(200, 'Ok.', { 'set-cookie': `${cookieName}=${sid}; HttpOnly; path=/` });
     }
-    const sid = /SID=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
+    const sid = req.headers.cookie?.split(';').map((pair) => pair.trim().split('=')).find(([name]) => name === cookieName)?.[1];
     const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
-    if (bearer !== undefined ? apiKey === undefined || bearer !== apiKey : !sid || !sessions.has(sid)) return send(bearer !== undefined && apiKey !== undefined ? 401 : 403, 'Forbidden');
+    let session: Session | undefined;
+    if (bearer !== undefined) {
+      if (apiKey === undefined || bearer !== apiKey) return send(apiKey !== undefined ? 401 : 403, 'Forbidden');
+      session = keySessions.get(bearer) ?? keySessions.set(bearer, { rid: 0, sent: new Map() }).get(bearer);
+    } else if (sid && sessions.has(sid)) session = sessions.get(sid);
+    else if (bypassAuth) {
+      const created = Math.random().toString(36).slice(2);
+      session = { rid: 0, sent: new Map() };
+      sessions.set(created, session);
+      Object.assign(extraHeaders, { 'set-cookie': `${cookieName}=${created}; HttpOnly; path=/` });
+    } else return send(403, 'Forbidden');
 
+    if (path === 'sync/maindata') {
+      const requested = Number(url.searchParams.get('rid') ?? 0);
+      const view = new Map<string, Record<string, unknown>>();
+      for (const { hash, ...fields } of torrents.values()) {
+        if ((hiddenUntil.get(hash) ?? 0) > Date.now()) continue;
+        view.set(hash, { ...fields, total_size: fields.size, amount_left: Math.round(fields.size * (1 - fields.progress)), upspeed: 0, has_tracker_error: (trackers.get(hash) ?? []).some((row) => row.status === 5) });
+      }
+      // A session sends the changes only when the call has the rid of its last answer.
+      const full = requested === 0 || requested !== session!.rid;
+      let answer: Record<string, unknown>;
+      if (full) answer = { full_update: true, torrents: Object.fromEntries(view), categories: Object.fromEntries(categories), server_state: {} };
+      else {
+        const changed: Record<string, Record<string, unknown>> = {};
+        for (const [hash, fields] of view) {
+          const before = session!.sent.get(hash);
+          const diff = before ? Object.fromEntries(Object.entries(fields).filter(([key, value]) => !Object.is(before[key], value))) : fields;
+          if (Object.keys(diff).length) changed[hash] = diff;
+        }
+        const removed = [...session!.sent.keys()].filter((hash) => !view.has(hash));
+        answer = { ...(Object.keys(changed).length ? { torrents: changed } : {}), ...(removed.length ? { torrents_removed: removed } : {}) };
+      }
+      session!.rid++;
+      session!.sent = new Map([...view].map(([hash, fields]) => [hash, { ...fields }]));
+      syncs.push({ requested, rid: session!.rid, full });
+      return send(200, { rid: session!.rid, ...answer });
+    }
     if (path === 'app/version') return send(200, flavor === '5' ? 'v5.0.4' : 'v4.6.7');
     if (path === 'app/webapiVersion') return send(200, flavor === '5' ? '2.11.3' : '2.9.3');
     if (path === 'app/preferences') return send(200, preferences);
@@ -178,6 +232,10 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
         ?? [{ name: `${torrent.name}/${torrent.name}.mkv`, size: torrent.size, progress: torrent.progress }]);
     }
     if (path === 'torrents/delete') {
+      if (control.failDeletes > 0) {
+        control.failDeletes--;
+        return send(500);
+      }
       for (const hash of form.hashes!.split('|')) torrents.delete(hash);
       return send(200);
     }
@@ -194,6 +252,7 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
     send(404);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  if (cookie === 'QBT_SID') cookieName = `QBT_SID_${(server.address() as AddressInfo).port}`;
 
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
@@ -206,8 +265,12 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
     calls,
     receivedTorrents,
     control,
+    syncs,
     // Ends all sessions, like a restart of the client.
-    expireSessions: () => sessions.clear(),
+    expireSessions: () => {
+      sessions.clear();
+      keySessions.clear();
+    },
     // Changes a torrent the way a download would.
     progress(hash: string, progress: number, state = progress >= 1 ? 'uploading' : 'downloading') {
       const torrent = torrents.get(hash)!;

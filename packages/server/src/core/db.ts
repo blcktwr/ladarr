@@ -175,6 +175,7 @@ export function withDefaults(data: Data): Data {
         auth: { type: 'password', username: old.username, password: old.password },
         enabled: true,
         maxDownloads: 0,
+        trackerSeconds: 2,
       },
     ];
     for (const entry of Object.values(next.queue)) if (entry.transferHash && !entry.clientId) entry.clientId = id;
@@ -184,6 +185,8 @@ export function withDefaults(data: Data): Data {
   for (const client of next.downloadClients) client.type ??= 'qbittorrent';
   // A client that was saved before the limit existed has no limit.
   for (const client of next.downloadClients) client.maxDownloads ??= 0;
+  // A client that was saved before the setting existed reads its changes every 2 seconds.
+  for (const client of next.downloadClients) client.trackerSeconds ??= 2;
   // A release that failed is not kept out of the searches, so the list of the old rule goes.
   delete (next as Data & { blocklist?: unknown }).blocklist;
   // The recovery folder is gone, so its job goes too.

@@ -27,7 +27,10 @@ export class ClientError extends JobError {
 
 // What the user can see about the wait or the work of a torrent. The client reports it. ladarr does not infer it.
 
-const TRACKER_STATUS: TrackerStatus[] = ['disabled', 'not_contacted', 'working', 'updating', 'not_working'];
+const TRACKER_STATUS: TrackerStatus[] = ['disabled', 'not_contacted', 'working', 'updating', 'not_working', 'tracker_error'];
+
+// The session cookie of the client. Version 5 names it QBT_SID_<port>. Before, the name was SID.
+const SESSION_COOKIE = /^(?:QBT_)?SID(?:_\d+)?=/;
 
 const STATUS: Record<string, TorrentStatus> = {
   error: 'error',
@@ -111,13 +114,16 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
     const url = new URL(path, base);
     for (const [key, value] of Object.entries(init.query ?? {})) url.searchParams.set(key, value);
     try {
-      return await sendRequest(url, {
+      const res = await sendRequest(url, {
         ...init,
         redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
         // The client refuses a request whose Referer or Origin is not its own host.
         headers: { referer: origin, origin, ...(config.auth.type === 'apiKey' ? { authorization: `Bearer ${config.auth.apiKey}` } : cookie ? { cookie } : {}), ...(init.headers as Record<string, string> | undefined) },
       });
+      // The server can set the session cookie on any answer. With "bypass authentication" on, it sets the cookie on the first call. The changes of `sync/maindata` belong to this session.
+      if (config.auth.type === 'password') cookie = res.headers.getSetCookie().map((line) => line.split(';')[0]!).find((pair) => SESSION_COOKIE.test(pair)) ?? cookie;
+      return res;
     } catch {
       throw new ClientError('unreachable', 'The download client did not answer.');
     }
@@ -125,6 +131,7 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
 
   async function login() {
     if (config.auth.type === 'apiKey') return;
+    cookie = null;
     const res = await send('auth/login', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -133,9 +140,6 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
     if (res.status === 403) throw new ClientError('rejected', 'The download client banned this address after too many failed logins.');
     if (!res.ok) throw new ClientError('unexpected', `The download client answered with status ${res.status}.`);
     if ((await res.text()).trim() !== 'Ok.') throw new ClientError('rejected', 'The download client rejected the user name or the password.');
-    // With "bypass authentication" on, the client sends no cookie, and no cookie is needed.
-    const sid = res.headers.getSetCookie().map((line) => line.split(';')[0]!).find((pair) => pair.startsWith('SID='));
-    cookie = sid ?? null;
     signedIn = true;
   }
 
@@ -260,6 +264,18 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
             downloaded: known(item.num_downloaded),
           };
         });
+    },
+
+    // What changed in the client since the answer with this `rid`. The client sends the whole list when `rid` is 0, or when the session does not know it.
+    async maindata(rid: number) {
+      const raw = (await (await call('sync/maindata', { query: { rid: String(rid) } })).json().catch(() => null)) as Record<string, unknown> | null;
+      if (!raw || typeof raw !== 'object' || typeof raw.rid !== 'number') throw new ClientError('unexpected', 'The download client sent an answer that cannot be read.');
+      const torrents: Record<string, Record<string, unknown>> = {};
+      if (raw.torrents && typeof raw.torrents === 'object') {
+        for (const [hash, fields] of Object.entries(raw.torrents)) if (fields && typeof fields === 'object') torrents[hash.toLowerCase()] = fields as Record<string, unknown>;
+      }
+      const removed = Array.isArray(raw.torrents_removed) ? raw.torrents_removed.filter((hash): hash is string => typeof hash === 'string').map((hash) => hash.toLowerCase()) : [];
+      return { rid: raw.rid, full: raw.full_update === true, torrents, removed };
     },
 
     // The queue limits of the client. Only these fields leave this function: the rest of the preferences hold settings of the client.

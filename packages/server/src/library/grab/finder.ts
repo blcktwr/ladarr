@@ -79,6 +79,7 @@ type Acquisition = SearchPayload & {
   supplied?: RawRelease[];
   forced?: boolean;
   upgrade?: string;
+  replace?: true;
   work?: {
     id: string;
     revision: number;
@@ -166,7 +167,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         queue.transitionItem(item, { kind: 'queued' });
       }
     }
-    const modeOf = (other: Acquisition) => `${Boolean(other.otherSeasons)}|${Boolean(other.manual)}|${Boolean(other.forced)}|${other.upgrade ?? ''}`;
+    const modeOf = (other: Acquisition) => `${Boolean(other.otherSeasons)}|${Boolean(other.manual)}|${Boolean(other.forced)}|${other.upgrade ?? ''}|${Boolean(other.replace)}`;
     const mode = modeOf(payload);
     // A manual target leaves the waiting automatic search of its season. The manual job owns it now, so the two jobs
     // cannot move the same target at the same time.
@@ -708,7 +709,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     }
     if (!manualIds) queue.updateItem(item, { search: searchState });
     for (const entry of members) entry.search = searchState;
-    if (!resumed && !payload.upgrade) {
+    if (!resumed && !payload.upgrade && !payload.replace) {
       await importLocal({ queue, clients }, { titleKey: title.key, entryIds: members.map((entry) => entry.id) });
       if (!alive()) return;
       const localBlock = members.find((entry) => entry.state.kind === 'blocked');
@@ -809,7 +810,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       const result: { decision: Decision; want: Want }[] = [];
       for (const release of new Map(releases.map((release) => [releaseKey(release), release])).values()) {
         if (title.mediaType === 'movie') {
-          const want: Want = { kind: 'movie', title, ...(payload.upgrade ? { upgradeQuality: payload.upgrade } : {}) };
+          const want: Want = { kind: 'movie', title, ...(payload.upgrade ? { upgradeQuality: payload.upgrade } : {}), ...(payload.replace ? { replace: true } : {}) };
           result.push({ decision: decide(release, want, ctx), want });
           continue;
         }
@@ -838,7 +839,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         }
         const options = group.map((entry) => {
           const want: Want = { kind: 'episode', title, season: entry.season!, number: entry.number!, numbering,
-            ...(payload.upgrade ? { upgradeQuality: payload.upgrade } : {}) };
+            ...(payload.upgrade ? { upgradeQuality: payload.upgrade } : {}), ...(payload.replace ? { replace: true } : {}) };
           return { decision: decide(release, want, ctx), want };
         });
         const best = options.sort((a, b) => a.decision.rejections.length - b.decision.rejections.length)[0]!;

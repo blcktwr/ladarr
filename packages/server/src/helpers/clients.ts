@@ -6,9 +6,12 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 
 // The most downloads that a client can have at once.
 const MAX_DOWNLOADS = 100;
+// The seconds between two reads of a client for the torrents that the tracker deleted.
+const MAX_TRACKER_SECONDS = 3600;
+const DEFAULT_TRACKER_SECONDS = 2;
 
 // The user sees the settings of a client without the secrets.
-export const view = ({ id, name, type, host, port, auth, enabled, maxDownloads }: ClientConfig): ClientView => ({ id, name, type, host, port, auth: auth.type, username: auth.type === 'password' ? auth.username : null, enabled, maxDownloads });
+export const view = ({ id, name, type, host, port, auth, enabled, maxDownloads, trackerSeconds }: ClientConfig): ClientView => ({ id, name, type, host, port, auth: auth.type, username: auth.type === 'password' ? auth.username : null, enabled, maxDownloads, trackerSeconds });
 
 // A client that exists keeps a secret that the body leaves out, because the user does not see the secrets.
 export function parse(body: unknown, existing?: ClientConfig): { config: Omit<ClientConfig, 'id'> } | { invalid: string } {
@@ -36,7 +39,9 @@ export function parse(body: unknown, existing?: ClientConfig): { config: Omit<Cl
   if (body.enabled !== undefined && typeof body.enabled !== 'boolean') return { invalid: 'enabled' };
   const maxDownloads = body.maxDownloads ?? existing?.maxDownloads ?? 0;
   if (typeof maxDownloads !== 'number' || !Number.isInteger(maxDownloads) || maxDownloads < 0 || maxDownloads > MAX_DOWNLOADS) return { invalid: 'maxDownloads' };
-  return { config: { name, type: body.type, host, port, auth, enabled: body.enabled ?? true, maxDownloads } };
+  const trackerSeconds = body.trackerSeconds ?? existing?.trackerSeconds ?? DEFAULT_TRACKER_SECONDS;
+  if (typeof trackerSeconds !== 'number' || !Number.isInteger(trackerSeconds) || trackerSeconds < 1 || trackerSeconds > MAX_TRACKER_SECONDS) return { invalid: 'trackerSeconds' };
+  return { config: { name, type: body.type, host, port, auth, enabled: body.enabled ?? true, maxDownloads, trackerSeconds } };
 }
 
 // Signs in, and reads the versions. It saves nothing.

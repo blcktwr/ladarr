@@ -16,11 +16,11 @@ const testText = (test: ClientTestResult) =>
       ? t('The client rejects the login.')
       : t('The client does not answer. Check the address.');
 
-type Draft = { name: string; type: 'qbittorrent'; host: string; port: string; authType: 'apiKey' | 'password'; apiKey: string; username: string; password: string; enabled: boolean; maxDownloads: string };
+type Draft = { name: string; type: 'qbittorrent'; host: string; port: string; authType: 'apiKey' | 'password'; apiKey: string; username: string; password: string; enabled: boolean; maxDownloads: string; trackerSeconds: string };
 
-const empty: Draft = { name: '', type: 'qbittorrent', host: '', port: '', authType: 'password', apiKey: '', username: '', password: '', enabled: true, maxDownloads: '0' };
+const empty: Draft = { name: '', type: 'qbittorrent', host: '', port: '', authType: 'password', apiKey: '', username: '', password: '', enabled: true, maxDownloads: '0', trackerSeconds: '2' };
 
-const draftOf = (client?: ClientView): Draft => (client ? { ...empty, name: client.name, type: client.type, host: client.host, port: String(client.port), authType: client.auth, username: client.username ?? '', enabled: client.enabled, maxDownloads: String(client.maxDownloads) } : empty);
+const draftOf = (client?: ClientView): Draft => (client ? { ...empty, name: client.name, type: client.type, host: client.host, port: String(client.port), authType: client.auth, username: client.username ?? '', enabled: client.enabled, maxDownloads: String(client.maxDownloads), trackerSeconds: String(client.trackerSeconds) } : empty);
 
 // A host that holds its own port does not show the port again.
 const addressOf = ({ host, port }: ClientView) => (new RegExp(`:${port}(?:/|$)`).test(host) ? host : `${host}:${port}`);
@@ -42,6 +42,7 @@ const bodyOf = (draft: Draft, editing: boolean) => {
     auth: draft.authType === 'apiKey' ? { type: 'apiKey', ...secret('apiKey', draft.apiKey) } : { type: 'password', username: draft.username, ...secret('password', draft.password) },
     enabled: draft.enabled,
     maxDownloads: draft.maxDownloads.trim() ? Number(draft.maxDownloads) : NaN,
+    trackerSeconds: draft.trackerSeconds.trim() ? Number(draft.trackerSeconds) : NaN,
   };
 };
 
@@ -69,6 +70,7 @@ function ClientForm({ client, onDone, open, onOpenChange, trigger }: { client?: 
     apiKey: t('Enter the API key.'),
     username: t('Enter the user name.'),
     maxDownloads: t('Enter a whole number from 0 to 100.'),
+    trackerSeconds: t('Enter a whole number from 1 to 3600.'),
   };
 
   async function run(action: 'test' | 'save') {
@@ -140,6 +142,9 @@ function ClientForm({ client, onDone, open, onOpenChange, trigger }: { client?: 
             value={draft.maxDownloads}
             onValueChange={(maxDownloads) => set({ maxDownloads })}
           />
+        </div>
+        <div className="grid items-start grid-cols-[minmax(0,1fr)] sm:grid-cols-[12rem] gap-x-4 w-full">
+          <Field width="full" label={t('Tracker check (seconds)')} inputMode="numeric" error={errors.trackerSeconds} value={draft.trackerSeconds} onValueChange={(trackerSeconds) => set({ trackerSeconds })} />
         </div>
         <div className={`grid items-start grid-cols-[minmax(0,1fr)] ${draft.authType === 'apiKey' ? 'sm:grid-cols-[12rem_minmax(0,1fr)]' : 'sm:grid-cols-[12rem_minmax(0,1fr)_minmax(0,1fr)]'} gap-x-4 w-full`}>
           <Dropdown

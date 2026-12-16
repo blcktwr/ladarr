@@ -9,7 +9,7 @@ import { visibleTitle } from '../../helpers/banned.ts';
 import { inspectCoverage } from '../coverage.ts';
 import { inside, listFiles } from '../imports/folder-files.ts';
 import { filesByTitle } from './files.ts';
-import { dropSeason, dropTitle, forgetFile, inSeason, retireFile, sameSeen, seeFile, pruneEmpty, torrentsForRemoval } from './remove.ts';
+import { dropSeason, dropTitle, forgetFile, inSeason, removeTorrent, retireFile, sameSeen, seeFile, pruneEmpty, torrentsForRemoval } from './remove.ts';
 import { normalizeNumbering, releasePoint } from '@ladarr/shared/numbering';
 import { refreshJob } from '../metadata.ts';
 import { log } from '../../core/log.ts';
@@ -84,10 +84,7 @@ export function libraryPlansRouter({ tmdb, events, enqueue, queue, cancelJob, cl
           // A pack with another season stays. The record of the title keeps it.
           if (episodes.some((episode) => !inSeason(episode, season, points))) continue;
         }
-        await client.api.remove(ref.hash, true);
-        // The torrent is gone, so the record of the torrents that ladarr sent no longer covers it.
-        delete db.data.sentTorrents[ref.hash];
-        title.torrents = title.torrents?.filter((torrent) => torrent.clientId !== ref.clientId || torrent.hash !== ref.hash);
+        await removeTorrent(client, ref, title);
       } catch (error) {
         log.warn('could not remove torrent', { clientId: ref.clientId, hash: ref.hash, error: String(error) });
         return false;
