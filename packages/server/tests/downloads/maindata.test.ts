@@ -5,7 +5,7 @@ import { dead, DELETED, row } from '../helpers/test-deleted.ts';
 import type { ClientConfig } from '../../src/types.ts';
 
 let fake: Awaited<ReturnType<typeof startFakeQbit>>;
-const config = (overrides: Partial<ClientConfig> = {}): ClientConfig => ({ id: 'c1', name: 'qBittorrent', type: 'qbittorrent', host: '127.0.0.1', port: fake.port, auth: { type: 'password', username: 'admin', password: 'secret' }, enabled: true, maxDownloads: 0, trackerSeconds: 2, ...overrides });
+const config = (overrides: Partial<ClientConfig> = {}): ClientConfig => ({ id: 'c1', name: 'qBittorrent', type: 'qbittorrent', host: '127.0.0.1', port: fake.port, auth: { type: 'password', username: 'admin', password: 'secret' }, enabled: true, maxDownloads: 0, trackerSeconds: 2, pollSeconds: 10, timeoutSeconds: 15, rereadMinutes: 15, replaceDeleted: true, deleteFiles: true, ...overrides });
 const hashA = 'abcdef0123456789abcdef0123456789abcdef01';
 const hashB = '0123456789abcdef0123456789abcdef01234567';
 const magnet = (hash: string) => `magnet:?xt=urn:btih:${hash}`;

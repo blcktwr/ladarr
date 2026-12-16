@@ -35,6 +35,8 @@ test('the modal to add a client has the field with the default value', async ({ 
   await openSettings(page);
   await page.getByRole('button', { name: 'Add client' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add a download client' });
+  // The modal to add a client has no tabs. It shows the fields of both tabs in one form.
+  await expect(dialog.getByRole('tab')).toHaveCount(0);
   const field = dialog.getByLabel('Tracker check (seconds)');
   await expect(field).toBeVisible();
   await expect(field).toHaveValue('2');
@@ -44,6 +46,7 @@ test('the modal to add a client has the field with the default value', async ({ 
 test('the modal to edit a client shows the saved value, shows the error text for a wrong value, and saves a right value', async ({ page }) => {
   await openSettings(page);
   const edit = await openEdit(page);
+  await edit.getByRole('tab', { name: 'Parameters' }).click();
   const field = edit.getByLabel('Tracker check (seconds)');
   await expect(field).toHaveValue('45');
 
@@ -63,5 +66,6 @@ test('the modal to edit a client shows the saved value, shows the error text for
   await expect.poll(savedValue).toBe(30);
 
   const again = await openEdit(page);
+  await again.getByRole('tab', { name: 'Parameters' }).click();
   await expect(again.getByLabel('Tracker check (seconds)')).toHaveValue('30');
 });

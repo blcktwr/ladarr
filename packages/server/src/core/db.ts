@@ -1,3 +1,4 @@
+import { CLIENT_DEFAULTS } from '@ladarr/shared/clients';
 import { loadConfig } from '@ladarr/shared/config';
 import { Low, Memory, type Adapter } from 'lowdb';
 import { TextFile } from 'lowdb/node';
@@ -174,8 +175,7 @@ export function withDefaults(data: Data): Data {
         port: Number(url.port) || (url.protocol === 'https:' ? 443 : 80),
         auth: { type: 'password', username: old.username, password: old.password },
         enabled: true,
-        maxDownloads: 0,
-        trackerSeconds: 2,
+        ...CLIENT_DEFAULTS,
       },
     ];
     for (const entry of Object.values(next.queue)) if (entry.transferHash && !entry.clientId) entry.clientId = id;
@@ -183,10 +183,8 @@ export function withDefaults(data: Data): Data {
   }
   // A client that was saved before the kinds existed is a qBittorrent client.
   for (const client of next.downloadClients) client.type ??= 'qbittorrent';
-  // A client that was saved before the limit existed has no limit.
-  for (const client of next.downloadClients) client.maxDownloads ??= 0;
-  // A client that was saved before the setting existed reads its changes every 2 seconds.
-  for (const client of next.downloadClients) client.trackerSeconds ??= 2;
+  // A client that was saved before a setting existed has the default of the setting. The default of the limit is no limit.
+  for (const client of next.downloadClients) for (const [key, value] of Object.entries(CLIENT_DEFAULTS)) (client as Record<string, unknown>)[key] ??= value;
   // A release that failed is not kept out of the searches, so the list of the old rule goes.
   delete (next as Data & { blocklist?: unknown }).blocklist;
   // The recovery folder is gone, so its job goes too.

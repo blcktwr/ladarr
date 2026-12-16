@@ -872,7 +872,7 @@ export type BlocklistRow = { id: string; title: string; reason: { code: string; 
 export type WebhookView = { id: string; type: WebhookEventType; host: string };
 
 // A download client as the user sees it. The secrets stay on the server.
-export type ClientView = { id: string; name: string; type: 'qbittorrent'; host: string; port: number; auth: 'apiKey' | 'password'; username: string | null; enabled: boolean; maxDownloads: number; trackerSeconds: number };
+export type ClientView = { id: string; name: string; type: 'qbittorrent'; host: string; port: number; auth: 'apiKey' | 'password'; username: string | null; enabled: boolean; maxDownloads: number; trackerSeconds: number; pollSeconds: number; timeoutSeconds: number; rereadMinutes: number; replaceDeleted: boolean; deleteFiles: boolean };
 
 // --- Library filters, search on a selection, and calendar ----------------------------------
 

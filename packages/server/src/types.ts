@@ -405,6 +405,7 @@ export type PollerDeps = {
   events: Events;
   clients: Clients;
   enqueue: (input: EnqueueInput) => Job;
+  // When set, every client is read at this interval and `pollSeconds` has no effect. The tests use it.
   intervalMs?: number;
 };
 export type Poller = ReturnType<typeof createPoller>;
@@ -427,6 +428,16 @@ export type ClientConfig = {
   maxDownloads: number;
   // The seconds between two reads of the changes of the client, to find the torrents that the tracker deleted.
   trackerSeconds: number;
+  // The seconds between two reads of the client for the progress of the downloads.
+  pollSeconds: number;
+  // The seconds that the client has to answer one request.
+  timeoutSeconds: number;
+  // The minutes after which the text of the tracker of a flagged torrent is read again.
+  rereadMinutes: number;
+  // False stops the search for a new download of a torrent that the tracker deleted.
+  replaceDeleted: boolean;
+  // False keeps the files of the old torrent when it leaves the client.
+  deleteFiles: boolean;
 };
 export type QbittorrentErrorCode = 'rejected' | 'unreachable' | 'unexpected';
 export type Torrent = {

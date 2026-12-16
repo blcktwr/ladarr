@@ -1,3 +1,4 @@
+import { CLIENT_DEFAULTS } from '@ladarr/shared/clients';
 import type { ClientTestResult, ClientView } from '@ladarr/shared/types';
 import { ClientError, clientUrl, createQbittorrent } from '../library/downloads/qbittorrent.ts';
 import type { ClientAuth, ClientConfig } from '../types.ts';
@@ -6,12 +7,13 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 
 // The most downloads that a client can have at once.
 const MAX_DOWNLOADS = 100;
-// The seconds between two reads of a client for the torrents that the tracker deleted.
-const MAX_TRACKER_SECONDS = 3600;
-const DEFAULT_TRACKER_SECONDS = 2;
+// The most seconds, and the most minutes, in a time setting of a client.
+const MAX_SECONDS = 3600;
+const MAX_MINUTES = 1440;
+const whole = (value: unknown, max: number): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max;
 
 // The user sees the settings of a client without the secrets.
-export const view = ({ id, name, type, host, port, auth, enabled, maxDownloads, trackerSeconds }: ClientConfig): ClientView => ({ id, name, type, host, port, auth: auth.type, username: auth.type === 'password' ? auth.username : null, enabled, maxDownloads, trackerSeconds });
+export const view = ({ id, name, type, host, port, auth, enabled, maxDownloads, trackerSeconds, pollSeconds, timeoutSeconds, rereadMinutes, replaceDeleted, deleteFiles }: ClientConfig): ClientView => ({ id, name, type, host, port, auth: auth.type, username: auth.type === 'password' ? auth.username : null, enabled, maxDownloads, trackerSeconds, pollSeconds, timeoutSeconds, rereadMinutes, replaceDeleted, deleteFiles });
 
 // A client that exists keeps a secret that the body leaves out, because the user does not see the secrets.
 export function parse(body: unknown, existing?: ClientConfig): { config: Omit<ClientConfig, 'id'> } | { invalid: string } {
@@ -39,9 +41,19 @@ export function parse(body: unknown, existing?: ClientConfig): { config: Omit<Cl
   if (body.enabled !== undefined && typeof body.enabled !== 'boolean') return { invalid: 'enabled' };
   const maxDownloads = body.maxDownloads ?? existing?.maxDownloads ?? 0;
   if (typeof maxDownloads !== 'number' || !Number.isInteger(maxDownloads) || maxDownloads < 0 || maxDownloads > MAX_DOWNLOADS) return { invalid: 'maxDownloads' };
-  const trackerSeconds = body.trackerSeconds ?? existing?.trackerSeconds ?? DEFAULT_TRACKER_SECONDS;
-  if (typeof trackerSeconds !== 'number' || !Number.isInteger(trackerSeconds) || trackerSeconds < 1 || trackerSeconds > MAX_TRACKER_SECONDS) return { invalid: 'trackerSeconds' };
-  return { config: { name, type: body.type, host, port, auth, enabled: body.enabled ?? true, maxDownloads, trackerSeconds } };
+  const trackerSeconds = body.trackerSeconds ?? existing?.trackerSeconds ?? CLIENT_DEFAULTS.trackerSeconds;
+  if (!whole(trackerSeconds, MAX_SECONDS)) return { invalid: 'trackerSeconds' };
+  const pollSeconds = body.pollSeconds ?? existing?.pollSeconds ?? CLIENT_DEFAULTS.pollSeconds;
+  if (!whole(pollSeconds, MAX_SECONDS)) return { invalid: 'pollSeconds' };
+  const timeoutSeconds = body.timeoutSeconds ?? existing?.timeoutSeconds ?? CLIENT_DEFAULTS.timeoutSeconds;
+  if (!whole(timeoutSeconds, MAX_SECONDS)) return { invalid: 'timeoutSeconds' };
+  const rereadMinutes = body.rereadMinutes ?? existing?.rereadMinutes ?? CLIENT_DEFAULTS.rereadMinutes;
+  if (!whole(rereadMinutes, MAX_MINUTES)) return { invalid: 'rereadMinutes' };
+  const replaceDeleted = body.replaceDeleted ?? existing?.replaceDeleted ?? CLIENT_DEFAULTS.replaceDeleted;
+  if (typeof replaceDeleted !== 'boolean') return { invalid: 'replaceDeleted' };
+  const deleteFiles = body.deleteFiles ?? existing?.deleteFiles ?? CLIENT_DEFAULTS.deleteFiles;
+  if (typeof deleteFiles !== 'boolean') return { invalid: 'deleteFiles' };
+  return { config: { name, type: body.type, host, port, auth, enabled: body.enabled ?? true, maxDownloads, trackerSeconds, pollSeconds, timeoutSeconds, rereadMinutes, replaceDeleted, deleteFiles } };
 }
 
 // Signs in, and reads the versions. It saves nothing.

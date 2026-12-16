@@ -8,8 +8,6 @@ import type { ClientHandle, Clients, Finder, MediaFile, Queue, Title } from '../
 
 // What a tracker says when it deleted a torrent. Add a text only when a real tracker sends it.
 const DELETED = ['torrent has been deleted'];
-// A torrent with the flag and another text is read again after this time. The text can change while the flag stays.
-const REREAD_MS = 15 * 60_000;
 // The loop wakes this often to see which client is due. A change of the setting applies at the next wake.
 const WAKE_MS = 250;
 
@@ -106,7 +104,8 @@ export function createWatch({ queue, finder, clients, now = Date.now }: WatchDep
     for (const hash of flagged) {
       const key = keyOf(handle.id, hash);
       const last = readAt.get(key);
-      if (!turned.has(hash) && last !== undefined && now() - last < REREAD_MS) continue;
+      // A torrent with the flag and another text is read again after the time of the client. The text can change while the flag stays.
+      if (!turned.has(hash) && last !== undefined && now() - last < handle.config.rereadMinutes * 60_000) continue;
       const found = candidate(handle, hash, states.get(handle.id)!.torrents.get(hash)!, byHash.get(hash) ?? []);
       if (!found) continue;
       let trackers: Awaited<ReturnType<ClientHandle['api']['trackers']>>;
@@ -132,7 +131,7 @@ export function createWatch({ queue, finder, clients, now = Date.now }: WatchDep
         Object.values(db.data.queue).some((other) => other !== entry && isActive(other) && other.clientId === deleted.clientId && other.transferHash === deleted.hash);
       if (!used) {
         try {
-          await removeTorrent(handle, deleted, db.data.titles[entry.titleKey]);
+          await removeTorrent(handle, deleted, db.data.titles[entry.titleKey], handle.config.deleteFiles);
         } catch (error) {
           log.warn('could not remove deleted torrent', { clientId: deleted.clientId, hash: deleted.hash, error: String(error) });
           continue;
@@ -145,8 +144,10 @@ export function createWatch({ queue, finder, clients, now = Date.now }: WatchDep
     }
   }
 
+  // A client with `replaceDeleted` off is not read. A target that asked for a search before still gets its old torrent removed.
   async function step(handle: ClientHandle) {
-    if (await read(handle)) await remove(handle);
+    if (handle.config.replaceDeleted && !(await read(handle))) return;
+    await remove(handle);
   }
 
   async function tick() {
@@ -161,10 +162,12 @@ export function createWatch({ queue, finder, clients, now = Date.now }: WatchDep
 
   // Each client has its own interval. The loop reads the setting again at each wake.
   async function wake() {
-    const due = clients.all().filter((handle) => Date.now() - (startedAt.get(handle.id) ?? 0) >= handle.config.trackerSeconds * 1000);
+    // The clock does not go back, so a change of the system time does not stop the reads.
+    const at = performance.now();
+    const due = clients.all().filter((handle) => at - (startedAt.get(handle.id) ?? -Infinity) >= handle.config.trackerSeconds * 1000);
     await Promise.all(
       due.map(async (handle) => {
-        startedAt.set(handle.id, Date.now());
+        startedAt.set(handle.id, at);
         try {
           await withOutboundRequests(() => step(handle));
         } catch (error) {

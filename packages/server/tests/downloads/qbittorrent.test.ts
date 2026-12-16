@@ -8,7 +8,7 @@ import { startFakeQbit } from '../helpers/test-qbit.ts';
 import type { ClientConfig } from '../../src/types.ts';
 
 let fake: Awaited<ReturnType<typeof startFakeQbit>>;
-const config = (overrides: Partial<ClientConfig> = {}): ClientConfig => ({ id: 'c1', name: 'qBittorrent', type: 'qbittorrent', host: '127.0.0.1', port: fake.port, auth: { type: 'password', username: 'admin', password: 'secret' }, enabled: true, maxDownloads: 0, trackerSeconds: 2, ...overrides });
+const config = (overrides: Partial<ClientConfig> = {}): ClientConfig => ({ id: 'c1', name: 'qBittorrent', type: 'qbittorrent', host: '127.0.0.1', port: fake.port, auth: { type: 'password', username: 'admin', password: 'secret' }, enabled: true, maxDownloads: 0, trackerSeconds: 2, pollSeconds: 10, timeoutSeconds: 15, rereadMinutes: 15, replaceDeleted: true, deleteFiles: true, ...overrides });
 const torrentFile = (name: string) => Buffer.from(`d8:announce5:http:4:infod6:lengthi1000e4:name${name.length}:${name}12:piece lengthi16384e6:pieces20:AAAAAAAAAAAAAAAAAAAAee`);
 const hashA = 'abcdef0123456789abcdef0123456789abcdef01';
 const magnet = `magnet:?xt=urn:btih:${hashA}`;

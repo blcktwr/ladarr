@@ -98,7 +98,7 @@ function toTorrent(raw: Record<string, unknown>): Torrent | undefined {
   };
 }
 
-export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fetch, timeoutMs = 15_000 }: QbittorrentOptions = {}) {
+export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fetch, timeoutMs = config.timeoutSeconds * 1000 }: QbittorrentOptions = {}) {
   const url = clientUrl(config);
   if (!url) throw new ClientError('unexpected', 'The address of the download client is not valid.');
   const sendRequest = outboundFetch(`Download client ${config.name}`, fetchImpl);

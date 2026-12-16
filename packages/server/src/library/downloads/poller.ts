@@ -12,11 +12,13 @@ import type { ClientHandle, ClientStatus, PollerDeps, QueueEntry, Torrent, Trans
 const PUBLISH_MS = 1_000;
 // A torrent that the client does not list yet, soon after the add, is not a missing torrent.
 const GRACE_MS = 60_000;
+// The loop wakes this often to see which client is due. A change of the setting applies at the next wake.
+const WAKE_MS = 250;
 
 // One poll for each client that has a download, whatever the number of rows or browser tabs. The progress stays in memory:
 // it is replaceable, and the client reports it again after a restart. The client is read to see the part of each file, and
-// a download that finishes, appears, or fails, so one check each 10 seconds keeps the rows close to the client.
-export function createPoller({ queue, events, clients, enqueue, intervalMs = 10_000 }: PollerDeps) {
+// a download that finishes, appears, or fails. Each client has its own time between two checks, so the rows stay close to it.
+export function createPoller({ queue, events, clients, enqueue, intervalMs }: PollerDeps) {
   const transfers = new Map<string, Transfer>();
   const seen = new Set<string>();
   const status: ClientStatus = { state: 'unconfigured', lastOkAt: null };
@@ -25,6 +27,9 @@ export function createPoller({ queue, events, clients, enqueue, intervalMs = 10_
   let stopped = false;
   let lastPublish = 0;
   let dirty = new Set<string>();
+  // The last state of each client, and when its last read began. The key is the id of the client.
+  const states = new Map<string, ClientStatus['state']>();
+  const startedAt = new Map<string, number>();
 
   // A blocked target keeps its torrent telemetry, but only a user action can release the target.
   // A target that imports keeps its torrent too: the poll sees
@@ -200,7 +205,8 @@ export function createPoller({ queue, events, clients, enqueue, intervalMs = 10_
     return 'ok';
   }
 
-  async function tick() {
+  // Reads the clients in `only`, or every client. The numbers of a client that is not read stay as they are.
+  async function tick(only?: Set<string>) {
     const handles = clients.all();
     if (!handles.length) status.state = 'unconfigured';
     const entries = tracked();
@@ -210,11 +216,18 @@ export function createPoller({ queue, events, clients, enqueue, intervalMs = 10_
       return;
     }
     const keep = new Set<string>();
-    let state: ClientStatus['state'] = 'ok';
     for (const handle of handles) {
       const mine = entries.filter((entry) => entry.clientId === handle.id);
-      if (!mine.length) continue;
-      const result = await withOutboundRequests(() => poll(handle, mine, keep));
+      if (only && !only.has(handle.id)) {
+        for (const entry of mine) if (transfers.has(entry.transferHash!)) keep.add(entry.transferHash!);
+        continue;
+      }
+      states.set(handle.id, mine.length ? await withOutboundRequests(() => poll(handle, mine, keep)) : 'ok');
+    }
+    // The state of the poller is the worst last state of the clients.
+    let state: ClientStatus['state'] = 'ok';
+    for (const handle of handles) {
+      const result = states.get(handle.id) ?? 'ok';
       if (result !== 'ok' && (state === 'ok' || result === 'rejected')) state = result;
     }
     // A target of a client that is off or gone has no one to ask. Its numbers stay, and they are marked as old.
@@ -230,20 +243,29 @@ export function createPoller({ queue, events, clients, enqueue, intervalMs = 10_
     }
     if (handles.length) {
       status.state = state;
-      if (state === 'ok') status.lastOkAt = Date.now();
+      if (state === 'ok' && (!only || only.size)) status.lastOkAt = Date.now();
     }
     for (const hash of transfers.keys()) if (!keep.has(hash)) transfers.delete(hash);
     publish(state !== 'ok' || orphaned);
   }
 
+  // A client is due when its time has passed since the start of its last read. The loop reads the setting again at each wake.
+  // The clock does not go back, so a change of the system time does not stop the reads.
+  async function wake() {
+    const now = performance.now();
+    const due = new Set(clients.all().filter((handle) => now - (startedAt.get(handle.id) ?? -Infinity) >= (intervalMs ?? handle.config.pollSeconds * 1000)).map((handle) => handle.id));
+    for (const id of due) startedAt.set(id, now);
+    await tick(due);
+  }
+
   function schedule() {
     if (stopped) return;
     timer = setTimeout(() => {
-      running = tick().catch((error) => log.error('client poll failed', { error })).finally(() => {
+      running = wake().catch((error) => log.error('client poll failed', { error })).finally(() => {
         running = undefined;
         schedule();
       });
-    }, intervalMs);
+    }, Math.min(WAKE_MS, intervalMs ?? WAKE_MS));
   }
 
   function stop() {
@@ -253,7 +275,7 @@ export function createPoller({ queue, events, clients, enqueue, intervalMs = 10_
 
   return {
     tick,
-    // The client is read every 10 seconds. A new download shows at the next check.
+    // Each client is read at its own time. A new download shows at the next check.
     start() {
       stopped = false;
       schedule();
@@ -267,6 +289,8 @@ export function createPoller({ queue, events, clients, enqueue, intervalMs = 10_
       transfers.clear();
       seen.clear();
       dirty.clear();
+      states.clear();
+      startedAt.clear();
       status.state = 'unconfigured';
       status.lastOkAt = null;
     },

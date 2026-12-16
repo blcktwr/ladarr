@@ -123,7 +123,7 @@ describe('factory reset', () => {
     saved.files = { primary: file('primary', film.key, primary), variant: file('variant', film.key, variant) };
     saved.settings = { ...saved.settings, setupCompleted: true, defaultRoots: { movie: 'root', tv: null }, naming: { ...saved.settings.naming, movie: '{title}' } };
     saved.indexers['1'] = indexer({ baseUrl: 'http://127.0.0.1:1/' });
-    saved.downloadClients = [{ id: 'client', name: 'Client', type: 'qbittorrent', host: '127.0.0.1', port: 1, auth: { type: 'password', username: 'user', password: 'client password' }, enabled: false, maxDownloads: 0, trackerSeconds: 2 }];
+    saved.downloadClients = [{ id: 'client', name: 'Client', type: 'qbittorrent', host: '127.0.0.1', port: 1, auth: { type: 'password', username: 'user', password: 'client password' }, enabled: false, maxDownloads: 0, trackerSeconds: 2, pollSeconds: 10, timeoutSeconds: 15, rereadMinutes: 15, replaceDeleted: true, deleteFiles: true }];
     saved.queue.queued = entryOf({ id: 'queued', titleKey: film.key, branch: 'paused' });
     saved.queuePaused = true;
     change?.(saved);

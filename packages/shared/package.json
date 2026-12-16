@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./clients": "./src/clients.ts",
     "./config": "./src/config.ts",
     "./countries": "./src/countries.ts",
     "./enums": "./src/enums.ts",

@@ -6,9 +6,9 @@ import { inside } from '../imports/folder-files.ts';
 import { forgetUnusedSource, isActive, itemFor, itemId, ownsUpload, phaseOfEntry, queueSeason } from '../downloads/queue.ts';
 import type { ClientHandle, Data, Job, MediaFile, Queue, QueueEntry, Retired, Seen, Title } from '../../types.ts';
 
-// Deletes a torrent and its data from the client, and drops the records that name it. The caller handles the error of the client.
-export async function removeTorrent(client: Pick<ClientHandle, 'api'>, ref: { clientId: string; hash: string }, title?: Title) {
-  await client.api.remove(ref.hash, true);
+// Deletes a torrent from the client, with its data unless `deleteFiles` is false, and drops the records that name it. The caller handles the error of the client.
+export async function removeTorrent(client: Pick<ClientHandle, 'api'>, ref: { clientId: string; hash: string }, title?: Title, deleteFiles = true) {
+  await client.api.remove(ref.hash, deleteFiles);
   // The torrent is gone, so the record of the torrents that ladarr sent no longer covers it.
   delete db.data.sentTorrents[ref.hash];
   if (title) title.torrents = title.torrents?.filter((torrent) => torrent.clientId !== ref.clientId || torrent.hash !== ref.hash);
