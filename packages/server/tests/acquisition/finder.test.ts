@@ -660,3 +660,20 @@ describe('manual reservation', () => {
     ]);
   });
 });
+
+describe('the queue check of a release', () => {
+  it('counts a download of the same season and of another title, and not a download of another season', async () => {
+    pipe = await startPipeline();
+    const series = title({ rootId: 'tv', episodes: [episode(1, 1), episode(2, 1)] });
+    const other = title({ key: 'tv:20', tmdbId: 20, rootId: 'tv', episodes: [episode(1, 1)] });
+    pipe.db.data.titles[series.key] = series;
+    pipe.db.data.titles[other.key] = other;
+    const hash = 'a'.repeat(40);
+    Object.assign(pipe.queue.ensure(series.key, 2, 1), { state: { kind: 'downloading' }, transferHash: hash, clientId: 'client' });
+
+    const { downloading } = pipe.finder.decideContext();
+    expect(downloading(hash, { kind: 'season', title: series, season: 2 })).toBe(true);
+    expect(downloading(hash, { kind: 'season', title: other, season: 1 })).toBe(true);
+    expect(downloading(hash, { kind: 'season', title: series, season: 1 })).toBe(false);
+  });
+});

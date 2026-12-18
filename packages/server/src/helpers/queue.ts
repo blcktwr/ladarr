@@ -365,7 +365,8 @@ function publicRejectionId(entry: QueueEntry, release: RejectedRelease) {
 
 export function manualStopsOf(release: RejectedRelease) {
   const reasons = (release.reasons ?? []).map(currentText);
-  return manualStops.filter(([code]) => code !== 'file_unmapped' || release.kind !== 'pack')
+  // The queue changes after a search. The grab and the map check `already_downloading` again, so a saved reason does not stop them.
+  return manualStops.filter(([code]) => code !== 'already_downloading' && (code !== 'file_unmapped' || release.kind !== 'pack'))
     .flatMap(([code, message]) => reasons.includes(code) || reasons.includes(message) ? [{ code, message }] : []);
 }
 

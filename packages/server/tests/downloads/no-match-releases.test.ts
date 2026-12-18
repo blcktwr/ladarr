@@ -91,4 +91,14 @@ describe('the rejected releases of a search with no match', () => {
       { type: 'add', hash: hashOf(LOW) },
     ]);
   });
+
+  it('grabs a release that the search rejected as in the queue when the queue does not hold it now', async () => {
+    const { entry, detail } = await rejectedFilm([{ title: LOW, size: LOW_SIZE }]);
+    entry.search!.rejected.find((release) => release.guid === LOW)!.reasons = ['This release is in the queue.'];
+
+    const view = (await detail()).search.rejected.find((release: { title: string }) => release.title === LOW);
+    expect(view.selectable).toBe(true);
+    const grab = await api!.post(`/queue/entries/${entry.id}/releases/grab`, { indexerId: 1, guid: LOW });
+    expect(grab.status).toBe(202);
+  });
 });

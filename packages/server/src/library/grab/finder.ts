@@ -123,14 +123,18 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
   }
 
   function decideContext(manual = false, item?: QueueTurn): DecideContext {
-    const hashes = new Set<string>();
-    for (const entry of Object.values(db.data.queue)) if (entry.transferHash && entry.clientId && isActive(entry) && phaseOfEntry(entry) !== 'queued') hashes.add(entry.transferHash);
+    const holders = new Map<string, QueueEntry[]>();
+    for (const entry of Object.values(db.data.queue)) {
+      if (entry.transferHash && entry.clientId && isActive(entry) && phaseOfEntry(entry) !== 'queued') holders.set(entry.transferHash, [...holders.get(entry.transferHash) ?? [], entry]);
+    }
     return {
       settings: db.data.settings,
       quality: db.data,
       indexers: db.data.indexers,
       // A torrent that the season selected can hold one more of its episodes, so it is not a download in the way.
-      downloading: (hash) => hashes.has(hash) && !(item && item.season !== null && item.selected[hash]),
+      // Another season of the same title can take the same torrent, so only the season of the want and the other titles count.
+      downloading: (hash, want) => (holders.get(hash) ?? []).some((entry) => entry.titleKey !== want.title.key || entry.season === (want.kind === 'movie' ? null : want.season)) &&
+        !(item && item.season !== null && item.selected[hash]),
       hasFile: (episode) => present(episode.fileId),
       hasMovieFile: (title) => present(title.fileId),
       coverage: (release) => db.data.releaseCoverage[`${release.indexerId}:${release.guid}`] ?? null,

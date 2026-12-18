@@ -156,7 +156,7 @@ export function decide(release: RawRelease, want: Want, ctx: DecideContext, { in
   else if (!linkOf(release.link) && release.magnet && !hashOfMagnet(release.magnet)) reject('invalid_magnet');
   // An answer can carry the magnet only, and the hash of that magnet is the hash of the torrent.
   const hash = release.infoHash ?? (release.magnet ? (magnetHash(release.magnet) ?? null) : null);
-  if (hash && ctx.downloading(hash)) reject('already_downloading');
+  if (hash && ctx.downloading(hash, want)) reject('already_downloading');
   // A want with `upgradeQuality` is for a target that has a file. The release must have exactly the chosen quality.
   if (want.kind !== 'season' && want.upgradeQuality !== undefined) {
     if (qualityOf(parsed.source, parsed.resolution) !== want.upgradeQuality) reject('not_an_upgrade');

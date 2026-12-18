@@ -677,8 +677,8 @@ export type DecideContext = {
   quality: Pick<Data, 'profiles' | 'profileOrder' | 'qualitySizes'>;
   // The indexers by ID. A release from an indexer that is gone is rejected.
   indexers: Record<string, Indexer>;
-  // True when an active queue entry has this hash already.
-  downloading: (hash: string) => boolean;
+  // True when an active queue entry of the season of the want, or of another title, has this hash already.
+  downloading: (hash: string, want: Want) => boolean;
   hasFile: (episode: Episode) => boolean;
   hasMovieFile: (title: Title) => boolean;
   // The episodes that the files of this release held, when ladarr read them before.
