@@ -80,6 +80,25 @@ describe('the removal of the old torrent', () => {
     expect(removals(pipe)).toHaveLength(1);
   });
 
+  it.each([true, false])('removes the old torrent that another app added when the target is available, with deleteFiles %s', async (deleteFiles) => {
+    pipe = await startPipeline();
+    pipe.db.data.downloadClients[0]!.deleteFiles = deleteFiles;
+    const found = await requested(importMovie(pipe).then((imported) => {
+      imported.file.download!.external = true;
+      return imported;
+    }));
+    replaced(found);
+
+    await pipe.watch.tick();
+
+    expect(removals(pipe)).toEqual([{ hashes: found.hash, deleteFiles: String(deleteFiles) }]);
+    expect(pipe.qbit.torrents.has(found.hash)).toBe(false);
+    expect(pipe.db.data.sentTorrents[found.hash]).toBeUndefined();
+    expect(found.entry.deleted).toBeUndefined();
+    expect(pipe.db.data.files[found.file.id]).toBe(found.file);
+    expect(found.file.download).toMatchObject({ clientId: CLIENT, hash: NEW_HASH });
+  });
+
   it('clears the mark and keeps the torrent when the target uses the torrent that the mark names', async () => {
     pipe = await startPipeline();
     const found = await requested(importMovie(pipe));

@@ -747,7 +747,8 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     const episodeRound = payload.episodeRound || (!payload.remapped && work.episodeRound)
       || missing().every((entry) => entry.retryDownload?.absent);
     let episodeName = names[0];
-    const searchesPacks = !payload.forced && ((targets().length > 1 && !episodeRound) || Boolean(payload.otherSeasons));
+    // A replacement asks for the packs also for one target, because the tracker can publish a pack in place of the episodes.
+    const searchesPacks = !payload.forced && (((targets().length > 1 || payload.replace) && !episodeRound) || Boolean(payload.otherSeasons));
 
     const ask = async (scope: Scope, group: QueueEntry[]) => {
       if (!group.length || !alive()) return [];
@@ -1122,7 +1123,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       await inspect(ranked.filter(({ decision }) => decision.kind === 'pack'), group, 'supplied');
       if (!holdingClient) await inspect(ranked.filter(({ decision }) => decision.kind !== 'pack'), group);
     }
-    if (!holdingClient && !payload.forced && (title.mediaType === 'movie' || (targets().length > 1 && !episodeRound) || payload.otherSeasons)) {
+    if (!holdingClient && !payload.forced && (title.mediaType === 'movie' || ((targets().length > 1 || payload.replace) && !episodeRound) || payload.otherSeasons)) {
       if (title.mediaType === 'movie' && !payload.supplied && missing().length) {
         const group = targets();
         const result = await ask({ kind: 'movie' }, group);

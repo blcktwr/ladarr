@@ -95,6 +95,33 @@ describe('a torrent that the tracker deleted', () => {
     expect(pipe.qbit.calls.some(({ path }) => path === 'torrents/delete')).toBe(false);
   });
 
+  it('gives the same request for a torrent that another app added', async () => {
+    pipe = await startPipeline();
+    const { entry, hash, title, file } = await importMovie(pipe);
+    pipe.db.data.queuePaused = true;
+    file.download!.external = true;
+    const jobs = searchJobs(pipe).length;
+    await pipe.watch.tick();
+    expect(requests(entry)).toBe(0);
+
+    pipe.qbit.trackers.set(hash, dead());
+    await pipe.watch.tick();
+
+    expect(requests(entry)).toBe(1);
+    expect(entry.attempts.at(-1)).toMatchObject({ reason: 'tracker deleted', outcome: 'running' });
+    expect(stageOf(entry)).toBe('queued');
+    expect(entry.replaceDestination).toBe(true);
+    expect(entry.deleted).toEqual({ clientId: CLIENT, hash });
+    const found = searchJobs(pipe);
+    expect(found).toHaveLength(jobs + 1);
+    expect(found.at(-1)!.payload).toMatchObject({ titleKey: title.key, season: null, entryIds: [entry.id], fresh: true, replace: true });
+    expect(title.fileId).toBe(file.id);
+    expect(pipe.db.data.files[file.id]).toBe(file);
+    expect(file.download).toMatchObject({ clientId: CLIENT, hash, external: true });
+    expect(pipe.qbit.torrents.has(hash)).toBe(true);
+    expect(pipe.qbit.calls.some(({ path }) => path === 'torrents/delete')).toBe(false);
+  });
+
   it('gives the request of an episode the season of its queue item', async () => {
     pipe = await startPipeline();
     const { entry, hash, title } = await importEpisode(pipe);
@@ -281,15 +308,6 @@ describe('a torrent that gets no request', () => {
     expect(searchJobs(pipe!)).toHaveLength(jobs);
     expect(pipe!.qbit.calls.some(({ path }) => path === 'torrents/delete')).toBe(false);
   }
-
-  it('gives no request for a torrent that the user added', async () => {
-    pipe = await startPipeline();
-    const { entry, hash, file } = await importMovie(pipe);
-    await deleted(pipe);
-    file.download!.external = true;
-
-    await expectNoRequest([entry], hash);
-  });
 
   it.each([
     ['a paused title', (_setup: Pipe, title: Title) => void (title.paused = true)],

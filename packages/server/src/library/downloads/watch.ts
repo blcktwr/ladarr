@@ -55,11 +55,11 @@ export function createWatch({ queue, finder, clients, now = Date.now }: WatchDep
   const isDeleted = (trackers: { status: string; message: string }[] | null) =>
     Boolean(trackers?.length) && trackers!.every((tracker) => tracker.status === 'tracker_error' && DELETED.some((text) => tracker.message.toLowerCase().includes(text)));
 
-  // The file of the torrent, when the torrent is one that ladarr can replace: ladarr added it, it is complete, and only one file of one title uses it.
+  // The file of the torrent, when the torrent is one that ladarr can replace: it is complete, and only one file of one title uses it. Another app can have added it.
   function candidate(handle: ClientHandle, hash: string, fields: Fields, files: MediaFile[]): { file: MediaFile; title: Title } | undefined {
     if (!(Number(fields.progress) >= 1) || kept.has(keyOf(handle.id, hash))) return;
     const [file] = files;
-    if (files.length !== 1 || !file || file.download?.external || file.episodes.length > 1) return;
+    if (files.length !== 1 || !file || file.episodes.length > 1) return;
     const title = db.data.titles[file.titleKey];
     if (!title || title.paused || isBanned(title.meta.originalLanguage) || !finder.usableIndexers(title).length) return;
     if (title.mediaType !== 'movie' && !file.episodes.length) return;
@@ -101,6 +101,7 @@ export function createWatch({ queue, finder, clients, now = Date.now }: WatchDep
       if (file.download?.clientId !== handle.id) continue;
       byHash.set(file.download.hash, [...(byHash.get(file.download.hash) ?? []), file]);
     }
+    const deleted: { hash: string; found: NonNullable<ReturnType<typeof candidate>> }[] = [];
     for (const hash of flagged) {
       const key = keyOf(handle.id, hash);
       const last = readAt.get(key);
@@ -115,8 +116,10 @@ export function createWatch({ queue, finder, clients, now = Date.now }: WatchDep
         continue;
       }
       readAt.set(key, now());
-      if (isDeleted(trackers)) request(handle, hash, found);
+      if (isDeleted(trackers)) deleted.push({ hash, found });
     }
+    // The requests go together, after the last read of the trackers. A search that starts at the first request then has all the targets of its season.
+    for (const { hash, found } of deleted) request(handle, hash, found);
     return true;
   }
 
