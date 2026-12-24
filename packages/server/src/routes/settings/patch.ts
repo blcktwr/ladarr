@@ -39,6 +39,8 @@ function parseChanges(body: unknown): Partial<Settings> | { invalid: string } {
       changes.audio = { language: value.language, strict: value.strict };
     } else if (key === 'cache' && isObject(value) && Object.entries(value).every(([kind, on]) => (kind === 'images' || kind === 'data') && typeof on === 'boolean')) {
       changes.cache = { ...db.data.settings.cache, ...(value as Partial<Settings['cache']>) };
+    } else if (key === 'autoUpgrade' && isObject(value) && Object.entries(value).every(([name, on]) => Object.hasOwn(db.data.settings.autoUpgrade, name) && typeof on === 'boolean')) {
+      changes.autoUpgrade = { ...db.data.settings.autoUpgrade, ...(value as Partial<Settings['autoUpgrade']>) };
     } else if (key === 'bannedLanguages' && Array.isArray(value) && value.every((code) => typeof code === 'string' && /^[a-z]{2}$/.test(code))) {
       changes.bannedLanguages = value;
     } else if (key === 'languageCountries' && Array.isArray(value) && value.every((code) => typeof code === 'string' && Object.hasOwn(COUNTRIES, code))) {

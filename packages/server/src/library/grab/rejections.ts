@@ -15,8 +15,6 @@ export const REJECTION_TEXT: Record<string, string> = {
   file_unmapped: 'The releases available do not contain all the episodes.',
   covers_available_episode: 'The release covers an episode that is available already.',
   already_available: 'A file is available for this target.',
-  not_an_upgrade: 'The quality of the release is not better than the quality of the current file.',
-  upgrade_needs_single: 'The release is for several episodes. It cannot replace the file of one episode.',
   already_downloading: 'This release is in the queue.',
   no_download_link: 'The release has no download link.',
   invalid_torrent: 'The torrent is invalid.',

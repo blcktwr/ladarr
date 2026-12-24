@@ -76,7 +76,8 @@ export function createWebhooks({ enqueue, now = Date.now }: WebhookDeps) {
   // The hook of the queue. An error here must never reach the import.
   const onState: StateHook = (entry, before) => {
     try {
-      const imported = entry.state.kind === 'available' && before.kind !== 'available';
+      // An upgrade that downloaded nothing keeps `replaceDestination`, and it imported nothing.
+      const imported = entry.state.kind === 'available' && before.kind !== 'available' && !entry.replaceDestination;
       // A pause and a resume around the same problem is one blocking episode. A change of the problem text is not a
       // second one either.
       const blocked = entry.state.kind === 'blocked' && before.kind !== 'blocked' && before.kind !== 'paused';

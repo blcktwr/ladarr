@@ -5,10 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { episode, indexer as indexerFixture, movie, title } from '../helpers/test-fixtures.ts';
-import { BULK_SEARCH_JOB } from '../../src/library/calendar/calendar-search.ts';
-import { librarySearchHandler } from '../../src/jobs/library-search.ts';
 import { closeLog, logToFile, recentLogs } from '../../src/core/log.ts';
-import { enqueue } from '../../src/core/jobs.ts';
 import { hashOf, MIB, startPipeline, until } from '../helpers/test-pipeline.ts';
 import type { Title } from '../../src/types.ts';
 
@@ -50,90 +47,12 @@ describe('upgrades', () => {
     expect(pipe!.tracker.state.downloads).toEqual([]);
   });
 
-  it('previews the files below the chosen quality, and starts the search', async () => {
-    // The file is 720p, so the 1080p release is the chosen upgrade.
-    const { film } = await libraryWithFile('webdl', { handlers: ({ db, finder }) => ({ [BULK_SEARCH_JOB]: librarySearchHandler({ finder, enqueue: (input) => enqueue(input) }) }) }, 720);
-    pipe!.tracker.state.items = [{ title: WEBDL, size: webdlSize }];
-    api = await pipe!.api();
-
-    // A plan for missing files finds nothing: the movie has a file.
-    expect((await api.post('/library/search/preview', { kind: 'search', keys: [film.key] })).body).toMatchObject({ planId: null });
-    const plan = (await api.post('/library/search/preview', { kind: 'upgrades', keys: [film.key], quality: 'webdl-1080' })).body;
-    expect(plan).toMatchObject({ titles: 1, targets: 1 });
-    expect((await api.post('/library/search', { planId: plan.planId })).status).toBe(202);
-    const job = Object.values(pipe!.db.data.jobs).find((item) => item.type === BULK_SEARCH_JOB)!;
-    expect(job.payload).toMatchObject({ kind: 'upgrades', quality: 'webdl-1080' });
-    expect(job.payload).not.toHaveProperty('manual');
-    await until(() => { const entry = pipe!.queue.get(film.key); return entry ? stageOf(entry) === 'downloading' : false; });
-    expect(pipe!.queue.get(film.key)!.attempts[0]!.reason).toBe('upgrade search');
-    expect(pipe!.tracker.state.downloads).toEqual([WEBDL]);
-  });
-
-  it.each([{}, { quality: null }, { quality: 1080 }, { quality: '' }])('refuses the quality %j', async (quality) => {
-    const { film } = await libraryWithFile('webdl');
-    api = await pipe!.api();
-    const res = await api.post('/library/search/preview', { kind: 'upgrades', keys: [film.key], ...quality });
-    expect(res.status).toBe(400);
-    expect(res.body).toEqual({ error: 'invalid_quality' });
-  });
-
-  it('answers 409 when no requested title can reach the quality', async () => {
-    const { film } = await libraryWithFile('webdl', {}, 1080);
-    api = await pipe!.api();
-    const res = await api.post('/library/search/preview', { kind: 'upgrades', keys: [film.key], quality: 'webdl-1080' });
-    expect(res.status).toBe(409);
-    expect(res.body).toEqual({ error: 'no_better_qualities' });
-  });
-
-  it('answers 409 when the chosen quality is not in the chain of the title', async () => {
-    const { film } = await libraryWithFile('webdl', {}, 720);
-    api = await pipe!.api();
-    const res = await api.post('/library/search/preview', { kind: 'upgrades', keys: [film.key], quality: 'remux-1080' });
-    expect(res.status).toBe(409);
-    expect(res.body).toEqual({ error: 'no_better_qualities' });
-  });
-
   it('refuses the upgrades filter that the library had before', async () => {
     await libraryWithFile('webdl', {}, 720);
     api = await pipe!.api();
-    const res = await api.post('/library/search/preview', { kind: 'upgrades', filter: 'upgrades', quality: 'webdl-1080' });
+    const res = await api.post('/library/search/preview', { filter: 'upgrades' });
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: 'invalid_filter' });
-  });
-
-  it.each([
-    ['better', 'Movie.Name.2019.2160p.WEB-DL-GRP', 100 * 150 * MIB],
-    ['lower', 'Movie.Name.2019.480p.WEB-DL-GRP', 100 * 30 * MIB],
-  ])('does not take another quality than the chosen one: %s', async (_name, name, size) => {
-    const { film } = await libraryWithFile('webdl', { handlers: ({ db, finder }) => ({ [BULK_SEARCH_JOB]: librarySearchHandler({ finder, enqueue: (input) => enqueue(input) }) }) }, 720);
-    // The chain takes every WEB-DL resolution, so the release has a known quality.
-    pipe!.db.data.profiles = { p: { id: 'p', name: 'All', items: [['webdl-2160'], ['webdl-1080'], ['webdl-720'], ['webdl-480']] } };
-    pipe!.db.data.profileOrder = ['p'];
-    pipe!.tracker.state.items = [{ title: name, size }];
-    api = await pipe!.api();
-
-    const plan = (await api.post('/library/search/preview', { kind: 'upgrades', keys: [film.key], quality: 'webdl-1080' })).body;
-    expect(plan).toMatchObject({ titles: 1, targets: 1 });
-    expect((await api.post('/library/search', { planId: plan.planId })).status).toBe(202);
-    await wait(150);
-    expect(pipe!.queue.get(film.key)).toBeUndefined();
-    expect(pipe!.tracker.state.downloads).toEqual([]);
-  });
-
-  it('gives the qualities that the title can upgrade to', async () => {
-    const { film } = await libraryWithFile('webdl', {}, 720);
-    api = await pipe!.api();
-    expect((await api.get(`/library/${film.key}/upgrades`)).body).toEqual({
-      qualities: [
-        { id: 'webdl-1080', label: 'WEB-DL 1080p' },
-        { id: 'webrip-1080', label: 'WEBRip 1080p' },
-        { id: 'bluray-1080', label: 'BluRay 1080p' },
-        { id: 'webdl-2160', label: 'WEB-DL 2160p' },
-        { id: 'webrip-2160', label: 'WEBRip 2160p' },
-        { id: 'bluray-2160', label: 'BluRay 2160p' },
-      ],
-    });
-    expect((await api.get('/library/movie:99/upgrades')).status).toBe(404);
   });
 
   it('refuses the upgrades filter of the library', async () => {

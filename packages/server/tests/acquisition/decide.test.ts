@@ -388,10 +388,6 @@ describe('explanations', () => {
     return explained.reasons.find((reason) => reason.code === code)?.detail ?? '';
   };
 
-  it('names the quality that the upgrade asks for', () => {
-    expect(detail('Show.Name.S01E02.2160p.WEB-DL-GRP', { ...ep2, upgradeQuality: '1080p' }, 'not_an_upgrade')).toContain('1080p');
-  });
-
   it('does not call a release with no season a single episode', () => {
     expect(codes('Show.Name.1080p.WEB-DL-GRP', season1)).toEqual(['not_a_pack']);
     expect(detail('Show.Name.1080p.WEB-DL-GRP', season1, 'not_a_pack')).not.toContain('single episode');

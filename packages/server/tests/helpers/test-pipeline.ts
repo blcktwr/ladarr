@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { emptyData, open } from '../../src/core/db.ts';
 import { createEvents } from '../../src/core/events.ts';
 import { createFinder } from '../../src/library/grab/finder.ts';
+import type { ffprobeRaw } from '../../src/library/probe.ts';
 import { createImportStatus } from '../../src/library/imports/status.ts';
 import { createImporter } from '../../src/library/imports/importer.ts';
 import { importRunHandler } from '../../src/jobs/import-run.ts';
@@ -48,7 +49,7 @@ export const makeTorrent = (name: string, files?: string[], comment?: string) =>
 export const hashOf = (name: string, files?: string[]) => infoHashOf(makeTorrent(name, files));
 
 // `seeders: null` gives an item that says no number of seeders. `infoHash` gives an item that says the hash of its torrent.
-export type FakeItem = { title: string; size: number; seeders?: number | null; category?: number; bad?: boolean; files?: string[]; comment?: string; torrent?: Buffer; infoHash?: boolean };
+export type FakeItem = { title: string; size: number; seeders?: number | null; category?: number; bad?: boolean; files?: string[]; comment?: string; torrent?: Buffer; infoHash?: boolean; description?: string };
 type TrackerEvent = { type: 'search'; season: string | null; episode: string | null } | { type: 'torrent'; title: string };
 
 const xmlEscape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -81,7 +82,7 @@ export async function startFakeTracker(onAcquisition?: (event: TrackerEvent) => 
       `<?xml version="1.0"?><rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>${items
         .map(
           (item) =>
-            `<item><title>${xmlEscape(item.title)}</title><guid>${xmlEscape(item.title)}</guid><link>http://127.0.0.1:${port}/1/download?file=${encodeURIComponent(item.title)}</link><size>${item.size}</size>${item.seeders === null ? '' : `<torznab:attr name="seeders" value="${item.seeders ?? 20}"/>`}${item.infoHash ? `<torznab:attr name="infohash" value="${infoHashOf(item.torrent ?? makeTorrent(item.title, item.files, item.comment))}"/>` : ''}<torznab:attr name="category" value="${item.category ?? 5030}"/></item>`,
+            `<item><title>${xmlEscape(item.title)}</title>${item.description === undefined ? '' : `<description>${xmlEscape(item.description)}</description>`}<guid>${xmlEscape(item.title)}</guid><link>http://127.0.0.1:${port}/1/download?file=${encodeURIComponent(item.title)}</link><size>${item.size}</size>${item.seeders === null ? '' : `<torznab:attr name="seeders" value="${item.seeders ?? 20}"/>`}${item.infoHash ? `<torznab:attr name="infohash" value="${infoHashOf(item.torrent ?? makeTorrent(item.title, item.files, item.comment))}"/>` : ''}<torznab:attr name="category" value="${item.category ?? 5030}"/></item>`,
         )
         .join('')}</channel></rss>`,
     );
@@ -111,6 +112,8 @@ export const MIB = 1024 * 1024;
 
 type Options = {
   probe?: (path: string) => Promise<ProbeResult>;
+  // The ffprobe read of a library file by the finder.
+  fileProbe?: typeof ffprobeRaw;
   afterStep?: Parameters<typeof createImporter>[0]['afterStep'];
   fs?: Parameters<typeof createImporter>[0]['fs'];
   // Replaces the write of the database, to test a disk that fails at a chosen step.
@@ -177,7 +180,7 @@ export async function startPipeline(options: Options = {}) {
   const clients = createClients();
   const importStatus = createImportStatus(events, { pollMs: options.copyPollMs ?? 20 });
   let real!: ReturnType<typeof createWorker>;
-  const finder = createFinder({ queue, indexers, enqueue: (input) => real.enqueue(input), clients });
+  const finder = createFinder({ queue, indexers, enqueue: (input) => real.enqueue(input), clients, probe: options.fileProbe });
   const handlers = {
     'queue.search': queueSearchHandler(finder),
     'queue.grab': queueGrabHandler({ queue, finder, indexers, clients, save, enqueue: (input) => real.enqueue(input), reconcileMs: 20 }),

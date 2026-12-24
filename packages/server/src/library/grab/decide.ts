@@ -157,12 +157,7 @@ export function decide(release: RawRelease, want: Want, ctx: DecideContext, { in
   // An answer can carry the magnet only, and the hash of that magnet is the hash of the torrent.
   const hash = release.infoHash ?? (release.magnet ? (magnetHash(release.magnet) ?? null) : null);
   if (hash && ctx.downloading(hash, want)) reject('already_downloading');
-  // A want with `upgradeQuality` is for a target that has a file. The release must have exactly the chosen quality.
-  if (want.kind !== 'season' && want.upgradeQuality !== undefined) {
-    if (qualityOf(parsed.source, parsed.resolution) !== want.upgradeQuality) reject('not_an_upgrade');
-    // The file of the target holds one episode. A file for several episodes would leave the other episodes without a file.
-    if (kind === 'multi') reject('upgrade_needs_single');
-  } else if (want.kind === 'movie' && ctx.hasMovieFile(title) && !ctx.manual && !want.replace) reject('already_available');
+  if (want.kind === 'movie' && ctx.hasMovieFile(title) && !ctx.manual && !want.replace) reject('already_available');
   else if (want.kind === 'episode') {
     const episode = title.episodes.find((e) => e.season === want.season && e.number === want.number);
     if (episode && ctx.hasFile(episode) && !ctx.manual && !want.replace) reject('already_available');
@@ -186,7 +181,6 @@ export function decide(release: RawRelease, want: Want, ctx: DecideContext, { in
     // A quality with no preferred size has no distance, so it does not win that step of the order.
     distance: quality.limits?.preferred != null && quality.mibPerMinute !== null ? Math.abs(quality.mibPerMinute - quality.limits.preferred) : null,
     hash,
-    upgradeQuality: want.kind !== 'season' ? (want.upgradeQuality ?? null) : null,
     quality: qualityOf(parsed.source, parsed.resolution),
     limits: quality.limits,
   };
@@ -274,12 +268,6 @@ export function explainDecision(decision: Decision, options: { profiles: Profile
         return 'the release name has no audio language';
       case 'audio_language_missing':
         return `the release audio is ${parsed.audioLanguages?.join(', ') || 'unknown'}; the setting is ${options.audioLanguage}`;
-      case 'not_an_upgrade':
-        return decision.upgradeQuality
-          ? `the release is ${quality}; the upgrade asks for ${decision.upgradeQuality}`
-          : `the release is ${quality}, which is not better than the current file`;
-      case 'upgrade_needs_single':
-        return 'the release is for several episodes, and the target has one file';
       default:
         return undefined;
     }

@@ -4,15 +4,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { scanTitle } from '../../src/library/scan.ts';
-import { BULK_SEARCH_JOB } from '../../src/library/calendar/calendar-search.ts';
-import { librarySearchHandler } from '../../src/jobs/library-search.ts';
-import { enqueue } from '../../src/core/jobs.ts';
 import { hashOf, MIB, startPipeline, until } from '../helpers/test-pipeline.ts';
-import { movie } from '../helpers/test-fixtures.ts';
+import { movie, release } from '../helpers/test-fixtures.ts';
 
 describe('multiple versions of a title', () => {
-  it('keeps the old file of an upgrade, shows both qualities, and removes both torrents', async () => {
-    const pipe = await startPipeline({ handlers: ({ finder }) => ({ [BULK_SEARCH_JOB]: librarySearchHandler({ finder, enqueue: (input) => enqueue(input) }) }) });
+  it('keeps the old file of a second download, shows both qualities, and removes both torrents', async () => {
+    const pipe = await startPipeline();
     const api = await pipe.api();
     try {
       const film = movie({ rootId: 'movie', manualRelease: true, folder: 'Movie Name (2019)', fileId: 'old' });
@@ -48,12 +45,10 @@ describe('multiple versions of a title', () => {
 
       const name = 'Movie.Name.2019.1080p.WEB-DL-GRP';
       pipe.tracker.state.items = [{ title: name, size: 100 * 120 * MIB }];
-      const plan = (await api.post('/library/search/preview', { kind: 'upgrades', keys: [film.key], quality: 'webdl-1080' })).body;
-      expect(plan).toMatchObject({ planId: expect.any(String), targets: 1 });
-      expect((await api.post('/library/search', { planId: plan.planId })).status).toBe(202);
-
-      await until(() => Boolean(pipe.queue.get(film.key)));
+      // The user chooses the release by hand.
+      const chosen = release(name, { link: `http://127.0.0.1:${pipe.tracker.port}/1/download?file=${name}`, sizeBytes: 100 * 120 * MIB });
       const entry = pipe.queue.get(film.key)!;
+      expect(pipe.finder.grabManual([entry], chosen, { kind: 'movie', title: film })).toEqual({ reserved: true });
       await until(() => stageOf(entry) === 'downloading');
       pipe.complete(name, { [`${name}.mkv`]: 'new-data' });
       await until(() => stageOf(entry) === 'available', 12_000);

@@ -171,7 +171,7 @@ describe('selection API', () => {
   it('refuses a selection that is not valid', async () => {
     await library();
     expect((await api!.post('/library/search/preview', { filter: 'nope' })).body).toEqual({ error: 'invalid_filter' });
-    expect((await api!.post('/library/search/preview', { kind: 'upgrades', filter: 'upgrades', resolution: 1080 })).body).toEqual({ error: 'invalid_filter' });
+    expect((await api!.post('/library/search/preview', { filter: 'upgrades' })).body).toEqual({ error: 'invalid_filter' });
     expect((await api!.post('/library/search/preview', { keys: 'movie:1' })).body).toEqual({ error: 'invalid_selection' });
     expect((await api!.post('/library/search/preview', { keys: [1] })).body).toEqual({ error: 'invalid_selection' });
     expect((await api!.post('/library/search', { planId: 'nope' })).body).toEqual({ error: 'plan_not_found' });

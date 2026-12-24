@@ -11,6 +11,7 @@ export async function removeTorrent(client: Pick<ClientHandle, 'api'>, ref: { cl
   await client.api.remove(ref.hash, deleteFiles);
   // The torrent is gone, so the record of the torrents that ladarr sent no longer covers it.
   delete db.data.sentTorrents[ref.hash];
+  delete db.data.replacedTorrents[ref.hash];
   if (title) title.torrents = title.torrents?.filter((torrent) => torrent.clientId !== ref.clientId || torrent.hash !== ref.hash);
 }
 

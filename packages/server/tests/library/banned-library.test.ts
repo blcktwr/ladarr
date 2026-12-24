@@ -175,11 +175,11 @@ describe('bulk work on the catalog', () => {
     ['a search of the missing titles', () => ({ filter: 'missing' })],
     ['a search of the chosen titles', () => ({ keys: ['movie:101', 'movie:104', 'tv:201', 'tv:202'] })],
     ['a search of one banned title', () => ({ keys: ['movie:103'] })],
-    ['an upgrade of every title', () => ({ kind: 'upgrades', quality: 'webdl-1080' })],
-    ['an upgrade of the chosen titles', () => ({ kind: 'upgrades', quality: 'webdl-1080', keys: ['movie:101', 'movie:102', 'tv:201', 'tv:202'] })],
-    ['an upgrade of one banned title', () => ({ kind: 'upgrades', quality: 'webdl-1080', keys: ['movie:101'] })],
+    ['an upgrade of the chosen titles', () => ({ kind: 'upgrades', keys: ['movie:101', 'movie:102', 'tv:201', 'tv:202'] })],
+    ['an upgrade of one banned title', () => ({ kind: 'upgrades', keys: ['movie:101'] })],
   ] as const)('leaves banned titles out of the preview of %s', async (_name, body) => {
     const { api, db, ban } = await startFiles();
+    db.data.settings.autoUpgrade.quality = true;
     addTitles(db, film(103, 'hi', 'Hindi Missing'), film(104, '', 'Open Missing'));
     // The ID of a plan is new each time.
     const preview = async () => {
@@ -350,7 +350,6 @@ const ROUTES: Route[] = [
       return rig.api.get(`/library/${key}/files/file-${ref}/torrent`);
     },
   },
-  { name: 'GET /library/:key/upgrades', call: ({ api }, key) => api.get(`/library/${key}/upgrades`) },
   {
     name: 'GET /library/:key/attach',
     call: (rig, key, ref) => {

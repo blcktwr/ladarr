@@ -62,6 +62,12 @@ function setSeason(entry: QueueEntry, season: number | null) {
 // An entry is active until it is available, or cancelled by the user.
 export const isActive = (entry: QueueEntry) => isActiveState(entry.state);
 
+// The reasons of the attempt of an automatic upgrade: the RSS sync found it, or the user asked for it. Only the search
+// of that upgrade takes its target.
+export const AUTO_UPGRADE = 'RSS upgrade';
+export const USER_UPGRADE = 'upgrade search';
+export const autoUpgrading = (entry: QueueEntry) => [AUTO_UPGRADE, USER_UPGRADE].includes(entry.attempts.at(-1)?.reason ?? '');
+
 // True when the client has the torrent, or the torrent goes to it. A torrent of an older episode map does not go: a
 // search reads it again.
 export const goesToClient = (item: QueueTurn, torrent: QueueTorrent) => torrent.status === 'accepted' ||

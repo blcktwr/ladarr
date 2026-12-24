@@ -86,6 +86,7 @@ const TRIGGERS: Record<string, string> = {
   'episode aired': 'the episode aired',
   'found by RSS': 'RSS found a release',
   'upgrade search': 'the user asked for an upgrade',
+  'RSS upgrade': 'RSS found an upgrade',
   'search other seasons': 'the user asked to search other seasons',
   'import ended': 'an import of this title ended',
   'import verification': 'the import verification ended',

@@ -126,7 +126,6 @@ import { libraryFileTorrentGet } from './routes/library/[key]/files/[fileId]/tor
 import { libraryAttachGet, libraryAttachPost } from './routes/library/[key]/attach.ts';
 import { libraryTorrent } from './routes/library/[key]/torrent.ts';
 import { MAX_TORRENT_BYTES } from './library/grab/torrent.ts';
-import { libraryUpgrades } from './routes/library/[key]/upgrades/get.ts';
 import { libraryTitleUpdate } from './routes/library/[key]/patch.ts';
 import { libraryTitleDelete } from './routes/library/[key]/delete.ts';
 import { libraryRefresh } from './routes/library/[key]/refresh/post.ts';
@@ -222,7 +221,6 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
   api.get('/library', libraryGet());
   api.post('/library', libraryAdd({ tmdb, events, enqueue }));
   api.get('/library/:key', titleParam(), libraryTitleGet());
-  api.get('/library/:key/upgrades', titleParam(), libraryUpgrades());
   api.patch('/library/:key', titleParam(), libraryTitleUpdate({ events, enqueue, finder: services?.finder }));
   api.delete('/library/:key', titleParam(), libraryTitleDelete({ events, queue: services?.queue, cancelJob }));
   api.post('/library/:key/refresh', titleParam(), libraryRefresh({ tmdb, enqueue }));

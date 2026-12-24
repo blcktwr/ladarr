@@ -10,6 +10,7 @@ import type { Handler, Job, QueueEntry, ReleaseRef, Title } from '../../src/type
 import { addTitles, BANNED, catalogTmdb, clientWrites, film, show } from '../helpers/test-banned.ts';
 import { episode } from '../helpers/test-fixtures.ts';
 import { hashOf, makeTorrent, MIB, startPipeline, until, type FakeItem } from '../helpers/test-pipeline.ts';
+import { description, probeData } from '../helpers/test-upgrade.ts';
 
 let pipe: Awaited<ReturnType<typeof startPipeline>> | undefined;
 let api: Awaited<ReturnType<Awaited<ReturnType<typeof startPipeline>>['api']>> | undefined;
@@ -49,12 +50,13 @@ const titleOf = (key: string): Title => {
   return id < 200 ? film(id, language, NAMES[key]!) : show(id, language, NAMES[key]!);
 };
 
-async function start({ keys = KEYS, onAcquisition }: { keys?: string[] } & Pick<NonNullable<Parameters<typeof startPipeline>[0]>, 'onAcquisition'> = {}) {
+async function start({ keys = KEYS, onAcquisition, fileProbe }: { keys?: string[] } & Pick<NonNullable<Parameters<typeof startPipeline>[0]>, 'onAcquisition' | 'fileProbe'> = {}) {
   let jobs!: Record<string, Handler>;
   let webhooks: ReturnType<typeof createWebhooks> | undefined;
   const { tmdb } = catalogTmdb();
   pipe = await startPipeline({
     onAcquisition,
+    fileProbe,
     onState: (entry, before) => webhooks?.onState(entry, before),
     handlers: ({ events, queue, finder, indexers, clients, importStatus, enqueue }) => {
       jobs = jobHandlers({ backupDir: '', events, save: async () => {}, tmdb, enqueue, clients, queue, finder, indexers, importStatus });
@@ -293,8 +295,9 @@ describe('jobs that waited before the ban', () => {
   });
 
   it('searches no upgrade of a banned title from a bulk upgrade search that waited', async () => {
-    const rig = await start();
+    const rig = await start({ fileProbe: async () => ({ data: probeData() }) });
     const { db, pipe, worker } = rig;
+    db.data.settings.autoUpgrade.quality = true;
     for (const key of KEYS) {
       const title = db.data.titles[key]!;
       const id = `file-${title.tmdbId}`;
@@ -304,9 +307,9 @@ describe('jobs that waited before the ban', () => {
       else title.episodes[0]!.fileId = id;
     }
     const upgradeOf = (key: string) => (key.startsWith('movie') ? `${dotted(key)}.2019.1080p.WEB-DL-GRP` : `${dotted(key)}.S01E01.1080p.WEB-DL-GRP`);
-    pipe.tracker.state.items = KEYS.map((key) => ({ title: upgradeOf(key), size: (key.startsWith('movie') ? 100 * 120 : 60 * 45) * MIB }));
+    pipe.tracker.state.items = KEYS.map((key) => ({ title: upgradeOf(key), size: (key.startsWith('movie') ? 100 * 120 : 60 * 45) * MIB, description: description() }));
     await worker.pause();
-    worker.enqueue({ type: 'library.search', payload: { planId: 'plan', keys: KEYS, offset: 0, kind: 'upgrades', quality: 'webdl-1080' } });
+    worker.enqueue({ type: 'library.search', payload: { planId: 'plan', keys: KEYS, offset: 0, kind: 'upgrades' } });
     await rig.ban();
     worker.resume();
     await until(() => OPEN_KEYS.every((key) => added().includes(hashOf(upgradeOf(key)))));

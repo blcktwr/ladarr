@@ -12,6 +12,7 @@ import { expectLineRules, expectNextSearch, linesOf, logged, matching, messagesO
 import { MIB, startPipeline, until, type FakeItem } from '../helpers/test-pipeline.ts';
 import { move } from '../helpers/test-queue.ts';
 import { FakeRadarr } from '../helpers/test-seerr.ts';
+import { description, probeData } from '../helpers/test-upgrade.ts';
 import type { Title } from '../../src/types.ts';
 
 // A test waits for several steps. Each wait for a line ends first, and shows the lines that the item has.
@@ -25,7 +26,7 @@ const servers: { close: () => void }[] = [];
 
 beforeEach(async () => {
   logs = startLogs();
-  pipe = await startPipeline({ handlers: ({ queue, finder }) => ({ 'queue.initial': queueInitialHandler({ queue, finder }) }) });
+  pipe = await startPipeline({ fileProbe: async () => ({ data: probeData() }), handlers: ({ queue, finder }) => ({ 'queue.initial': queueInitialHandler({ queue, finder }) }) });
   api = await pipe.api();
 });
 afterEach(async () => {
@@ -131,8 +132,9 @@ describe('the trigger of a search', () => {
 
   it('names an upgrade that the user asked for', async () => {
     movieFile(film());
-    pipe.tracker.state.items = [movieItem()];
-    await pipe.finder.upgradeTitle('movie:2', AbortSignal.timeout(5_000), 'bluray-1080');
+    pipe.db.data.settings.autoUpgrade.quality = true;
+    pipe.tracker.state.items = [{ ...movieItem(), description: description() }];
+    await pipe.finder.upgradeTitle('movie:2', AbortSignal.timeout(5_000));
     await expectTrigger('movie:2', 'the user asked for an upgrade');
   });
 

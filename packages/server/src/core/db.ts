@@ -41,6 +41,7 @@ export const emptyData = (): Data => ({
     audio: null,
     naming: { ...DEFAULT_NAMING },
     cache: { images: true, data: true },
+    autoUpgrade: { quality: false, audio: false, repack: false, hdr: false, channels: false, pack: false },
     bannedLanguages: [],
     languageCountries: [],
   },
@@ -65,6 +66,7 @@ export const emptyData = (): Data => ({
   imports: {},
   releaseCoverage: {},
   sentTorrents: {},
+  replacedTorrents: {},
   torrents: {},
   calendarFeedToken: null,
   webhooks: [],
@@ -108,7 +110,7 @@ export function rememberTorrent(data: Data, entry: QueueEntry, state: QueueState
 // A file from an older version can lack a collection that a newer version added.
 export function withDefaults(data: Data): Data {
   const empty = emptyData();
-  const loaded = { ...empty.settings, ...data.settings } as Settings & { maxAliases?: number; aliasLanguages?: string[] | null; upgrades?: { enabled: boolean; stopAt: string }; defaultPreset?: string; recentDays?: number; recoveryDays?: number; region?: string; keepQueueLogs?: boolean; bannedCountries?: string[] };
+  const loaded = { ...empty.settings, ...data.settings, autoUpgrade: { ...empty.settings.autoUpgrade, ...data.settings?.autoUpgrade } } as Settings & { maxAliases?: number; aliasLanguages?: string[] | null; upgrades?: { enabled: boolean; stopAt: string }; defaultPreset?: string; recentDays?: number; recoveryDays?: number; region?: string; keepQueueLogs?: boolean; bannedCountries?: string[] };
   delete loaded.keepQueueLogs;
   // The ban is by original language now.
   delete loaded.bannedCountries;

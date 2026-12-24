@@ -1,6 +1,6 @@
 import type { Language, MediaType, Override, WebhookEventType, ClientState, TorrentStatus, TrackerStatus, WANT_KIND, IndexerApp, Policy, RootProblem, AddMode, ImportNote, BackupKind } from '@ladarr/shared/enums';
 import type { Phase, QueueState } from '@ladarr/shared/queue';
-import type { CacheKind, SizeLimits, QueueClientDetail, IndexerHealth, QualityProfile, UpgradeQuality, ImportCheck, PlanPreview, SearchResult, SeasonSummary, MigrationRow, Numbering } from '@ladarr/shared/types';
+import type { AutoUpgrade, CacheKind, SizeLimits, QueueClientDetail, IndexerHealth, QualityProfile, ImportCheck, PlanPreview, SearchResult, SeasonSummary, MigrationRow, Numbering } from '@ladarr/shared/types';
 export type { Numbering, SeasonSummary } from '@ladarr/shared/types';
 import type { Low } from 'lowdb';
 import type { copyFile as fsCopyFile, link as fsLink, rename as fsRename } from 'node:fs/promises';
@@ -37,6 +37,7 @@ export type Settings = {
   naming: NamingTemplates;
   // The caches that the server reads and writes.
   cache: Record<CacheKind, boolean>;
+  autoUpgrade: AutoUpgrade;
   // The ISO 639-1 codes of the original languages whose movies and series are hidden.
   bannedLanguages: string[];
   // The countries that group the banned languages in Settings. The filters read only bannedLanguages.
@@ -149,6 +150,9 @@ export type Data = {
   // The torrents that ladarr sent to a client, keyed by info hash. A torrent in this record belongs to the app, also
   // when its target searches again or the target that sent it is gone. A torrent that the user added is not here.
   sentTorrents: Record<string, number>;
+  // The torrents that gave a library file which another torrent replaced, keyed by info hash. The watch removes one
+  // when the tracker deletes it and nothing uses it.
+  replacedTorrents: Record<string, { clientId: string; titleKey: string }>;
   // The file of each torrent that waits for a slot of the client, keyed by info hash and kept as base64. One copy serves
   // every target of the pack. The entry goes when the client has the torrent.
   torrents: Record<string, string>;
@@ -306,9 +310,9 @@ export type IndexDeps = {
 export type LibrarySearchDeps = { finder: Finder; enqueue: (input: EnqueueInput) => Job };
 export type LibraryVerifyDeps = { queue: Queue; clients: Clients; finder: Finder; events: Events; enqueue: (input: EnqueueInput) => Job };
 export type QueueRetryDeps = { queue: Queue; finder: Finder; clients: Clients; enqueue: (input: EnqueueInput) => Job; events: Events };
-// A plan of the kind `upgrades` comes from the Upgrade button of a title page. It searches the files below a quality
-// for a release of exactly that quality. Other plans look for the missing files.
-export type BulkSearchPayload = { planId: string; keys: string[]; offset: number; kind?: 'search' | 'upgrades'; quality?: string };
+// A plan of the kind `upgrades` comes from the Upgrade item of a title page. It replaces files by the rules of the
+// automatic upgrade. Other plans look for the missing files.
+export type BulkSearchPayload = { planId: string; keys: string[]; offset: number; kind?: 'search' | 'upgrades' };
 // `limit` cuts the list of events. The JSON answer has a limit. The feed has none, because a cut feed looks complete.
 export type CalendarQuery = { from: string; to: string; type?: MediaType; monitored: boolean; limit?: number };
 export type CatalogEpisode = {
@@ -662,14 +666,13 @@ export type QueueEntry = {
 export type StateHook = (entry: QueueEntry, before: QueueState) => void;
 export type Queue = ReturnType<typeof createQueue>;
 // What a search looks for. A season want accepts a pack only.
-// `upgradeQuality` is the quality of a manual upgrade. The want then accepts a release of exactly that quality.
 // `replace` is for a target whose file came from a torrent that the tracker deleted. The want then accepts any release that the profile accepts, and the import replaces the file.
 // `numbering` is the numbering snapshot of the search, so a later edit of the title does not change the decision.
 // `releaseSeason` is the season of the release that a season want asks for. It differs from the catalog season when
 // the release counts the seasons in another way.
 export type Want =
-  | { kind: typeof WANT_KIND.movie; title: Title; upgradeQuality?: string; replace?: true }
-  | { kind: typeof WANT_KIND.episode; title: Title; season: number; number: number; upgradeQuality?: string; replace?: true; numbering?: Numbering }
+  | { kind: typeof WANT_KIND.movie; title: Title; replace?: true }
+  | { kind: typeof WANT_KIND.episode; title: Title; season: number; number: number; replace?: true; numbering?: Numbering }
   | { kind: typeof WANT_KIND.season; title: Title; season: number; releaseSeason?: number; numbering?: Numbering };
 export type DecideContext = {
   settings: Settings;
@@ -703,8 +706,6 @@ export type Decision = {
   // The distance from the preferred size. Null when the quality has no preferred size.
   distance: number | null;
   hash: string | null;
-  // The quality that a manual upgrade asks for, so its reason can name it.
-  upgradeQuality: string | null;
   // The quality that the release has, or null when its name does not say.
   quality: string | null;
   // The size limits of that quality in the profile. Null when the profile does not take the quality.
@@ -736,6 +737,8 @@ export type FinderDeps = {
   // The download client, so a torrent that already holds the files of a folder stays with the target.
   clients?: Clients;
   now?: () => number;
+  // Reads a file of the library before an upgrade replaces it.
+  probe?: typeof ffprobeRaw;
 };
 export type Finder = ReturnType<typeof createFinder>;
 export type GrabberDeps = {
@@ -856,7 +859,11 @@ export type RawRelease = {
   seeders: number | null;
   peers: number | null;
   categories: number[];
+  // What the MediaInfo text of the description says. Only some indexers send it.
+  media?: Media;
 };
+// The audio languages, the most audio channels, and the HDR of a release or of a file.
+export type Media = { audio: string[]; channels: number; hdr: boolean };
 export type TorznabErrorCode = 'rejected' | 'unavailable' | 'invalid_response';
 export type SearchQuery = {
   kind: 'search' | 'tv' | 'movie';
@@ -872,11 +879,6 @@ export type SearchQuery = {
 };
 export type TorznabOptions = { fetch?: typeof fetch; timeoutMs?: number };
 export type IndexerService = ReturnType<typeof createIndexerService>;
-// A file of a title that an upgrade can replace. The file holds one episode and its quality is known.
-export type UpgradeFile = { title: Title; season: number | null; number: number | null; file: MediaFile; source: ReleaseSource; resolution: number };
-// The qualities that the chain defines, the best first. A quality that more than one profile defines keeps the rank of
-// the first one.
-export type ChainQuality = UpgradeQuality & { rank: number; resolution: number | null };
 export type Listed = { path: string; sizeBytes: number };
 // One file of an import. The steps of a file go in this order, and each step is saved before the next one starts:
 // planned -> staged (a hard link or a copy next to the destination) -> published (the final name)
@@ -1048,7 +1050,8 @@ export type Stream = {
   channels?: number;
   disposition?: { attached_pic?: number };
   side_data_list?: SideData[];
-  tags?: { language?: string };
+  color_transfer?: string;
+  tags?: { language?: string; title?: string };
 };
 export type ProbeRaw = { format?: { duration?: string; format_name?: string; bit_rate?: string; tags?: Record<string, string> }; streams?: Stream[] };
 export type Refusal = { error: string; problems?: RootProblem[] };
@@ -1294,10 +1297,9 @@ export type PatchDeps = { events: Events; enqueue: (input: EnqueueInput) => Job;
 export type RefreshDeps = { tmdb?: Tmdb; enqueue: (input: EnqueueInput) => Job };
 export type RescanDeps = { enqueue: (input: EnqueueInput) => Job };
 export type LibraryDeps = { tmdb?: Tmdb; events: Events; enqueue: (input: EnqueueInput) => Job };
-// A plan of the kind `upgrades` comes from the Upgrade button of a title page. It searches the files below a quality
-// for a release of exactly that quality. Other plans look for the missing files.
+// A plan of the kind `upgrades` comes from the Upgrade item of a title page.
 export type Kind = 'search' | 'upgrades';
-export type SearchPlan = { keys: string[]; counts: Record<string, number>; kind: Kind; quality: string; jobId: string | null };
+export type SearchPlan = { keys: string[]; counts: Record<string, number>; kind: Kind; jobId: string | null };
 export type ApplyDeps = { persist?: () => void; events?: Events; queue?: Queue; enqueue?: (input: EnqueueInput) => Job };
 export type ProposalDeps = { probe?: typeof probeFile };
 export type ProposalRow = ContentProposal & { fileId: string };

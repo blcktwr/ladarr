@@ -2,6 +2,7 @@ import { backoffMs, JobError } from '../../core/jobs.ts';
 import { db } from '../../core/db.ts';
 import { outboundFetch } from '../../core/http.ts';
 import { indexerName } from './indexers.ts';
+import { parseMediaInfo } from './media.ts';
 import { MAX_TORRENT_BYTES } from './torrent.ts';
 import { log } from '../../core/log.ts';
 import type { Caps, Indexer, Limiter, RawRelease, SearchQuery, TorznabErrorCode, TorznabOptions } from '../../types.ts';
@@ -66,6 +67,7 @@ export function parseFeed(xml: string, indexerId: number): RawRelease[] {
     const published = tagText(body!, 'pubDate');
     const seeders = toNumber(attrs.seeders?.[0]);
     const peers = toNumber(attrs.peers?.[0]);
+    const media = parseMediaInfo(tagText(body!, 'description') ?? '');
     items.push({
       indexerId,
       guid: tagText(body!, 'guid') ?? link ?? title,
@@ -78,6 +80,7 @@ export function parseFeed(xml: string, indexerId: number): RawRelease[] {
       seeders,
       peers,
       categories: (attrs.category ?? []).map(Number).filter(Number.isInteger),
+      ...(media && { media }),
     });
   }
   return items;

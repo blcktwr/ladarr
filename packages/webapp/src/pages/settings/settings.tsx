@@ -14,6 +14,7 @@ import { DownloadClients } from './connections-settings.tsx';
 import { Indexers } from './indexer-settings.tsx';
 import { FolderSettings, GeneralSettings } from './library-settings.tsx';
 import { Qualities } from './quality-settings.tsx';
+import { UpgradeSettings } from './upgrade-settings.tsx';
 import { Backups, CacheSettings, SystemVersion } from './system-settings.tsx';
 import { BannedSettings } from './banned-settings.tsx';
 import { PushSettings } from './push-settings.tsx';
@@ -224,6 +225,9 @@ const categories = [
           <Qualities />
         </Pane>
         <Pane>
+          <UpgradeSettings />
+        </Pane>
+        <Pane>
           <FolderSettings />
         </Pane>
         <Pane>
@@ -301,7 +305,7 @@ export function Settings() {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   // The hash names the section, so a link can open a section of the settings.
-  const section = { '#quality': '#media', '#logs': '#telemetry', '#requests': '#telemetry' }[hash] ?? hash;
+  const section = { '#quality': '#media', '#upgrades': '#media', '#logs': '#telemetry', '#requests': '#telemetry' }[hash] ?? hash;
   const category = categories.find((item) => `#${item.value}` === section)?.value ?? 'general';
   const active = categories.find((item) => item.value === category)!;
   const setCategory = (value: string) => void navigate(`/settings#${value}`, { replace: true });

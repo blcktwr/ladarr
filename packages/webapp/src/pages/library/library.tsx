@@ -1,12 +1,12 @@
 import type { LibraryType } from '@ladarr/shared/enums';
-import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, PersonCredits, PlanRequest, RatingsResponse, RottenTomatoesRatings, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, SettingsResponse, TitleDetail, TitlePreview, TitleSummary, TorrentUploadPreview, UpgradeQuality } from '@ladarr/shared/types';
+import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, PersonCredits, PlanRequest, RatingsResponse, RottenTomatoesRatings, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, SettingsResponse, TitleDetail, TitlePreview, TitleSummary, TorrentUploadPreview } from '@ladarr/shared/types';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowLeft, Ban, BellOff, BellRing, ChevronDown, ChevronUp, Download, Magnet, Plus, Trash2 } from 'lucide-react';
 import { Link as RouterLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { api, ApiError, upload } from '../../lib/api.ts';
 import { ResultItem } from '../search/result-item.tsx';
-import { Actions, ActionMenu, Backdrop, Badge, Button, Checkbox, DropFileField, Dropdown, EmptyState, Gallery, Modal, MultiSelect, Pane, Score, Section, Spinner, SubMenu, Table, Text, Textarea, Thumbnail, Tree, type ThumbnailState } from 'nebula';
+import { Actions, ActionMenu, alert, Backdrop, Badge, Button, Checkbox, DropFileField, Dropdown, EmptyState, Gallery, Modal, MultiSelect, Pane, Score, Section, Spinner, SubMenu, Table, Text, Textarea, Thumbnail, Tree, type ThumbnailState } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { Link, LoadFailed, LoadingGallery, pageWidth, pageWidthContent } from '../../components/index.ts';
 import { ModalActions } from '../../components/modal-actions.tsx';
@@ -177,71 +177,6 @@ async function search(body: Target) {
   return started.length;
 }
 
-// The dialog offers the qualities that the profile chain defines above a file.
-// The user picks one, and ladarr searches the files below it for a release of exactly that quality.
-function UpgradeDialog({ titleKey, qualities, error, open, onClose }: { titleKey: string; qualities?: UpgradeQuality[]; error?: unknown; open: boolean; onClose: () => void }) {
-  const [choice, setChoice] = useState('');
-  const [message, setMessage] = useState('');
-  const [pending, setPending] = useState(false);
-  const queueNotice = useQueueNotice();
-  const id = useId();
-  const options = qualities ?? [];
-  const selected = options.some((option) => option.id === choice) ? choice : (options[0]?.id ?? '');
-
-  useEffect(() => {
-    if (open) setMessage('');
-  }, [open]);
-
-  async function start() {
-    if (!selected) return;
-    setMessage('');
-    setPending(true);
-    try {
-      const plan = await api<SearchPlan>('/library/search/preview', { method: 'POST', body: { kind: 'upgrades', keys: [titleKey], quality: selected } });
-      if (!plan.planId) throw new ApiError(409, 'nothing_to_search');
-      await api('/library/search', { method: 'POST', body: { planId: plan.planId } });
-      queueNotice(plan.targets);
-      onClose();
-    } catch (err) {
-      setMessage(describeError(err));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <Modal
-      open={open}
-      onOpenChange={(next) => !next && onClose()}
-      title={t('Search for upgrades')}
-    >
-      {message && <Alert tone="danger">{message}</Alert>}
-      {error != null && !qualities && <Alert tone="danger">{describeError(error)}</Alert>}
-      {options.length > 0 && (
-        <>
-          <label htmlFor={id}>{t('Quality')}</label>
-          <Dropdown id={id} value={selected} options={options.map((option) => ({ value: option.id, label: option.label }))} onValueChange={(value) => setChoice(value ?? '')} />
-        </>
-      )}
-      <ModalActions>
-        {options.length > 0 ? (
-          <>
-            <Button variant="ghost" autoFocus onClick={onClose}>
-              {t('Cancel')}
-            </Button>
-            <Button pending={pending} onClick={() => void start()}>
-              {t('Search')}
-            </Button>
-          </>
-        ) : (
-          <Button autoFocus onClick={onClose}>
-            {t('Close')}
-          </Button>
-        )}
-      </ModalActions>
-    </Modal>
-  );
-}
 
 type EpisodeItem = EpisodeSummary & { hasFile?: boolean; queue?: string | null; monitored?: boolean };
 
@@ -702,7 +637,6 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
   const [plan, setPlan] = useState<{ request: PlanRequest; subject: string | null } | null>(null);
   const [info, setInfo] = useState<DownloadedQuality | null>(null);
   const [adding, setAdding] = useState<{ season: number | null } | null>(null);
-  const [upgrading, setUpgrading] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [torrent, setTorrent] = useState<TorrentSelection | null>(null);
   const previewQueue = useRef(Promise.resolve());
@@ -711,6 +645,24 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
   // The title that the user added stays on the page while the job brings its facts. Its own control shows the wait.
   const [pendingAdd, setPendingAdd] = useState<{ kind: 'series'; season: number | null } | { kind: 'movie' } | null>(null);
   const queueNotice = useQueueNotice();
+  const navigate = useNavigate();
+
+  // The upgrade takes the gains that the settings have on. With none, the warning leads to them.
+  async function upgrade() {
+    setMessage('');
+    try {
+      const plan = await api<SearchPlan>('/library/search/preview', { method: 'POST', body: { kind: 'upgrades', keys: [titleKey] } });
+      if (!plan.planId) throw new ApiError(409, 'nothing_to_search');
+      await api('/library/search', { method: 'POST', body: { planId: plan.planId } });
+      queueNotice(plan.targets);
+    } catch (err) {
+      if (!(err instanceof ApiError && err.message === 'upgrades_not_set_up')) return setMessage(describeError(err));
+      const id = 'upgrades-not-set-up';
+      alert.warn(t('Upgrades are not set up.'), undefined, {
+        id, timeout: 0, action: { label: t('Open settings'), onClick: () => { alert.close(id); void navigate('/settings#upgrades'); } },
+      });
+    }
+  }
 
   async function run(action: () => Promise<number>) {
     setMessage('');
@@ -839,9 +791,6 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
   const oneSeason = !title && seasonList.length === 1 ? seasonList[0]!.seasonNumber : null;
   // Search looks for what is missing, and Upgrade replaces a file that the library has. A series that lacks some episodes can need both.
   const hasFile = title ? (series ? (title.counts?.available ?? 0) > 0 : title.availability === 'available') : false;
-  // The menu item is disabled when the query finds no higher quality.
-  const upgrades = useQuery<{ qualities: UpgradeQuality[] }>({ queryKey: [`/library/${title?.key}/upgrades`], enabled: hasFile });
-  useLive('library.changed', () => void upgrades.refetch());
   // A title that was searched has a target in the queue, so it has no Search of its own.
   const searched = title !== undefined && title.queueStatus !== null && title.queueStatus !== 'available';
   // The facts of a title that was just added arrive after the add. The page keeps its content, and the control that
@@ -891,13 +840,12 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
         }
         controls={
           <ActionMenu label={t('More actions')} items={[
-            ...(hasFile ? [{ label: t('Upgrade'), disabled: upgrades.data?.qualities.length === 0, onClick: () => setUpgrading(true) }] : []),
+            { label: t('Upgrade'), disabled: !hasFile, onClick: () => void upgrade() },
             { label: t('Upload torrent'), onClick: () => { setMessage(''); selectTorrent(titleKey, 'default'); } },
             { label: t('Attach download'), onClick: () => setAttaching(true) },
           ]} />
         }
       />
-      {hasFile && <UpgradeDialog titleKey={titleKey} qualities={upgrades.data?.qualities} error={upgrades.error} open={upgrading} onClose={() => setUpgrading(false)} />}
       {message && <Alert tone="danger">{message}</Alert>}
       {torrent && titleKey === torrent.titleKey && (
         <TorrentDialog

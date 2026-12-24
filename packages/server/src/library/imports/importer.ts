@@ -15,7 +15,7 @@ import { parseRelease } from '../grab/release.ts';
 import { probeFile } from '../probe.ts';
 import { acceptedPath, matchPath } from '../downloads/file-evidence.ts';
 import { ClientError } from '../downloads/qbittorrent.ts';
-import { entryId, isActive, ownsUpload, phaseOfEntry } from '../downloads/queue.ts';
+import { autoUpgrading, entryId, isActive, ownsUpload, phaseOfEntry } from '../downloads/queue.ts';
 import * as lines from '../downloads/steps.ts';
 import { checkRoot, sameIdentity } from '../roots.ts';
 import { pendingFile } from './reconcile.ts';
@@ -623,7 +623,9 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
         await unlink(join(rootReal!, dest));
         candidate.removed = true;
       }
-      candidate.replaces = null;
+      // An automatic upgrade replaces the file of its target, also when the new name differs.
+      const upgraded = candidate.entries.some(autoUpgrading) ? currentIds.flatMap((id) => (id ? db.data.files[id] ?? [] : []))[0] : undefined;
+      candidate.replaces = upgraded?.path ?? null;
     });
     if (!free) return;
 
@@ -795,6 +797,11 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
     const external = source?.release?.uploadPath ? !ownsUpload(source) : source?.release?.external === true;
     const download = !journal.sourceBase && journal.clientId ? { clientId: journal.clientId, hash: journal.hash, name: journal.torrentName ?? source?.release?.title, file: step.association?.originalName, external } : null;
     const inPlace = journal.sourceBase && step.source === step.dest && existing?.association && sameIdentity(existing.association.identity, info);
+    // The watch removes the torrent of a replaced file later, when the tracker deletes it.
+    const replaced = (before: MediaFile['download']) => {
+      if (before && download && before.hash !== download.hash) db.data.replacedTorrents[before.hash] = { clientId: before.clientId, titleKey: title.key };
+    };
+    if (existing && !inPlace) replaced(existing.download);
     Object.assign(file, { sizeBytes: info.size, mtimeMs: info.mtimeMs, episodes: step.episodes, missing: false, source: inPlace ? existing!.source ?? null : parsed?.source ?? null, resolution: inPlace ? existing!.resolution ?? null : parsed?.resolution ?? null, download: inPlace ? existing!.download ?? null : download });
     file.association = step.association ? { ...step.association, originalName: file.download?.file ?? step.association.originalName, identity: { sizeBytes: info.size, mtimeMs: info.mtimeMs, dev: info.dev, ino: info.ino } } : undefined;
     db.data.files[file.id] = file;
@@ -821,7 +828,9 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
     if (step.replaces && step.replaces !== step.dest) {
       for (const id of previous) {
         const stillUsed = title.fileId === id || title.episodes.some((e) => e.fileId === id);
-        if (!stillUsed) delete db.data.files[id];
+        if (stillUsed || !db.data.files[id]) continue;
+        replaced(db.data.files[id].download);
+        delete db.data.files[id];
       }
     }
     title.folder ??= step.dest.split('/')[0]!;

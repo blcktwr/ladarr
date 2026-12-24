@@ -328,14 +328,15 @@ export type FolderListing = { path: string; parent: string | null; folders: stri
 export type PresetRow = { id: string; label: string };
 
 export type QualityRow = { id: string; label: string; source: string; resolution: number | null };
-// A quality of the chain of a title that an upgrade can reach.
-export type UpgradeQuality = { id: string; label: string };
 // The qualities of a profile, the best group first. The qualities of one group have the same rank.
 export type ProfileData = QualityProfile;
 
 export type CacheKind = 'images' | 'data';
 // The bytes that each cache takes on disk.
 export type CacheSizes = Record<CacheKind, number>;
+
+// The gains for which the RSS sync replaces a file of the library. `pack`: a season pack replaces single episodes.
+export type AutoUpgrade = Record<'quality' | 'audio' | 'repack' | 'hdr' | 'channels' | 'pack', boolean>;
 
 export type SettingsData = {
   setupCompleted: boolean;
@@ -346,6 +347,7 @@ export type SettingsData = {
   audio: { language: string; strict: boolean } | null;
   naming: { movie: string; episode: string };
   cache: Record<CacheKind, boolean>;
+  autoUpgrade: AutoUpgrade;
   bannedLanguages: string[];
   languageCountries: string[];
 };

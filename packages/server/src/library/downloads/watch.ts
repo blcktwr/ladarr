@@ -4,7 +4,7 @@ import { withOutboundRequests } from '../../core/outbound.ts';
 import { isBanned } from '../../helpers/banned.ts';
 import { removeTorrent } from '../tools/remove.ts';
 import { isActive, queueSeason } from './queue.ts';
-import type { ClientHandle, Clients, Finder, MediaFile, Queue, Title } from '../../types.ts';
+import type { ClientHandle, Clients, Finder, MediaFile, Queue, QueueEntry, Title } from '../../types.ts';
 
 // What a tracker says when it deleted a torrent. Add a text only when a real tracker sends it.
 const DELETED = ['torrent has been deleted'];
@@ -78,6 +78,46 @@ export function createWatch({ queue, finder, clients, now = Date.now }: WatchDep
     finder.enqueueSearch({ titleKey: entry.titleKey, season: queueSeason(entry), entryIds: [entry.id], fresh: true, replace: true });
   }
 
+  // True when a library file, or a download of another target, still uses the torrent.
+  const used = (clientId: string, hash: string, except?: QueueEntry) =>
+    Object.values(db.data.files).some((file) => file.download?.clientId === clientId && file.download.hash === hash) ||
+    Object.values(db.data.queue).some((other) => other !== except && isActive(other) && other.clientId === clientId && other.transferHash === hash);
+
+  async function drop(handle: ClientHandle, ref: { clientId: string; hash: string }, title: Title | undefined) {
+    try {
+      await removeTorrent(handle, ref, title, handle.config.deleteFiles);
+      return true;
+    } catch (error) {
+      log.warn('could not remove deleted torrent', { clientId: ref.clientId, hash: ref.hash, error: String(error) });
+      return false;
+    }
+  }
+
+  // A torrent with the flag and another text is read again after the time of the client. The text can change while the
+  // flag stays. Null: the trackers were not read.
+  async function trackersOf(handle: ClientHandle, hash: string, turned: Set<string>) {
+    const key = keyOf(handle.id, hash);
+    const last = readAt.get(key);
+    if (!turned.has(hash) && last !== undefined && now() - last < handle.config.rereadMinutes * 60_000) return null;
+    try {
+      const trackers = await handle.api.trackers(hash);
+      readAt.set(key, now());
+      return trackers;
+    } catch {
+      return null;
+    }
+  }
+
+  // Removes each deleted torrent whose library files have another torrent now. It asks for no search.
+  async function removeReplaced(handle: ClientHandle, flagged: string[], turned: Set<string>) {
+    for (const hash of flagged) {
+      const old = db.data.replacedTorrents[hash];
+      // A target that asked for a search removes its old torrent itself.
+      if (old?.clientId !== handle.id || used(handle.id, hash) || Object.values(db.data.queue).some((entry) => entry.deleted?.hash === hash)) continue;
+      if (isDeleted(await trackersOf(handle, hash, turned))) await drop(handle, { clientId: handle.id, hash }, db.data.titles[old.titleKey]);
+    }
+  }
+
   // Reads the changes of one client, and asks for a search for each torrent that the tracker deleted. False when the client does not answer.
   async function read(handle: ClientHandle) {
     let answer: Answer;
@@ -96,6 +136,7 @@ export function createWatch({ queue, finder, clients, now = Date.now }: WatchDep
       }
     }
     if (!flagged.length) return true;
+    await removeReplaced(handle, flagged, turned);
     const byHash = new Map<string, MediaFile[]>();
     for (const file of Object.values(db.data.files)) {
       if (file.download?.clientId !== handle.id) continue;
@@ -103,20 +144,9 @@ export function createWatch({ queue, finder, clients, now = Date.now }: WatchDep
     }
     const deleted: { hash: string; found: NonNullable<ReturnType<typeof candidate>> }[] = [];
     for (const hash of flagged) {
-      const key = keyOf(handle.id, hash);
-      const last = readAt.get(key);
-      // A torrent with the flag and another text is read again after the time of the client. The text can change while the flag stays.
-      if (!turned.has(hash) && last !== undefined && now() - last < handle.config.rereadMinutes * 60_000) continue;
-      const found = candidate(handle, hash, states.get(handle.id)!.torrents.get(hash)!, byHash.get(hash) ?? []);
-      if (!found) continue;
-      let trackers: Awaited<ReturnType<ClientHandle['api']['trackers']>>;
-      try {
-        trackers = await handle.api.trackers(hash);
-      } catch {
-        continue;
-      }
-      readAt.set(key, now());
-      if (isDeleted(trackers)) deleted.push({ hash, found });
+      const fields = states.get(handle.id)!.torrents.get(hash);
+      const found = fields && candidate(handle, hash, fields, byHash.get(hash) ?? []);
+      if (found && isDeleted(await trackersOf(handle, hash, turned))) deleted.push({ hash, found });
     }
     // The requests go together, after the last read of the trackers. A search that starts at the first request then has all the targets of its season.
     for (const { hash, found } of deleted) request(handle, hash, found);
@@ -128,18 +158,8 @@ export function createWatch({ queue, finder, clients, now = Date.now }: WatchDep
     for (const entry of Object.values(db.data.queue)) {
       const deleted = entry.deleted;
       if (!deleted || deleted.clientId !== handle.id || entry.state.kind !== 'available') continue;
-      const used =
-        entry.transferHash === deleted.hash ||
-        Object.values(db.data.files).some((file) => file.download?.clientId === deleted.clientId && file.download.hash === deleted.hash) ||
-        Object.values(db.data.queue).some((other) => other !== entry && isActive(other) && other.clientId === deleted.clientId && other.transferHash === deleted.hash);
-      if (!used) {
-        try {
-          await removeTorrent(handle, deleted, db.data.titles[entry.titleKey], handle.config.deleteFiles);
-        } catch (error) {
-          log.warn('could not remove deleted torrent', { clientId: deleted.clientId, hash: deleted.hash, error: String(error) });
-          continue;
-        }
-      } else kept.add(keyOf(deleted.clientId, deleted.hash));
+      if (entry.transferHash === deleted.hash || used(deleted.clientId, deleted.hash, entry)) kept.add(keyOf(deleted.clientId, deleted.hash));
+      else if (!(await drop(handle, deleted, db.data.titles[entry.titleKey]))) continue;
       if (entry.deleted === deleted) {
         delete entry.deleted;
         queue.touch(entry);

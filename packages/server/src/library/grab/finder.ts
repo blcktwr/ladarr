@@ -9,11 +9,14 @@ import { explainProfile } from './quality.ts';
 import { enqueue as enqueueJob, JobError, prioritize } from '../../core/jobs.ts';
 import { isMonitored, movieEligibleAt } from '../library.ts';
 import * as steps from '../downloads/steps.ts';
-import { entryId, forgetSource, forgetUnusedSource, goesToClient, hasSentRelease, isActive, newTurn, phaseOfEntry, queueSeason, turnSeason } from '../downloads/queue.ts';
+import { AUTO_UPGRADE, autoUpgrading, USER_UPGRADE, entryId, forgetSource, forgetUnusedSource, goesToClient, hasSentRelease, isActive, newTurn, phaseOfEntry, queueSeason, turnSeason } from '../downloads/queue.ts';
 import { createClients } from '../downloads/client-api.ts';
 import { importLocal } from '../imports/local.ts';
 import { normalizeTitle, parseRelease } from './release.ts';
-import { manualUpgradeTargets } from './upgrades.ts';
+import { autoUpgrades, upgradeTargets, type UpgradeOffer } from './upgrades.ts';
+import { mediaOfProbe, type Media } from './media.ts';
+import { ffprobeRaw } from '../probe.ts';
+import { join } from 'node:path';
 import { fileOf as matchedFile, matchCompletePack, matchEpisode, matchMovie, matchPartialPack, needsManualMapping, readCoverage, readPackCoverage, validMatches } from './match.ts';
 import { readSource, type Evidence } from './source.ts';
 import { detach } from './detach.ts';
@@ -23,7 +26,7 @@ import type { OutsideTitleLock } from '../../core/title-lock.ts';
 import { catalogPoint, catalogSeasons, normalizeNumbering, releasePoint, releaseSeasons } from '@ladarr/shared/numbering';
 import { needsOtherSeasons, type WorkPhase } from '@ladarr/shared/queue';
 import { DEFAULT_RELEASE_DAY_MINUTES } from '@ladarr/shared/indexers';
-import type { DecideContext, Decision, Episode, FinderDeps, Indexer, Job, Line, Numbering, QueueEntry, QueueTorrent, QueueTurn, RawRelease, RejectedRelease, ReleaseRef, Scope, SearchPayload, SearchQuery, SearchState, Title, TitleName, Want } from '../../types.ts';
+import type { DecideContext, Decision, Episode, FinderDeps, Indexer, Job, Line, MediaFile, Numbering, QueueEntry, QueueTorrent, QueueTurn, RawRelease, RejectedRelease, ReleaseRef, Scope, SearchPayload, SearchQuery, SearchState, Title, TitleName, Want } from '../../types.ts';
 import type { IndexerApp } from '@ladarr/shared/enums';
 
 class StaleAcquisition extends Error {}
@@ -78,8 +81,9 @@ type Acquisition = SearchPayload & {
   remapped?: boolean;
   supplied?: RawRelease[];
   forced?: boolean;
-  upgrade?: string;
   replace?: true;
+  // An automatic upgrade chose the releases to replace files. Only they are looked at, and only for their targets.
+  auto?: true;
   work?: {
     id: string;
     revision: number;
@@ -102,7 +106,7 @@ const rawOf = (release: ReleaseRef): RawRelease => ({
   infoHash: release.infoHash, sizeBytes: release.sizeBytes, seeders: release.seeders, peers: null, publishedAt: null, categories: [],
 });
 
-export function createFinder({ queue, indexers, enqueue, clients = createClients(), now = Date.now }: FinderDeps) {
+export function createFinder({ queue, indexers, enqueue, clients = createClients(), now = Date.now, probe = ffprobeRaw }: FinderDeps) {
   const cache = new Map<string, { at: number; releases: RawRelease[]; round?: string }>();
   // Equal queries that run at the same time share one request.
   const inflight = new Map<string, { requestId: string; releases: Promise<RawRelease[]> }>();
@@ -171,7 +175,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         queue.transitionItem(item, { kind: 'queued' });
       }
     }
-    const modeOf = (other: Acquisition) => `${Boolean(other.otherSeasons)}|${Boolean(other.manual)}|${Boolean(other.forced)}|${other.upgrade ?? ''}|${Boolean(other.replace)}`;
+    const modeOf = (other: Acquisition) => `${Boolean(other.otherSeasons)}|${Boolean(other.manual)}|${Boolean(other.forced)}|${Boolean(other.replace)}|${Boolean(other.auto)}`;
     const mode = modeOf(payload);
     // A manual target leaves the waiting automatic search of its season. The manual job owns it now, so the two jobs
     // cannot move the same target at the same time.
@@ -593,7 +597,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     (!entry.release?.uploadPath || Boolean(entry.retryDownload)) && !released(entry) && !waitsToSend(entry);
   // The targets of an item that still need a search.
   const unsearched = (item: QueueTurn) => item.entryIds.map(queue.get).filter((entry): entry is QueueEntry =>
-    !!entry && eligibleEntry(entry) && !prepared(item, entry.id));
+    !!entry && eligibleEntry(entry) && !autoUpgrading(entry) && !prepared(item, entry.id));
   const hasReleases = (item: QueueTurn) => item.entryIds.some((id) => prepared(item, id));
   const busyTransfer = (item: QueueTurn) => (item.state.kind === 'importing' || item.state.kind === 'downloading') && !unsearched(item).length &&
     item.entryIds.some((id) => {
@@ -671,7 +675,8 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     const work = resumed ? payload.work! : (payload.work = { id: randomUUID(), revision, replies: {}, checked: {}, packs: {}, episodeRound: hasReleases(item) });
     const manualIds = payload.forced ? new Set(payload.entryIds) : null;
     const members = item.entryIds.map(queue.get).filter((entry): entry is QueueEntry =>
-      !!entry && eligibleEntry(entry) && (!manualIds || manualIds.has(entry.id)));
+      !!entry && eligibleEntry(entry) && (!manualIds || manualIds.has(entry.id)) &&
+      (payload.auto ? payload.entryIds.includes(entry.id) : !autoUpgrading(entry)));
     if (!members.length) return;
     // A ban stops the search before it asks an indexer. The files and the retried downloads that are there still reach the title.
     const alive = () => db.data.titles[title.key] === title && !title.paused && !isBanned(title.meta.originalLanguage) && queue.getItem(item.id) === item &&
@@ -713,7 +718,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     }
     if (!manualIds) queue.updateItem(item, { search: searchState });
     for (const entry of members) entry.search = searchState;
-    if (!resumed && !payload.upgrade && !payload.replace) {
+    if (!resumed && !payload.replace) {
       await importLocal({ queue, clients }, { titleKey: title.key, entryIds: members.map((entry) => entry.id) });
       if (!alive()) return;
       const localBlock = members.find((entry) => entry.state.kind === 'blocked');
@@ -815,7 +820,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       const result: { decision: Decision; want: Want }[] = [];
       for (const release of new Map(releases.map((release) => [releaseKey(release), release])).values()) {
         if (title.mediaType === 'movie') {
-          const want: Want = { kind: 'movie', title, ...(payload.upgrade ? { upgradeQuality: payload.upgrade } : {}), ...(payload.replace ? { replace: true } : {}) };
+          const want: Want = { kind: 'movie', title, ...(payload.replace ? { replace: true } : {}) };
           result.push({ decision: decide(release, want, ctx), want });
           continue;
         }
@@ -844,7 +849,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         }
         const options = group.map((entry) => {
           const want: Want = { kind: 'episode', title, season: entry.season!, number: entry.number!, numbering,
-            ...(payload.upgrade ? { upgradeQuality: payload.upgrade } : {}), ...(payload.replace ? { replace: true } : {}) };
+            ...(payload.replace ? { replace: true } : {}) };
           return { decision: decide(release, want, ctx), want };
         });
         const best = options.sort((a, b) => a.decision.rejections.length - b.decision.rejections.length)[0]!;
@@ -972,6 +977,8 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
             work.magnet?.key === key ? work.magnet.source : saved || undefined, waitForMagnet)).catch((error: unknown) => {
             requireCurrent();
             const problem = grabReasonOf(error);
+            // A failed read of an upgrade stops nothing, because the library has the file.
+            if (payload.auto) return { problem: problem.code };
             const stop = final || (error instanceof JobError && error.kind === 'invalid_input');
             if (stop) queue.transitionItem(item, { kind: 'blocked', at: 'fetching', problem });
             for (const { entry } of current) {
@@ -1127,7 +1134,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       await inspect(ranked.filter(({ decision }) => decision.kind === 'pack'), group, 'supplied');
       if (!holdingClient) await inspect(ranked.filter(({ decision }) => decision.kind !== 'pack'), group);
     }
-    if (!holdingClient && !payload.forced && (title.mediaType === 'movie' || ((targets().length > 1 || payload.replace) && !episodeRound) || payload.otherSeasons)) {
+    if (!holdingClient && !payload.forced && !payload.auto && (title.mediaType === 'movie' || ((targets().length > 1 || payload.replace) && !episodeRound) || payload.otherSeasons)) {
       if (title.mediaType === 'movie' && !payload.supplied && missing().length) {
         const group = targets();
         const result = await ask({ kind: 'movie' }, group);
@@ -1186,7 +1193,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       return missing().some((entry) => lacks.has(entry.id) && isOverdue(releaseDates.get(entry)!, searchState.at));
     };
     // A partial pack stops a search of other seasons at once. The user then decides what to search.
-    if (alive() && !incomplete && !holdingClient && !manualIds && title.mediaType !== 'movie' && !mapping() && !(payload.otherSeasons && refusedPack())) {
+    if (alive() && !incomplete && !holdingClient && !manualIds && !payload.auto && title.mediaType !== 'movie' && !mapping() && !(payload.otherSeasons && refusedPack())) {
       for (const entry of missing()) {
         if (!alive() || prepared(item, entry.id) || (!noIndexers && !dueFor.get(entry)!.length)) continue;
         const at = releaseTarget(numbering, entry);
@@ -1212,6 +1219,15 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
       for (const entry of missing()) say(entry, steps.wait.budget());
       enqueueSearch(payload, { runAt: nextAt, afterRun: true });
       return;
+    }
+    // An upgrade whose release cannot be downloaded keeps its file and asks for no other release. The webhook reads
+    // `replaceDestination` to know that nothing was imported.
+    if (payload.auto) for (const entry of missing()) {
+      forgetSource(entry);
+      Object.assign(entry, { release: null, transferHash: null, clientId: null });
+      queue.endAttempt(entry, 'failed', 'upgrade not downloaded');
+      queue.complete(entry, 'upgrade not downloaded');
+      entry.replaceDestination = undefined;
     }
     const left = missing();
     // After a change of the season map, the episodes that the user did not choose stay stopped. The season cannot end
@@ -1344,68 +1360,113 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
 
   // --- Upgrades ---------------------------------------------------------------------------
 
-  // True while the target is still a target of the same upgrade search. The settings, the monitoring, and the file can
-  // change while the indexers answer, so a caller asks again just before it takes a release.
-  const stillUpgrade = (title: Title, season: number | null, number: number | null, quality: string) =>
-    db.data.titles[title.key] === title && manualUpgradeTargets(title, quality).some((target) => target.season === season && target.number === number);
-
-  // A file is a target for an upgrade search when no entry of it is in the journey.
-  const upgradeFree = (target: { title: Title; season: number | null; number: number | null }) => {
-    const entry = queue.get(entryId(target.title.key, target.season, target.number));
-    return !entry || !isActive(entry);
-  };
-
-  // Looks for a release of the chosen quality for one file. It makes no queue entry until it finds a release to take.
-  async function upgradeTarget(target: ReturnType<typeof manualUpgradeTargets>[number], quality: string, signal: AbortSignal) {
-    const { title, season, number } = target;
-    // A ban can arrive while the search of an earlier file runs.
-    if (isBanned(title.meta.originalLanguage)) return;
-    const numbering = numberingOf(title);
-    const point = season === null ? null : releasePoint(numbering, { season, number: number! });
-    if (season !== null && !point) return;
-    const scope: Scope = season === null ? { kind: 'movie' } : { kind: 'episode', season: point!.season, number: point!.number };
-    const want: Want = season === null ? { kind: 'movie', title, upgradeQuality: quality } : { kind: 'episode', title, season, number: number!, upgradeQuality: quality, numbering };
-    for (const name of titleNames(title)) {
-      const found = await queryAll(title, scope, name, [], signal, { fresh: true });
-      if (!stillUpgrade(title, season, number, quality)) break;
-      const best = bestOf(found.releases.map((release) => decide(release, want, decideContext())));
-      if (best) {
-        const entry = queue.ensure(title.key, season, number);
-        if (queue.request(entry, 'upgrade search')) enqueueSearch({
-          titleKey: title.key, season: queueSeason(entry), entryIds: [entry.id], supplied: [best.release], upgrade: quality,
-        });
-      }
-      // A name that returns releases is the name of the search. The aliases after it do not run.
-      if (found.releases.length) break;
-    }
+  // A release that can replace a file of a title, when `want` takes it.
+  function addOffer(offers: Map<string, UpgradeOffer>, release: RawRelease, want: Want, ctx: ReturnType<typeof decideContext>) {
+    // An upgrade needs what the release says about its audio and video before the download.
+    if (!release.media) return;
+    const decision = decide(release, want, ctx, { inspect: true });
+    if (!decision.accepted || (decision.kind === 'pack') !== (want.kind === 'season')) return;
+    // A pack is one offer for each season, and a release of one episode is one offer.
+    offers.set(`${releaseKey(release)}:${want.kind === 'season' ? want.season : ''}`, { release, decision });
   }
 
-  // The files that a search of one quality covers: no indexer to ask, or a file in the journey, gives none.
-  const upgradeFiles = (title: Title, quality: string) => (usableIndexers(title).length > 0 ? manualUpgradeTargets(title, quality).filter(upgradeFree) : []);
+  // The files that the Upgrade of a title can replace: no indexer to ask gives none.
+  const upgradeFiles = (title: Title) => (usableIndexers(title).length > 0 ? upgradeTargets(title) : []);
 
-  // The user asks for an upgrade of a title to one quality. Each file below it is searched now.
-  async function upgradeTitle(key: string, signal: AbortSignal, quality: string) {
+  // The user asks for the upgrade of a title. The indexers are asked for its files, and the rules of the RSS sync
+  // decide what replaces them.
+  async function upgradeTitle(key: string, signal: AbortSignal) {
     const title = db.data.titles[key];
-    const targets = title ? upgradeFiles(title, quality) : [];
-    for (const target of targets) {
-      signal.throwIfAborted();
-      await upgradeTarget(target, quality, signal);
+    const targets = title ? upgradeFiles(title) : [];
+    if (!title || !targets.length) return 0;
+    const { pack, ...gains } = db.data.settings.autoUpgrade;
+    const numbering = numberingOf(title);
+    const searches: { scope: Scope; want: Want }[] = [];
+    if (Object.values(gains).some(Boolean)) for (const { season, number } of targets) {
+      if (season === null) {
+        searches.push({ scope: { kind: 'movie' }, want: { kind: 'movie', title, replace: true } });
+        continue;
+      }
+      const point = releasePoint(numbering, { season, number: number! });
+      if (point) searches.push({ scope: { kind: 'episode', season: point.season, number: point.number }, want: { kind: 'episode', title, season, number: number!, numbering, replace: true } });
     }
+    if (pack) for (const season of new Set(targets.flatMap((target) => target.season ?? []))) {
+      for (const releaseSeason of releaseSeasons(numbering, season)) searches.push({ scope: { kind: 'season', season: releaseSeason }, want: { kind: 'season', title, season, releaseSeason, numbering } });
+    }
+
+    const offers = new Map<string, UpgradeOffer>();
+    for (const { scope, want } of searches) {
+      signal.throwIfAborted();
+      // A ban can arrive while an earlier search runs.
+      if (isBanned(title.meta.originalLanguage)) break;
+      for (const name of titleNames(title)) {
+        const found = await queryAll(title, scope, name, [], signal, { fresh: true });
+        const ctx = decideContext();
+        for (const release of found.releases) addOffer(offers, release, want, ctx);
+        // A name that returns releases is the name of the search. The aliases after it do not run.
+        if (found.releases.length) break;
+      }
+    }
+    await upgradeFromFeed(new Map([[title, offers]]), signal, USER_UPGRADE);
     return targets.length;
   }
 
   // --- RSS --------------------------------------------------------------------------------
 
+  // Takes the releases of the feed, or of a search, that replace files of the library.
+  async function upgradeFromFeed(found: Map<Title, Map<string, UpgradeOffer>>, signal: AbortSignal, reason: string) {
+    const read = new Map<MediaFile, Promise<Media | null>>();
+    for (const [title, offers] of found) {
+      const mediaOf = (file: MediaFile) => {
+        const root = db.data.roots[title.rootId ?? ''];
+        if (!root) return Promise.resolve(null);
+        const media = read.get(file) ?? probe(join(root.path, file.path)).then((raw) => ('data' in raw ? mediaOfProbe(raw.data) : null));
+        read.set(file, media);
+        return media;
+      };
+      const chosen = await autoUpgrades(title, [...offers.values()], mediaOf);
+      signal.throwIfAborted();
+      if (db.data.titles[title.key] !== title || title.paused || isBanned(title.meta.originalLanguage)) continue;
+      // The releases of one queue item go in one search.
+      const turns = new Map<number | null, { release: RawRelease; season: number | null; number: number | null }[]>();
+      for (const { release, targets } of chosen) for (const { season, number } of targets) {
+        const turn = turnSeason(title.key, season, number);
+        turns.set(turn, [...(turns.get(turn) ?? []), { release, season, number }]);
+      }
+      for (const [turn, targets] of turns) {
+        const existing = queue.findItem(title.key, turn);
+        if (existing && ['searching', 'fetching', 'blocked'].includes(existing.state.kind)) continue;
+        const entryIds: string[] = [];
+        for (const { release, season, number } of targets) {
+          const entry = queue.ensure(title.key, season, number);
+          if (!queue.request(entry, reason)) continue;
+          entry.replaceDestination = true;
+          // The record keeps the release from the start, so a later sync does not take it again.
+          entry.attempts.at(-1)!.release = release.title;
+          entryIds.push(entry.id);
+        }
+        const item = queue.findItem(title.key, turn);
+        if (!entryIds.length || !item) continue;
+        if (item.state.kind === 'waiting') queue.updateItem(item, { nextAt: now() });
+        enqueueSearch({ titleKey: title.key, season: turn, entryIds, supplied: [...new Set(targets.map(({ release }) => release))], replace: true, auto: true });
+      }
+    }
+  }
+
   async function rss(signal: AbortSignal) {
-    type Slot = { title: Title; wants: Want[] };
-    // The library titles that have a target to fill, found by each of their names.
+    type Slot = { title: Title; wants: Want[]; upgrades: Want[] };
+    const { pack, ...gains } = db.data.settings.autoUpgrade;
+    const gainsOn = Object.values(gains).some(Boolean);
+    // The library titles that have a target to fill or a file to replace, found by each of their names.
     const byName = new Map<string, Set<Slot>>();
     for (const title of Object.values(db.data.titles)) {
       if (title.paused || isBanned(title.meta.originalLanguage)) continue;
       const wants: Slot['wants'] = [];
+      const upgrades: Slot['upgrades'] = [];
       const numbering = numberingOf(title);
       if (title.mediaType === 'movie') {
         if (wantedMovie(title)) wants.push({ kind: 'movie', title });
+        if (gainsOn && present(title.fileId)) upgrades.push({ kind: 'movie', title, replace: true });
       } else {
         const seasons = new Set<number>();
         for (const episode of title.episodes) {
@@ -1414,9 +1475,14 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
           seasons.add(episode.season);
         }
         for (const season of seasons) for (const releaseSeason of releaseSeasons(numbering, season)) wants.push({ kind: 'season', title, season, releaseSeason, numbering });
+        const held = title.episodes.filter((episode) => isMonitored(title, episode) && present(episode.fileId));
+        if (gainsOn) for (const { season, number } of held) upgrades.push({ kind: 'episode', title, season, number, numbering, replace: true });
+        if (pack) for (const season of new Set(held.map((episode) => episode.season))) {
+          for (const releaseSeason of releaseSeasons(numbering, season)) upgrades.push({ kind: 'season', title, season, releaseSeason, numbering });
+        }
       }
-      if (!wants.length) continue;
-      const slot: Slot = { title, wants };
+      if (!wants.length && !upgrades.length) continue;
+      const slot: Slot = { title, wants, upgrades };
       for (const name of [title.meta.title, title.meta.originalTitle, ...title.meta.aliases]) {
         const key = normalizeTitle(name);
         if (key) byName.set(key, (byName.get(key) ?? new Set()).add(slot));
@@ -1426,6 +1492,7 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
 
     const ctx = decideContext();
     const offers = new Map<string, { title: Title; season: number | null; releases: Map<string, RawRelease> }>();
+    const found = new Map<Title, Map<string, UpgradeOffer>>();
     for (const indexer of Object.values(db.data.indexers).filter((item) => item.push.sonarr?.enableRss || item.push.radarr?.enableRss)) {
       if (!indexers.usable(indexer)) continue;
       for (const appName of ['sonarr', 'radarr'] as const) {
@@ -1453,6 +1520,11 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
               const offer = offers.get(key) ?? { title: want.title, season, releases: new Map() };
               offer.releases.set(releaseKey(release), release);
               offers.set(key, offer);
+            }
+            for (const want of slot.upgrades) {
+              const own = found.get(slot.title) ?? new Map<string, UpgradeOffer>();
+              addOffer(own, release, want, ctx);
+              if (own.size) found.set(slot.title, own);
             }
           }
         }
@@ -1485,6 +1557,8 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         enqueueSearch({ titleKey: title.key, season: turn, entryIds: entries.map(({ id }) => id), supplied: [...releases.values()] });
       }
     }
+    // After the missing targets, which come first.
+    await upgradeFromFeed(found, signal, AUTO_UPGRADE);
   }
 
   // --- Sweep ------------------------------------------------------------------------------
@@ -1793,5 +1867,5 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     return [...bySeason.values()].flat();
   }
 
-  return { regroup, requestSearch, restartSearch, partial, startOtherSeasons, enqueueSearch, grabManual, pendingPackEntries, applyRejectedMapping, wantForRelease, decideContext, usableIndexers, queryAll, wantedEpisode, wantedMovie, repairBlocked, rescheduleReleaseDay, sweep, rss, search, canStartSearch, upgradeTitle, upgradeCount: (title: Title, quality: string) => upgradeFiles(title, quality).length, clearCache: () => cache.clear() };
+  return { regroup, requestSearch, restartSearch, partial, startOtherSeasons, enqueueSearch, grabManual, pendingPackEntries, applyRejectedMapping, wantForRelease, decideContext, usableIndexers, queryAll, wantedEpisode, wantedMovie, repairBlocked, rescheduleReleaseDay, sweep, rss, search, canStartSearch, upgradeTitle, upgradeCount: (title: Title) => upgradeFiles(title).length, clearCache: () => cache.clear() };
 }
