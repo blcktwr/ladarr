@@ -1140,6 +1140,9 @@ export type TitleMeta = SearchResult & {
   // neither.
   genres?: string[];
   certification?: string | null;
+  // The popularity and the countries of origin of TMDB. A title from an older version has neither.
+  popularity?: number | null;
+  countries?: string[];
   releaseDates: ReleaseDate[];
   seasons: SeasonSummary[];
 };

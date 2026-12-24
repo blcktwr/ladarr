@@ -234,3 +234,6 @@ export const seasonName = (season: number) => (season === 0 ? t('Specials') : t(
 // The name of a group: its title and its year, and its season. A series that waits for its episodes has no season.
 export const groupName = (group: Pick<QueueGroupRow, 'title' | 'year' | 'season'>) =>
   `${group.title}${group.year ? ` (${group.year})` : ''}${group.season === null ? '' : ` ${seasonName(group.season)}`}`;
+
+// `catalog` is a flag of the address of Discovery, so it has no value.
+export const discoverySearch = (params: URLSearchParams) => params.toString().replace(/(^|&)catalog=[^&]*/, '$1catalog');

@@ -708,12 +708,14 @@ export const es: Record<string, string> = {
   'Release date (desc)': 'Fecha de estreno (desc)',
   'TMDB rating (asc)': 'Puntuación de TMDB (asc)',
   'TMDB rating (desc)': 'Puntuación de TMDB (desc)',
+  'Available (asc)': 'Disponible (asc)',
+  'Available (desc)': 'Disponible (desc)',
+  'My catalog': 'Mi catálogo',
   'No titles.': 'No hay títulos.',
 
   // Library list and title page
   'No titles match this filter.': 'Ningún título coincide con este filtro.',
   'Your catalog is empty. Search for a title to add it.': 'Tu catálogo está vacío. Busca un título para agregarlo.',
-  'No titles of this type.': 'No hay títulos de este tipo.',
   '{available} of {eligible} episodes available': '{available} de {eligible} episodios disponibles',
   '{total} episodes in total': '{total} episodios en total',
   'No episodes.': 'Sin episodios.',

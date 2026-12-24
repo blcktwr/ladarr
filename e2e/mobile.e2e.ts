@@ -40,6 +40,7 @@ const posters = (page: Page) => main(page).locator('figure:not([aria-busy])');
 const typeMenu = (page: Page) => main(page).getByRole('tablist', { name: 'Type', exact: true });
 const sortBy = (page: Page) => main(page).getByRole('combobox', { name: 'Sort by', exact: true });
 const filters = (page: Page) => main(page).getByRole('button', { name: 'Filters', exact: true });
+const sources = (page: Page) => main(page).getByRole('tablist', { name: 'Source', exact: true });
 
 async function openCatalog(page: Page) {
   await page.goto(`${URL_BASE}/catalog`);
@@ -182,7 +183,7 @@ test.describe('phone', () => {
     const { width, height } = await view(page);
     const bar = await box(tabBar(page));
     const widths: number[] = [];
-    for (const name of ['Discovery', 'Catalog', 'Settings']) {
+    for (const name of ['Discovery', 'Settings']) {
       const link = await box(tab(page, name));
       widths.push(link.width);
       expect(link.left, `left edge of ${name}`).toBeGreaterThanOrEqual(Math.max(0, bar.left));
@@ -208,9 +209,9 @@ test.describe('phone', () => {
       await expect(page).toHaveURL(/\/settings$/);
       await expect(tab(page, 'Settings')).toHaveAttribute('aria-current', 'page');
       await expect(tab(page, 'Discovery')).not.toHaveAttribute('aria-current');
-      await tab(page, 'Catalog').tap();
-      await expect(page).toHaveURL(/\/catalog$/);
-      await expect(tab(page, 'Catalog')).toHaveAttribute('aria-current', 'page');
+      await tab(page, 'Discovery').tap();
+      await expect(page).toHaveURL(/\/discovery\?catalog$/);
+      await expect(tab(page, 'Discovery')).toHaveAttribute('aria-current', 'page');
       await expect(tab(page, 'Settings')).not.toHaveAttribute('aria-current');
     });
   });
@@ -401,16 +402,16 @@ test.describe('phone', () => {
     near((await box(filters(page))).right, edge, 'right edge of the filters button', 2);
   });
 
-  test('the title of discovery starts at the left edge of the posters', async ({ page }) => {
+  test('the source menu of discovery starts at the left edge of the posters', async ({ page }) => {
     await openDiscovery(page);
-    const title = await box(main(page).getByRole('heading', { name: 'Discovery', exact: true, level: 1 }));
-    near(title.left, (await box(posters(page).first())).left, 'left edge of the title', 2);
+    const menu = await box(sources(page));
+    near(menu.left, (await box(posters(page).first())).left, 'left edge of the source menu', 2);
   });
 
-  test('the title of the catalog starts at the left edge of the posters', async ({ page }) => {
+  test('the source menu of the catalog starts at the left edge of the posters', async ({ page }) => {
     await openCatalog(page);
-    const title = await box(main(page).getByRole('heading', { name: 'Catalog', exact: true, level: 1 }));
-    near(title.left, (await box(posters(page).first())).left, 'left edge of the title', 2);
+    const menu = await box(sources(page));
+    near(menu.left, (await box(posters(page).first())).left, 'left edge of the source menu', 2);
   });
 
   test('the people of a search fill one row of the grid, as many as it has columns', async ({ page }) => {
@@ -438,7 +439,7 @@ test.describe('phone', () => {
     // The grid has columns of 4.5rem or more, so four fit in the 342px of the column.
     await expect.poll(async () => (await seen()).length, 'people on the screen').toBe(4);
     const row = await seen();
-    const left = (await box(main(page).getByRole('heading', { name: 'Discovery', exact: true, level: 1 }))).left;
+    const left = (await box(sources(page))).left;
     const end = (await view(page)).width - left;
     for (const [i, person] of row.entries()) {
       near(person.y, row[0]!.y, `top of person ${i + 1}`);

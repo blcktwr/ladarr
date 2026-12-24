@@ -28,6 +28,12 @@ const benchMovie = (id: number) => {
   const name = BENCH_NAMES[id - BENCH_MOVIE_ID - 1];
   return name ? { ...MOVIE, id, title: `Bench Movie ${name}`, original_title: `Bench Movie ${name}` } : undefined;
 };
+// The popularity, the country of origin, and the watch providers of the titles that the catalog tests add. TMDB gives
+// them with the details of a title only here, so the lists stay as they are.
+const SHOW_NAME_FACTS = { popularity: 30, origin_country: ['US'] };
+const TWO_SEASONS_FACTS = { popularity: 20, origin_country: ['GB'] };
+const MOVIE_NAME_FACTS = { popularity: 10, origin_country: ['ES'] };
+const netflixIn = (region: string) => ({ results: { [region]: { flatrate: [{ provider_id: 8 }] } } });
 const EPISODES = [1, 2, 3].map((number) => ({ id: 100 + number, episode_number: number, name: `Episode ${number}`, air_date: `2020-01-0${number}`, runtime: 45 }));
 const TWO_SEASONS_EPISODES = {
   1: [1, 2].map((number) => ({ id: 300 + number, episode_number: number, name: `Season one episode ${number}`, air_date: `2021-01-0${number}`, runtime: 45 })),
@@ -89,6 +95,9 @@ export async function startFakeTmdb() {
       const spain = url.searchParams.get('watch_region') === 'ES';
       return send({ results: [{ provider_id: 8, provider_name: 'Netflix', logo_path: null, display_priority: 1 }, ...(spain ? [{ provider_id: 9, provider_name: 'Movistar', logo_path: null, display_priority: 2 }] : [])] });
     }
+    if (path === '/tv/1/watch/providers') return send(netflixIn('US'));
+    if (path === '/movie/2/watch/providers') return send(netflixIn('ES'));
+    if (path === '/tv/3/watch/providers') return send({ results: {} });
     if (path === '/movie/2/credits') return send({ cast: [{ id: 11, name: 'Actor One', character: 'Role One', profile_path: null }, { id: 12, name: 'Actor Two', character: 'Role Two', profile_path: null }] });
     // The series has no cast, so its page has no cast section.
     if (path === '/tv/1/credits') return send({ cast: [] });
@@ -103,10 +112,10 @@ export async function startFakeTmdb() {
     const id = Number(/^\/movie\/(\d+)$/.exec(path)?.[1]);
     const movie = id === 2 ? MOVIE : benchMovie(id);
     if (movie) {
-      return send({ ...movie, status: 'Released', runtime: 100, vote_count: id === 2 ? 10 : 0, vote_average: 7.5, external_ids: { imdb_id: 'tt0000002' }, release_dates: { results: [{ iso_3166_1: 'US', release_dates: [{ type: 4, release_date: '2019-06-01T00:00:00.000Z' }] }] } });
+      return send({ ...movie, ...(id === 2 ? MOVIE_NAME_FACTS : {}), status: 'Released', runtime: 100, vote_count: id === 2 ? 10 : 0, vote_average: 7.5, external_ids: { imdb_id: 'tt0000002' }, release_dates: { results: [{ iso_3166_1: 'US', release_dates: [{ type: 4, release_date: '2019-06-01T00:00:00.000Z' }] }] } });
     }
     if (path === '/tv/1') {
-      return send({ ...SERIES, status: 'Returning Series', episode_run_time: [45], vote_count: 10, vote_average: 8.1, external_ids: { tvdb_id: 55, imdb_id: 'tt0000001' }, seasons: [{ season_number: 1, episode_count: EPISODES.length, air_date: '2020-01-01' }] });
+      return send({ ...SERIES, ...SHOW_NAME_FACTS, status: 'Returning Series', episode_run_time: [45], vote_count: 10, vote_average: 8.1, external_ids: { tvdb_id: 55, imdb_id: 'tt0000001' }, seasons: [{ season_number: 1, episode_count: EPISODES.length, air_date: '2020-01-01' }] });
     }
     if (path === '/tv/1/season/1') return send({ episodes: EPISODES });
     if (path === '/tv/3') {
@@ -114,7 +123,7 @@ export async function startFakeTmdb() {
         { season_number: 1, episode_count: TWO_SEASONS_EPISODES[1].length, air_date: '2021-01-01' },
         { season_number: 2, episode_count: TWO_SEASONS_EPISODES[2].length, air_date: '2021-02-01', name: url.searchParams.get('language') === 'es' ? 'El regreso' : 'The Return', vote_average: 8.4 },
       ];
-      return send({ ...TWO_SEASONS, status: 'Ended', episode_run_time: [45], vote_count: 0, vote_average: 0, external_ids: {}, seasons });
+      return send({ ...TWO_SEASONS, ...TWO_SEASONS_FACTS, status: 'Ended', episode_run_time: [45], vote_count: 0, vote_average: 0, external_ids: {}, seasons });
     }
     if (path === '/tv/3/season/1') return send({ episodes: TWO_SEASONS_EPISODES[1] });
     if (path === '/tv/3/season/2') return send({ episodes: TWO_SEASONS_EPISODES[2] });

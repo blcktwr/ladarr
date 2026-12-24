@@ -3,11 +3,13 @@ import type { RequestHandler } from 'express';
 import { withoutBanned } from '../../helpers/banned.ts';
 import { inLibrary, MAX_QUERY, searchById, searchTitles } from '../../helpers/search.ts';
 import { discoveryGenres } from './genres.ts';
+import { discoveryLibrary } from './library.ts';
+import { dateOf, providersOf, ratingOf, regionOf } from './query.ts';
 import type { MediaType } from '@ladarr/shared/enums';
 import type { Tmdb } from '../../types.ts';
 
 // The field of TMDB that orders each list. A movie and a series name their release date in different fields.
-const SORTS: Record<DiscoverySort, { movie: string; tv: string }> = {
+const SORTS: Record<Exclude<DiscoverySort, 'available.asc' | 'available.desc'>, { movie: string; tv: string }> = {
   'popularity.asc': { movie: 'popularity.asc', tv: 'popularity.asc' },
   'popularity.desc': { movie: 'popularity.desc', tv: 'popularity.desc' },
   'release.asc': { movie: 'primary_release_date.asc', tv: 'first_air_date.asc' },
@@ -16,27 +18,9 @@ const SORTS: Record<DiscoverySort, { movie: string; tv: string }> = {
   'rating.desc': { movie: 'vote_average.desc', tv: 'vote_average.desc' },
 };
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const REGION = /^[A-Z]{2}$/;
-
 // The sort of the query. A sort that the page does not know is the order of popularity.
-const sortOf = (value: unknown): DiscoverySort =>
-  typeof value === 'string' && value in SORTS ? (value as DiscoverySort) : 'popularity.desc';
-
-const dateOf = (value: unknown) => (typeof value === 'string' && DATE.test(value) ? value : undefined);
-
-const ratingOf = (value: unknown, fallback: number) => {
-  const rating = typeof value === 'string' && value.trim() ? Number(value) : fallback;
-  return rating >= 0 && rating <= 10 ? rating : fallback;
-};
-
-const regionOf = (value: unknown) => {
-  const code = typeof value === 'string' ? value.toUpperCase() : '';
-  return REGION.test(code) ? code : undefined;
-};
-
-const providersOf = (value: unknown) =>
-  typeof value === 'string' ? value.split(',').flatMap((id) => (/^\d+$/.test(id) ? [id] : [])) : [];
+const sortOf = (value: unknown): keyof typeof SORTS =>
+  typeof value === 'string' && value in SORTS ? (value as keyof typeof SORTS) : 'popularity.desc';
 
 // The list that the page asks for. A type that the page does not know leaves the two lists in.
 const typeOf = (value: unknown) => (value === 'movie' || value === 'tv' ? (value as MediaType) : undefined);
@@ -44,7 +28,9 @@ const typeOf = (value: unknown) => (value === 'movie' || value === 'tv' ? (value
 // The lists of the discovery page, in the order of the page. A filter that the page does not know is left out.
 export function discoveryGet(tmdb: Tmdb | undefined): RequestHandler {
   const map = inLibrary();
-  return async (req, res) => {
+  const library = discoveryLibrary(tmdb);
+  return async (req, res, next) => {
+    if (req.query.library === '1') return void library(req, res, next);
     if (!tmdb) return void res.status(503).json({ error: 'metadata_unavailable' });
     const requested = Number(req.query.page);
     const page = Number.isInteger(requested) && requested > 0 ? requested : 1;

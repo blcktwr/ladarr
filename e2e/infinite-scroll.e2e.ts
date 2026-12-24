@@ -1,4 +1,4 @@
-import type { DiscoveryPage, TitleSummary } from '@ladarr/shared/types';
+import type { DiscoveryPage } from '@ladarr/shared/types';
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { configure, startStack, URL_BASE, type Stack } from './stack.ts';
@@ -21,9 +21,11 @@ test.afterAll(() => stack.stop());
 const PAGE_SIZE = 48;
 const numbers = (after: number, count = PAGE_SIZE) => Array.from({ length: count }, (_, index) => after + index + 1);
 
-const catalogPage = (offset: number): { total: number; items: TitleSummary[] } => ({
-  total: 4 * PAGE_SIZE,
-  items: numbers(offset).map((tmdbId) => ({ key: `movie:${tmdbId}`, mediaType: 'movie', tmdbId, title: `Title ${tmdbId}`, year: 2019, posterPath: null, providerStatus: 'Released', paused: false, seriesType: null, availability: 'missing', queueStatus: null, counts: null, eligibleAt: null })),
+// A page of the library is a page of Discovery with one row of titles that are in the library.
+const catalogPage = (page: number): DiscoveryPage => ({
+  page,
+  totalPages: 4,
+  rows: [{ id: 'titles', results: numbers((page - 1) * PAGE_SIZE).map((tmdbId) => ({ mediaType: 'movie', tmdbId, title: `Title ${tmdbId}`, year: 2019, overview: '', posterPath: null, originalLanguage: 'en', libraryKey: `movie:${tmdbId}`, seriesType: null, queueStatus: null, availability: 'missing', counts: null })) }],
 });
 
 const discoveryPage = (page: number, count = PAGE_SIZE): DiscoveryPage => ({
@@ -75,12 +77,12 @@ async function checkNextPages(page: Page, next: () => Promise<Route>, secondPage
 }
 
 test('the catalog shows a spinner under the list while its next page loads', async ({ page }) => {
-  const next = await holdPages(page, '/api/library');
+  const next = await holdPages(page, '/api/discovery');
   await page.goto(`${URL_BASE}/catalog`);
   const first = await next();
   await expect(spinnerOf(page), 'The first load has one spinner').toHaveCount(1);
-  await first.fulfill({ json: catalogPage(0) });
-  await checkNextPages(page, next, catalogPage(PAGE_SIZE));
+  await first.fulfill({ json: catalogPage(1) });
+  await checkNextPages(page, next, catalogPage(2));
 });
 
 test('Discovery shows a spinner under the list while its next page loads', async ({ page }) => {

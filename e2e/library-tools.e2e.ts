@@ -91,7 +91,7 @@ test('a file that is not a backup is refused and nothing changes', async ({ page
 
   // The session is still valid, and the title is still in the library.
   await page.reload();
-  await page.getByRole('link', { name: 'Catalog', exact: true }).click();
+  await page.getByRole('link', { name: 'Discovery', exact: true }).click();
   await expect(page.getByRole('main').getByRole('link', { name: /Show Name/ })).toBeVisible();
 });
 
@@ -154,7 +154,7 @@ test('Search results can be selected, many at once, and a new search clears the 
 });
 
 test('a search starts while the person types, without Enter', async ({ page }) => {
-  await page.goto(`${URL_BASE}/catalog`);
+  await page.goto(`${URL_BASE}/settings`);
   await page.getByRole('searchbox', { name: 'Search' }).fill('Movie');
   await expect(page).toHaveURL(/\/discovery\?q=Movie$/);
   await expect(page.getByRole('checkbox', { name: 'Movie Name', exact: true })).toBeVisible();
@@ -179,7 +179,7 @@ test('a number that is no TMDB ID stays in Discovery', async ({ page }) => {
 });
 
 test('a bare TMDB ID typed in the search box opens Discovery until a title is selected', async ({ page }) => {
-  await page.goto(`${URL_BASE}/catalog`);
+  await page.goto(`${URL_BASE}/settings`);
   await page.getByRole('searchbox', { name: 'Search' }).fill('2');
   await expect(page).toHaveURL(/\/discovery\?q=2$/);
   await page.getByRole('link', { name: /Movie Name/ }).getByText('Movie Name', { exact: true }).click();
@@ -304,7 +304,7 @@ test('the back button of a page opens the page before it, or the catalog', async
   // The page that the user opens first has no page before it.
   await page.goto(`${URL_BASE}/catalog/person/11`);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page).toHaveURL(/\/catalog$/);
+  await expect(page).toHaveURL(/\/discovery\?catalog$/);
 });
 
 test('the background reaches the end of a page that is taller than the window', async ({ page }) => {
@@ -474,13 +474,13 @@ test('the General tab changes the language of the interface', async ({ page }) =
   await page.goto(`${URL_BASE}/settings`);
   await page.getByRole('combobox', { name: 'Language', exact: true }).click();
   await page.getByRole('option', { name: 'Español' }).click();
-  await expect(page.getByRole('link', { name: 'Catálogo', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Descubrir', exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('link', { name: 'Catálogo', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Descubrir', exact: true })).toBeVisible();
   expect((await stack.call('GET', '/settings')).body.settings.language).toBe('es');
   await page.getByRole('combobox', { name: 'Idioma', exact: true }).click();
   await page.getByRole('option', { name: 'English' }).click();
-  await expect(page.getByRole('link', { name: 'Catalog', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Discovery', exact: true })).toBeVisible();
   expect((await stack.call('GET', '/settings')).body.settings.language).toBe('en');
 });
 

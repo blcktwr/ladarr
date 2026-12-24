@@ -117,6 +117,8 @@ function titleMeta(raw: TmdbRaw, mediaType: MediaType, spanishNames: Map<number,
     tvdbId: numberOrNull(ids.tvdb_id),
     genres: list(raw.genres).map((genre) => text(genre?.name)).filter(Boolean),
     certification: certificationOf(raw, mediaType),
+    popularity: numberOrNull(raw.popularity),
+    countries: list(raw.origin_country),
     releaseDates: list(raw.release_dates?.results).flatMap((region) =>
       list(region?.release_dates).flatMap((entry) => {
         const kind = RELEASE_KINDS[Number(entry?.type) - 1];

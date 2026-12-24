@@ -2,10 +2,10 @@ import type { PresetRow, QueueRow, QueueSummary, RootRow, SettingsData } from '@
 import { useQuery } from '@tanstack/react-query';
 import { Activity as ActivityLine, Background, Navbar, Pane, SearchField, Spinner } from 'nebula';
 import { Check, Compass, Pause } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useHref, useLocation, useNavigate } from 'react-router';
 import { AuthGate } from './pages/auth/auth.tsx';
-import { AlertsFeed, CatalogIcon, LoadFailed, SettingsIcon } from './components/index.ts';
+import { AlertsFeed, LoadFailed, SettingsIcon } from './components/index.ts';
 import { Discovery } from './pages/discovery/discovery.tsx';
 import { Library } from './pages/library/library.tsx';
 import { Activity } from './pages/activity/activity.tsx';
@@ -15,17 +15,18 @@ import { groupName, stageLabel } from './lib/format.ts';
 import { jobAction } from './lib/job.ts';
 import { setLanguage, t, useLanguage } from './i18n/index.ts';
 import { useLive } from './lib/live.ts';
+import { discoverySearch } from './lib/format.ts';
 import logo from './assets/logo.svg';
 
-// The menu. Activity is not in it: the queue status at the start of the navbar opens that page.
+// The menu. Activity is not in it: the queue status at the start of the navbar opens that page. The first section
+// opens on the titles of the library.
 const sections = [
-  { path: '/discovery', label: 'Discovery', icon: <Compass />, page: <Discovery /> },
-  { path: '/catalog', label: 'Catalog', icon: <CatalogIcon />, page: <Library /> },
-  { path: '/settings', label: 'Settings', icon: <SettingsIcon />, page: <Settings /> },
+  { path: '/discovery', to: '/discovery?catalog', label: 'Discovery', icon: <Compass />, page: <Discovery /> },
+  { path: '/settings', to: '/settings', label: 'Settings', icon: <SettingsIcon />, page: <Settings /> },
 ];
 
-// The page of a title opens under the address of the catalog.
-const titlePage = /^\/catalog\/(movie|tv)\/\d+\/?$/;
+// The address of the titles of the library.
+const catalog = '/discovery?catalog';
 
 // The stages that mean work for the queue. The active stages come first, so a long download does not hide
 // the work that changes. The search comes before the fetch of its release, because the fetch belongs to it.
@@ -95,7 +96,7 @@ function Shell() {
     const params = new URLSearchParams(onDiscovery ? locationSearch : '');
     if (text) params.set('q', text);
     else params.delete('q');
-    void navigate({ pathname: '/discovery', search: params.toString() }, { replace: Boolean(term) });
+    void navigate({ pathname: '/discovery', search: discoverySearch(params) }, { replace: Boolean(term) });
   }, [term, onDiscovery, locationSearch, navigate]);
   useEffect(() => {
     if (draft === null) return;
@@ -103,15 +104,8 @@ function Shell() {
     return () => clearTimeout(timer);
   }, [draft, search]);
   const onActivity = pathname.startsWith('/activity');
-  // The page of a title has the address of the catalog, whatever section opened it, so the menu keeps the section that
-  // the person was on while the page is open.
-  const onTitle = titlePage.test(pathname);
-  const section = onTitle ? undefined : sections.find((s) => pathname.startsWith(s.path))?.path;
-  const lastSection = useRef('/catalog');
-  useEffect(() => {
-    if (section) lastSection.current = section;
-  }, [section]);
-  const selected = onActivity ? '' : (section ?? (onTitle ? lastSection.current : '/catalog'));
+  // The pages of a title, a person, and the folders have the address of the catalog, so the menu shows Discovery.
+  const selected = onActivity ? '' : (sections.find((s) => pathname.startsWith(s.path))?.path ?? '/discovery');
 
   return (
     <>
@@ -119,9 +113,9 @@ function Shell() {
       <Navbar
         aria-label={t('Sections')}
         logo={<img src={logo} alt="Ladarr" width={32} height={32} />}
-        items={sections.map((s) => ({ value: s.path, label: t(s.label), icon: s.icon, href: base + s.path }))}
+        items={sections.map((s) => ({ value: s.path, label: t(s.label), icon: s.icon, href: base + s.to }))}
         value={selected}
-        onChange={(value) => void navigate(value)}
+        onChange={(value) => void navigate(sections.find((s) => s.path === value)!.to)}
         start={<QueueStatus href={base + '/activity'} onOpen={() => void navigate('/activity')} />}
       >
         <SearchField
@@ -137,10 +131,12 @@ function Shell() {
         <Routes>
           <Route path="/search" element={<Navigate to={{ pathname: '/discovery', search: locationSearch, hash }} replace />} />
           <Route path="/activity/*" element={<Activity />} />
+          <Route path="/catalog" element={<Navigate to={catalog} replace />} />
+          <Route path="/catalog/*" element={<Library />} />
           {sections.map((s) => (
             <Route key={s.path} path={`${s.path}/*`} element={s.page} />
           ))}
-          <Route path="*" element={<Navigate to="/catalog" replace />} />
+          <Route path="*" element={<Navigate to={catalog} replace />} />
         </Routes>
       </main>
     </>
@@ -184,7 +180,7 @@ function SetupGate({ children }: { children: ReactNode }) {
     if (pathname !== '/setup') return <Navigate to="/setup" replace />;
     return <Setup data={{ settings: settings.data.settings, roots: roots.data.roots }} onDone={reload} />;
   }
-  if (pathname === '/setup') return <Navigate to="/catalog" replace />;
+  if (pathname === '/setup') return <Navigate to={catalog} replace />;
   return children;
 }
 

@@ -23,7 +23,7 @@ test('opens the actor profile from the photo in global search results', async ({
   await context.addCookies([{ ...cookie, url: URL_BASE }]);
   await page.route('**/actor-one.jpg', (route) =>
     route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="3"/>' }));
-  await page.goto(`${URL_BASE}/catalog`);
+  await page.goto(`${URL_BASE}/settings`);
   await page.getByRole('searchbox', { name: 'Search', exact: true }).fill('Actor One');
 
   const main = page.getByRole('main');
@@ -57,7 +57,7 @@ test('shows the people of a search as small round photos above the titles', asyn
   await expect(movie).toBeVisible();
   await expect(show).toBeVisible();
   await expect(actor).toHaveAttribute('href', '/catalog/person/11');
-  await expect(main.getByRole('heading')).toHaveText(['Discovery']);
+  await expect(main.getByRole('heading')).toHaveCount(0);
 
   const person = (await actor.boundingBox())!;
   for (const title of [movie, show]) {
@@ -127,7 +127,7 @@ test('shows the people of a search in one row, as many as fit in the column of t
   await page.goto(`${URL_BASE}/discovery?q=o`);
 
   const main = page.getByRole('main');
-  const heading = main.getByRole('heading', { name: 'Discovery', exact: true });
+  const sources = main.getByRole('tablist', { name: 'Source', exact: true });
   await expect(main.getByRole('link', { name: names[0], exact: true })).toBeVisible();
   const browser = await context.newCDPSession(page);
 
@@ -164,7 +164,7 @@ test('shows the people of a search in one row, as many as fit in the column of t
     const at = `at a width of ${size.width}`;
     await expect.soft.poll(async () => {
       const row = await seen();
-      const left = (await heading.boundingBox())!.x;
+      const left = (await sources.boundingBox())!.x;
       // The column is at the center of the page, so its two edges are as far from the edges of the window.
       const end = await page.evaluate(() => document.documentElement.clientWidth) - left;
       const [first, second] = row;
@@ -173,11 +173,11 @@ test('shows the people of a search in one row, as many as fit in the column of t
       return {
         oneRow: row.every((person) => person.y === first.y),
         searchOrder: row.every((person, index) => person.name === names[index]),
-        atHeadingEdge: Math.abs(first.x - left) <= 1,
+        atMenuEdge: Math.abs(first.x - left) <= 1,
         insideColumn: last.right <= end + 1,
         noRoomForOneMore: last.right + (second.x - first.right) + last.width > end,
       };
-    }, `The people ${at}`).toEqual({ oneRow: true, searchOrder: true, atHeadingEdge: true, insideColumn: true, noRoomForOneMore: true });
+    }, `The people ${at}`).toEqual({ oneRow: true, searchOrder: true, atMenuEdge: true, insideColumn: true, noRoomForOneMore: true });
 
     const shown = (await seen()).map((person) => person.name);
     counts.push(shown.length);
@@ -203,7 +203,7 @@ test('shows the people of a search in one row, as many as fit in the column of t
 
 test('filters a global search in Discovery and keeps the filter when the query changes', async ({ page, context }) => {
   await context.addCookies([{ ...cookie, url: URL_BASE }]);
-  await page.goto(`${URL_BASE}/catalog`);
+  await page.goto(`${URL_BASE}/settings`);
   const search = page.getByRole('searchbox', { name: 'Search', exact: true });
   await search.fill('Name');
   await expect(page).toHaveURL(/\/discovery\?q=Name$/);
@@ -311,15 +311,15 @@ test('the Discovery item opens the page with a row for each list', async ({ page
   await context.addCookies([{ ...cookie, url: URL_BASE }]);
   await page.goto(`${URL_BASE}/catalog`);
 
-  // Discovery is at the left of the catalog.
+  // The tab opens the catalog, and the source menu opens Discovery.
   const links = page.getByRole('navigation', { name: 'Sections' }).getByRole('link');
   await expect(links.nth(0)).toHaveAccessibleName('Discovery');
-  await expect(links.nth(1)).toHaveAccessibleName('Catalog');
   await links.nth(0).click();
+  await page.getByRole('tablist', { name: 'Source', exact: true }).getByRole('tab', { name: 'Discovery', exact: true }).click();
   await expect(page).toHaveURL(/\/discovery$/);
 
   const main = page.getByRole('main');
-  await expect(main.getByRole('heading', { name: 'Discovery', exact: true })).toBeVisible();
+  await expect(page.getByRole('tablist', { name: 'Source', exact: true }).getByRole('tab', { name: 'Discovery', exact: true })).toHaveAttribute('aria-selected', 'true');
 
   // The end of the page takes the next page of the movies, with its titles at the end of the list, and a title that
   // two pages share shows once.

@@ -69,15 +69,15 @@ export type SearchResult = {
 };
 
 // A list of the discovery page. The page names the row and keeps its order.
-export type DiscoveryRow = { id: 'movies' | 'series'; results: (SearchResult & { sortKey?: number | null })[] };
+export type DiscoveryRow = { id: 'movies' | 'series' | 'titles'; results: (SearchResult & { sortKey?: number | null })[] };
 
 export type DiscoveryPerson = { id: number; name: string; profilePath: string | null };
 
 // A page of the discovery lists. The page reads the next one while page < totalPages.
 export type DiscoveryPage = { page: number; totalPages: number; rows: DiscoveryRow[]; people?: DiscoveryPerson[]; needsMatch?: boolean };
 
-// The order of the discovery lists. The server names the field of TMDB that each media type uses.
-export type DiscoverySort = 'popularity.asc' | 'popularity.desc' | 'release.asc' | 'release.desc' | 'rating.asc' | 'rating.desc';
+// The order of the discovery lists. The server names the field of TMDB that each media type uses. The library list also has the date of the download.
+export type DiscoverySort = 'popularity.asc' | 'popularity.desc' | 'release.asc' | 'release.desc' | 'rating.asc' | 'rating.desc' | 'available.asc' | 'available.desc';
 
 // A genre of the discovery filter. TMDB names the genres of movies and series differently, so the same genre holds the ID of each list. An ID is null when the list does not have the genre.
 export type DiscoveryGenre = { name: string; movie: number | null; tv: number | null };

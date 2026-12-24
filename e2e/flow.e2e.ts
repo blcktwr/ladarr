@@ -52,7 +52,7 @@ test('setup: owner, folders, download client, and indexer', async ({ page }) => 
   await expect(page.getByRole('heading', { name: 'Connect the clients' })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Connect the clients' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Catalog', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Discovery', exact: true })).toHaveCount(0);
   // The step needs one indexer and one client that is on, so Continue waits for both, and says why.
   await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Continue' })).toHaveAttribute('title', 'Indexer and download client required');
@@ -83,7 +83,7 @@ test('setup: owner, folders, download client, and indexer', async ({ page }) => 
   await expect(page.getByRole('button', { name: 'Continue' })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Continue' })).not.toHaveAttribute('title');
   await page.getByRole('button', { name: 'Continue' }).click();
-  await expect(page.getByRole('link', { name: 'Catalog', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Discovery', exact: true })).toBeVisible();
   await expect(page.getByText('Your catalog is empty. Search for a title to add it.')).toBeVisible();
 
   // The rest of the test starts from empty lists, so the two items of the setup go away.
@@ -311,7 +311,7 @@ test('movie: add, search, download, restart, import', async ({ page }) => {
   expect(existsSync(join(stack.folders.movies, 'Movie Name (2019)', 'info.nfo'))).toBe(false);
   expect(stack.qbit.torrents.has(hash)).toBe(true);
 
-  await section(page, 'Catalog');
+  await section(page, 'Discovery');
   const poster = page.getByRole('main').getByRole('link', { name: 'Movie Name Movies Available', exact: true });
   await expect(poster).toBeVisible();
   await expect(poster).toContainText('Movies');

@@ -27,7 +27,7 @@ export function metadataSweepHandler(): Handler {
       const now = Date.now();
       for (const title of Object.values(db.data.titles)) {
         // One refresh fills the metadata that older versions did not store.
-        if (title.meta.aliasRegions === undefined || title.meta.seasons.some((season) => season.names === undefined)) {
+        if (title.meta.aliasRegions === undefined || title.meta.popularity === undefined || title.meta.countries === undefined || title.meta.seasons.some((season) => season.names === undefined)) {
           enqueue(refreshJob(title.key));
           continue;
         }

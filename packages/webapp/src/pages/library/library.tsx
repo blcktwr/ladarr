@@ -1,16 +1,15 @@
-import type { LibraryType } from '@ladarr/shared/enums';
-import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, PersonCredits, PlanRequest, RatingsResponse, RottenTomatoesRatings, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, SettingsResponse, TitleDetail, TitlePreview, TitleSummary, TorrentUploadPreview } from '@ladarr/shared/types';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, PersonCredits, PlanRequest, RatingsResponse, RottenTomatoesRatings, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, SettingsResponse, TitleDetail, TitlePreview, TorrentUploadPreview } from '@ladarr/shared/types';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowLeft, Ban, BellOff, BellRing, ChevronDown, ChevronUp, Download, Magnet, Plus, Trash2 } from 'lucide-react';
 import { Link as RouterLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { api, ApiError, upload } from '../../lib/api.ts';
 import { ResultItem } from '../search/result-item.tsx';
-import { Actions, ActionMenu, alert, Backdrop, Badge, Button, Checkbox, DropFileField, Dropdown, EmptyState, Gallery, Modal, MultiSelect, Pane, Score, Section, Spinner, SubMenu, Table, Text, Textarea, Thumbnail, Tree, type ThumbnailState } from 'nebula';
+import { Actions, ActionMenu, alert, Backdrop, Badge, Button, Checkbox, DropFileField, Dropdown, EmptyState, Gallery, Modal, MultiSelect, Pane, Score, Section, Spinner, Table, Text, Textarea, Thumbnail, Tree, type ThumbnailState } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { Link, LoadFailed, LoadingGallery, pageWidth, pageWidthContent } from '../../components/index.ts';
 import { ModalActions } from '../../components/modal-actions.tsx';
-import { availabilityLabel, catalogPath, contentType, formatBytes, posterUrl, describeError, posterState, statusLabel } from '../../lib/format.ts';
+import { availabilityLabel, contentType, formatBytes, posterUrl, describeError, posterState, statusLabel } from '../../lib/format.ts';
 import { t, getLanguage } from '../../i18n/index.ts';
 import { useLive } from '../../lib/live.ts';
 import { StatusText } from '../../lib/status.tsx';
@@ -27,148 +26,15 @@ import tomatometerCertified from '../../assets/tomatometer-certified.svg';
 import tomatometerEmpty from '../../assets/tomatometer-empty.svg';
 import tomatometerNegative from '../../assets/tomatometer-negative.svg';
 import tomatometerPositive from '../../assets/tomatometer-positive.svg';
-import { BulkActions, PlanDialog, useSelection } from './library-bulk.tsx';
-import { AddManuallyDialog, ImportBackupDialog } from './catalog-import.tsx';
+import { PlanDialog } from './library-bulk.tsx';
 import { FileInfoDialog } from './library-files.tsx';
 import { UntitledFolders } from './library-folders.tsx';
 import { AttachDownloadDialog } from './title-files.tsx';
 
 type Target = { titleKey: string; season?: number; number?: number; numberingRevision?: number };
 
-const PAGE_SIZE = 48;
 // The title page keeps the margins of the app. The thumbnails lie on the page with no pane.
 const column = `grid gap-8 ${pageWidth}`;
-// The catalog has the margins of the app.
-const catalog = 'grid gap-8 p-6';
-// The title of the catalog has a centered column, and its content aligns at its left edge. On a narrow screen it has the width of the posters.
-const catalogColumn = 'mx-auto w-[min(1200px,calc(100%-40px))] max-sm:w-full';
-// The thumbnails of the catalog span the window. The column is as wide as the columns of thumbnails that fit in it,
-// so the room that a column does not fill goes in equal parts to each side (10rem per thumbnail and 1.5rem between
-// them). On a narrow screen the gallery has its own columns, so the tiles take the whole width.
-const catalogTiles = 'mx-auto w-[calc(round(down,calc(100%+1.5rem),11.5rem)-1.5rem)] max-sm:w-full';
-
-function TitlePoster({ title, selected, onSelectedChange }: { title: TitleSummary; selected: boolean; onSelectedChange: (selected: boolean) => void }) {
-  const state = posterState(title);
-  return (
-    <RouterLink to={catalogPath(title.key)}>
-      <Thumbnail
-        image={posterUrl(title.posterPath, 'w342') ?? ''}
-        title={title.title}
-        type={contentType(title.mediaType, title.seriesType)}
-        state={state?.state}
-        stateLabel={state?.label}
-        noCaption
-        selected={selected}
-        onSelectedChange={onSelectedChange}
-      />
-    </RouterLink>
-  );
-}
-
-function LibraryList() {
-  const [type, setType] = useState<'all' | LibraryType>('all');
-  const selection = useSelection();
-  const [removal, setRemoval] = useState<PlanRequest | null>(null);
-  const [importing, setImporting] = useState(false);
-  const [addingManually, setAddingManually] = useState(false);
-  const { data, error, isFetching: loading, isFetchingNextPage, refetch: reload, fetchNextPage, hasNextPage } = useInfiniteQuery({
-    queryKey: ['/library', type],
-    queryFn: ({ pageParam }) => api<{ items: TitleSummary[]; total: number }>(`/library?limit=${PAGE_SIZE}&offset=${pageParam}${type === 'all' ? '' : `&type=${type}`}`),
-    initialPageParam: 0,
-    // The next page starts after the titles that the gallery has.
-    getNextPageParam: (last, pages) => {
-      const loaded = pages.reduce((sum, page) => sum + page.items.length, 0);
-      return loaded < last.total ? loaded : undefined;
-    },
-  });
-  const items = data?.pages.flatMap((page) => page.items) ?? [];
-  const total = data?.pages.at(-1)?.total ?? 0;
-  // The end of the gallery takes the next page before it reaches the screen.
-  const more = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const node = more.current;
-    if (!node) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting) && !isFetchingNextPage && !error) void fetchNextPage();
-    }, { rootMargin: '600px 0px' });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [error, fetchNextPage, hasNextPage, isFetchingNextPage]);
-  useLive('library.changed', () => void reload());
-
-  if (error && !data) {
-    return (
-      <div className={catalog}>
-        <div className={catalogColumn}>
-          <Text variant="title">{t('Catalog')}</Text>
-        </div>
-        <LoadFailed onRetry={reload} />
-      </div>
-    );
-  }
-  if (loading && !data) {
-    return (
-      <div className={catalog}>
-        <div className={catalogColumn}>
-          <Text variant="title">{t('Catalog')}</Text>
-        </div>
-        <div className={catalogTiles}>
-          <div className="grid min-h-96 place-items-center">
-            <Spinner size="lg" label={t('Loading')} />
-          </div>
-        </div>
-      </div>
-    );
-  }
-  // With no title in the catalog, the type menu has nothing to act on.
-  const catalogEmpty = total === 0 && type === 'all';
-
-  return (
-    <div className={catalog}>
-      <div className={`${catalogColumn} flex flex-wrap items-center justify-between gap-4`}>
-        <Text variant="title">{t('Catalog')}</Text>
-        <Actions>
-          <BulkActions selection={selection} onRemove={setRemoval} />
-          {!catalogEmpty && (
-            <SubMenu
-              aria-label={t('Type')}
-              value={type}
-              onValueChange={(key) => {
-                setType(key as typeof type);
-              }}
-              items={[
-                { value: 'all', label: t('All') },
-                { value: 'movie', label: t('Movies') },
-                { value: 'tv', label: t('Series') },
-              ]}
-            />
-          )}
-          <ActionMenu label={t('More actions')} items={[{ label: t('Import'), onClick: () => setImporting(true) }, { label: t('Add manually'), onClick: () => setAddingManually(true) }]} />
-        </Actions>
-      </div>
-      <ImportBackupDialog open={importing} onClose={() => setImporting(false)} />
-      <AddManuallyDialog open={addingManually} onClose={() => setAddingManually(false)} />
-      <PlanDialog request={removal} onClose={() => setRemoval(null)} onDone={() => selection.clear()} />
-      {items.length === 0 ? (
-        <EmptyState>{type === 'all' ? t('Your catalog is empty. Search for a title to add it.') : t('No titles of this type.')}</EmptyState>
-      ) : (
-        <div className={catalogTiles}>
-          <Gallery>
-            {items.map((title) => (
-              <TitlePoster key={title.key} title={title} selected={selection.has(title.key)} onSelectedChange={() => selection.toggle(title.key)} />
-            ))}
-          </Gallery>
-        </div>
-      )}
-      {isFetchingNextPage && (
-        <div className="grid place-items-center">
-          <Spinner label={t('Loading')} />
-        </div>
-      )}
-      {hasNextPage && <div ref={more} aria-hidden="true" className="h-px" />}
-    </div>
-  );
-}
 
 // Puts the target in the queue and starts the search. Activity shows the work.
 async function search(body: Target) {
@@ -1143,7 +1009,6 @@ function PersonPage() {
 export function Library() {
   return (
     <Routes>
-      <Route index element={<LibraryList />} />
       <Route path="folders" element={<UntitledFolders />} />
       <Route path="person/:personId" element={<PersonPage />} />
       <Route path=":mediaType/:tmdbId" element={<TitlePage />} />

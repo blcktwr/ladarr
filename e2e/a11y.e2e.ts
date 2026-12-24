@@ -380,9 +380,9 @@ test.describe('signed in', () => {
     const sections = page.getByRole('navigation', { name: 'Sections' });
     await sections.getByRole('link', { name: 'Discovery', exact: true }).focus();
     await page.keyboard.press('Tab');
-    await expect(sections.getByRole('link', { name: 'Catalog', exact: true })).toBeFocused();
+    await expect(sections.getByRole('link', { name: 'Settings', exact: true })).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/\/catalog$/);
+    await expect(page).toHaveURL(/\/settings$/);
   });
 
   test('reduced motion: no animation and no transition runs', async ({ page }) => {

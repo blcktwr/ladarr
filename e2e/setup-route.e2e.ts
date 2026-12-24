@@ -74,13 +74,13 @@ test('the whole first-run setup stays on /setup until it is complete', async ({ 
     await expect(page.getByRole('button', { name: 'Continue' })).not.toHaveAttribute('title');
 
     await page.getByRole('button', { name: 'Continue' }).click();
-    await expect(page.getByRole('link', { name: 'Catalog', exact: true })).toBeVisible();
-    await expect(page).toHaveURL((url) => url.pathname === '/catalog');
+    await expect(page.getByRole('link', { name: 'Discovery', exact: true })).toBeVisible();
+    await expect(page).toHaveURL((url) => url.pathname === '/discovery' && url.search === '?catalog');
 
     // The setup is complete, so /setup sends the user to the catalog.
     await page.goto(`${URL_BASE}/setup`);
-    await expect(page.getByRole('link', { name: 'Catalog', exact: true })).toBeVisible();
-    await expect(page).toHaveURL((url) => url.pathname === '/catalog');
+    await expect(page.getByRole('link', { name: 'Discovery', exact: true })).toBeVisible();
+    await expect(page).toHaveURL((url) => url.pathname === '/discovery' && url.search === '?catalog');
   } finally {
     await stack.stop();
   }

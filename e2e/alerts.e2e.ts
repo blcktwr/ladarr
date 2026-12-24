@@ -41,7 +41,7 @@ test('shows the alerts in order on every page load while the problem is there', 
 
   // A page change does not open a closed alert again.
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
-  await page.getByRole('link', { name: 'Catalog', exact: true }).click();
+  await page.getByRole('link', { name: 'Discovery', exact: true }).click();
   await page.waitForTimeout(1000);
   await expect(notices.getByText(texts)).toHaveCount(0);
   await expect(closers).toHaveCount(0);

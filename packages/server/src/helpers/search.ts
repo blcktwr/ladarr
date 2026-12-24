@@ -40,7 +40,7 @@ export function inLibrary() {
   };
 }
 
-function notFoundAsEmpty(err: unknown): undefined {
+export function notFoundAsEmpty(err: unknown): undefined {
   if (err instanceof TmdbError && err.code === 'not_found') return undefined;
   throw err;
 }

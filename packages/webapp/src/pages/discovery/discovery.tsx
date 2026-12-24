@@ -1,20 +1,22 @@
-import type { DiscoveryFilters, DiscoveryPage, DiscoverySort, WatchProvider } from '@ladarr/shared/types';
+import type { DiscoveryFilters, DiscoveryPage, DiscoverySort, PlanRequest, WatchProvider } from '@ladarr/shared/types';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { ArrowUpDown, SlidersHorizontal } from 'lucide-react';
-import { Avatar, Button, Dropdown, EmptyState, Field, Gallery, Panel, SearchField, Slider, Spinner, SubMenu, Text, Tile } from 'nebula';
+import { ActionMenu, Avatar, Button, Dropdown, EmptyState, Field, Gallery, Panel, SearchField, Slider, Spinner, SubMenu, Text, Tile } from 'nebula';
 import { useEffect, useRef, useState } from 'react';
-import { Link as RouterLink, useSearchParams } from 'react-router';
+import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router';
 import { Alert } from '../../components/alert.tsx';
 import { LoadFailed } from '../../components/index.ts';
 import { api } from '../../lib/api.ts';
-import { posterUrl } from '../../lib/format.ts';
+import { discoverySearch, posterUrl } from '../../lib/format.ts';
 import { t } from '../../i18n/index.ts';
 import { ResultItem } from '../search/result-item.tsx';
-import { useSelection } from '../library/library-bulk.tsx';
+import { useLive } from '../../lib/live.ts';
+import { AddManuallyDialog, ImportBackupDialog } from '../library/catalog-import.tsx';
+import { BulkActions, PlanDialog, useSelection } from '../library/library-bulk.tsx';
 
 // The page has the margins of the app, as the catalog does.
 const page = 'grid gap-8 p-6';
-// The title has a centered column, and its content aligns at its left edge. On a narrow screen it has the width of the posters.
+// The header has a centered column, and its content aligns at its left edge. On a narrow screen it has the width of the posters.
 const column = 'mx-auto w-[min(1200px,calc(100%-40px))] max-sm:w-full';
 // The rows span the window. The column is as wide as the columns of thumbnails that fit in it, so the room that a
 // column does not fill goes in equal parts to each side (10rem per thumbnail and 1.5rem between them). On a narrow
@@ -163,9 +165,12 @@ function FilterPanel({ filters, lists, providers, onChange }: { filters: Filters
   );
 }
 
-// The titles of TMDB that the catalog does not have yet. A poster opens the title page, and its button adds it.
+// The titles of TMDB, or the titles of the library with the same search, filters, and sort. A poster opens the title
+// page, and the button of a poster that is not in the library adds it.
 export function Discovery() {
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const library = params.has('catalog');
   const term = params.get('q')?.trim() ?? '';
   const selectedType = params.get('type');
   const type = selectedType === 'movie' || selectedType === 'tv' ? selectedType : 'all';
@@ -185,7 +190,7 @@ export function Discovery() {
       if (value) next.set(name, value);
       else next.delete(name);
     }
-    setParams(next);
+    void navigate({ search: discoverySearch(next) });
   }
   function setFilters({ from, to, genre, rating: [min, max], region, providers }: Filters) {
     update({
@@ -204,6 +209,7 @@ export function Discovery() {
     queryFn: () => api<WatchProvider[]>(`/discovery/providers?region=${encodeURIComponent(filters.region || servicesRegion)}`),
     staleTime: listsTtl,
   });
+  // Only a title of the library has a download.
   const sorts: { value: DiscoverySort; label: string }[] = [
     { value: 'popularity.asc', label: t('Popularity (asc)') },
     { value: 'popularity.desc', label: t('Popularity (desc)') },
@@ -211,10 +217,18 @@ export function Discovery() {
     { value: 'release.desc', label: t('Release date (desc)') },
     { value: 'rating.asc', label: t('TMDB rating (asc)') },
     { value: 'rating.desc', label: t('TMDB rating (desc)') },
+    ...(library ? [
+      { value: 'available.asc' as const, label: t('Available (asc)') },
+      { value: 'available.desc' as const, label: t('Available (desc)') },
+    ] : []),
   ];
-  const sort = sorts.find((option) => option.value === params.get('sort'))?.value ?? 'popularity.desc';
+  const initialSort = 'popularity.desc';
+  const sort = sorts.find((option) => option.value === params.get('sort'))?.value ?? initialSort;
   const request = new URLSearchParams(params);
   request.delete('page');
+  // The server names the scope of the titles of the library `library`.
+  request.delete('catalog');
+  if (library) request.set('library', '1');
   request.set('sort', sort);
   if (filters.region) request.set('country', filters.region);
   else request.delete('country');
@@ -223,6 +237,9 @@ export function Discovery() {
   else request.delete('region');
   const query = `/discovery?${request}`;
   const selection = useSelection();
+  const [removal, setRemoval] = useState<PlanRequest | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [addingManually, setAddingManually] = useState(false);
   useEffect(() => selection.clear(), [query]);
   const { data, error, isFetchingNextPage, fetchNextPage, hasNextPage, refetch } = useInfiniteQuery({
     queryKey: [query],
@@ -230,13 +247,16 @@ export function Discovery() {
     initialPageParam: 1,
     getNextPageParam: (last) => (last.page < last.totalPages ? last.page + 1 : undefined),
   });
+  useLive('library.changed', () => {
+    if (library) void refetch();
+  });
   const pages = data?.pages ?? [];
   // TMDB repeats a title when the order of a list changes between two pages, so the list keeps the first one.
   const seen = new Set<string>();
-  // A search sorts the titles of each page only, so a new page goes at the end of the list.
+  // A search of TMDB sorts the titles of each page only, so a new page goes at the end of the list.
   const shown = pages.flatMap((page) => {
     const results = page.rows.flatMap((row) => row.results);
-    return term ? results.sort((a, b) => (a.sortKey ?? Infinity) - (b.sortKey ?? Infinity)) : results;
+    return term && !library ? results.sort((a, b) => (a.sortKey ?? Infinity) - (b.sortKey ?? Infinity)) : results;
   }).filter((result) => {
     const key = `${result.mediaType}:${result.tmdbId}`;
     if (seen.has(key)) return false;
@@ -250,6 +270,9 @@ export function Discovery() {
     return true;
   });
   const hasResults = shown.length > 0 || people.length > 0;
+  // With no title in the library and no filter, the type menu has nothing to act on.
+  const filtered = Boolean(term || selectedType || filters.from || filters.to || filters.genre || params.get('ratingMin') || params.get('ratingMax') || filters.region || filters.providers.length);
+  const libraryEmpty = library && Boolean(data) && !hasResults && !filtered;
   // The end of the page takes the next page before it reaches the screen.
   const more = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -265,20 +288,32 @@ export function Discovery() {
   return (
     <div className={page}>
       <div className={`${column} flex flex-wrap items-center justify-between gap-4`}>
-        <Text variant="title">{t('Discovery')}</Text>
+        <SubMenu
+          aria-label={t('Source')}
+          value={library ? 'library' : 'discovery'}
+          // Discovery has no download of a title.
+          onValueChange={(key) => update({ catalog: key === 'library' ? '1' : '', ...(key === 'discovery' && sort.startsWith('available.') ? { sort: '' } : {}) })}
+          items={[
+            { value: 'discovery', label: t('Discovery') },
+            { value: 'library', label: t('My catalog') },
+          ]}
+        />
         <div className="flex flex-wrap items-center gap-4 max-sm:w-full max-sm:gap-2">
-          <SubMenu
-            aria-label={t('Type')}
-            value={type}
-            onValueChange={(key) => update({ type: key === 'all' ? '' : key })}
-            items={[
-              { value: 'all', label: t('All') },
-              { value: 'movie', label: t('Movies') },
-              { value: 'tv', label: t('Series') },
-            ]}
-          />
+          {library && <BulkActions selection={selection} onRemove={setRemoval} />}
+          {!libraryEmpty && (
+            <SubMenu
+              aria-label={t('Type')}
+              value={type}
+              onValueChange={(key) => update({ type: key === 'all' ? '' : key })}
+              items={[
+                { value: 'all', label: t('All') },
+                { value: 'movie', label: t('Movies') },
+                { value: 'tv', label: t('Series') },
+              ]}
+            />
+          )}
           <div className="flex items-center gap-4 max-sm:gap-2 max-sm:ml-auto">
-            <Dropdown label={t('Sort by')} hideLabel reserve={false} icon={<ArrowUpDown />} value={sort} options={sorts} onValueChange={(value) => update({ sort: value === 'popularity.desc' ? '' : value ?? '' })} />
+            <Dropdown label={t('Sort by')} hideLabel reserve={false} icon={<ArrowUpDown />} value={sort} options={sorts} onValueChange={(value) => update({ sort: value === initialSort ? '' : value ?? '' })} />
             <Panel
               label={t('Filters')}
               title={t('Apply filter')}
@@ -290,9 +325,13 @@ export function Discovery() {
             >
               <FilterPanel filters={filters} lists={lists.data} providers={providers.data} onChange={setFilters} />
             </Panel>
+            <ActionMenu label={t('More actions')} items={[{ label: t('Import'), onClick: () => setImporting(true) }, { label: t('Add manually'), onClick: () => setAddingManually(true) }]} />
           </div>
         </div>
       </div>
+      <ImportBackupDialog open={importing} onClose={() => setImporting(false)} />
+      <AddManuallyDialog open={addingManually} onClose={() => setAddingManually(false)} />
+      <PlanDialog request={removal} onClose={() => setRemoval(null)} onDone={() => selection.clear()} />
       {pages[0]?.needsMatch && <Alert tone="warning">{t('This ID does not match exactly one series. Select the right one.')}</Alert>}
       {error && !hasResults ? (
         <LoadFailed onRetry={() => void refetch()} />
@@ -301,7 +340,7 @@ export function Discovery() {
           <Spinner size="lg" label={t('Loading')} />
         </div>
       ) : !hasResults ? (
-        <EmptyState>{t(term ? 'No titles match.' : 'No titles.')}</EmptyState>
+        <EmptyState>{libraryEmpty ? t('Your catalog is empty. Search for a title to add it.') : t(term || library ? 'No titles match.' : 'No titles.')}</EmptyState>
       ) : (
         <>
           {people.length > 0 && (
@@ -319,7 +358,7 @@ export function Discovery() {
             <Gallery>
               {shown.map((result) => {
                 const key = `${result.mediaType}:${result.tmdbId}`;
-                return <ResultItem key={key} result={result} selected={term ? selection.has(key) : undefined} onSelectedChange={term ? () => selection.toggle(key) : undefined} />;
+                return <ResultItem key={key} result={result} selected={term || library ? selection.has(key) : undefined} onSelectedChange={term || library ? () => selection.toggle(key) : undefined} />;
               })}
             </Gallery>
           </div>

@@ -190,6 +190,23 @@ describe('tmdb client', () => {
     expect(meta.certification).toBe('TV-MA');
   });
 
+  it('reads the popularity and the countries of origin of a title', async () => {
+    const { send } = fakeTmdb({
+      '/movie/603': () => json({ ...movie, popularity: 61.5, origin_country: ['US', 'AU'] }),
+      '/tv/1396': () => json({ ...series, seasons: [], popularity: 0, origin_country: ['US'] }),
+    });
+    const tmdb = client(send);
+    expect(await tmdb.details('movie', 603)).toMatchObject({ popularity: 61.5, countries: ['US', 'AU'] });
+    expect(await tmdb.details('tv', 1396)).toMatchObject({ popularity: 0, countries: ['US'] });
+  });
+
+  it('keeps a null popularity and no country when TMDB has none', async () => {
+    const { send } = fakeTmdb({ '/movie/603': () => json(movie) });
+    const meta = await client(send).details('movie', 603);
+    expect(meta.popularity).toBeNull();
+    expect(meta.countries).toEqual([]);
+  });
+
   it('reads a series, keeps the TVDB ID apart, and treats a zero rating or runtime as unknown', async () => {
     const { send } = fakeTmdb({ '/tv/1396': (url) => json(url.searchParams.get('language') === 'es'
       ? { seasons: [{ season_number: 1, name: 'Temporada 1' }] }

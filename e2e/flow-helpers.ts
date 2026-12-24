@@ -11,7 +11,7 @@ export async function signIn(page: Page) {
   await page.goto(URL_BASE);
   await page.getByLabel('Password').fill(OWNER.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('link', { name: 'Catalog', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Discovery', exact: true })).toBeVisible();
 }
 
 export const section = (page: Page, name: string) => page.getByRole('link', { name, exact: true }).click();
@@ -20,6 +20,8 @@ export const openActivity = (page: Page) => page.locator('a[href$="/activity"]')
 // For a series with one season, give the name of the season. Add adds such a series at once only after the page has its
 // seasons, and the page then shows the season.
 export async function addFromSearch(page: Page, query: string, heading: string, season?: string) {
+  // The search of My catalog stays in the library, so the search of TMDB starts in Discovery.
+  await page.goto(`${URL_BASE}/discovery`);
   const box = page.getByRole('searchbox', { name: 'Search', exact: true });
   await box.fill(query);
   await box.press('Enter');

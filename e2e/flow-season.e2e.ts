@@ -61,7 +61,7 @@ test('series: add, season pack, crash, import', async ({ page }, info) => {
     expect(imported.map((file) => readFileSync(file, 'utf8'))).toEqual(Object.values(completed));
     expectOnePack();
 
-    await section(page, 'Catalog');
+    await section(page, 'Discovery');
     await page.getByRole('link', { name: /^Show Name Series\b/ }).click();
     await expect(page.getByRole('heading', { name: 'Show Name (2020)' })).toBeVisible();
     await expect(page.getByText('8.1', { exact: true })).toBeVisible();

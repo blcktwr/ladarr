@@ -50,7 +50,7 @@ test('deletes a season of a series and a movie from the queue with the modal of 
   expect(stack.qbit.calls).toContainEqual(expect.objectContaining({ path: 'torrents/delete', body: expect.stringContaining('"deleteFiles":"true"') }));
 
   // The catalog keeps the series and the movie.
-  await page.locator('a[href$="/catalog"]').click();
+  await page.locator('a[href$="/discovery?catalog"]').click();
   await expect(page.getByText('Show Name', { exact: true })).toBeVisible();
   await expect(page.getByText('Movie Name', { exact: true })).toBeVisible();
   await page.locator('a[href$="/activity"]').click();
@@ -71,7 +71,7 @@ test('deletes a season of a series and a movie from the queue with the modal of 
   expect(stack.qbit.calls.some((call) => call.path === 'torrents/delete' && call.body?.includes('"deleteFiles":"false"'))).toBe(false);
 
   // The catalog loses the movie too.
-  await page.locator('a[href$="/catalog"]').click();
+  await page.locator('a[href$="/discovery?catalog"]').click();
   await expect(page.getByText('Movie Name', { exact: true })).toHaveCount(0);
 });
 
