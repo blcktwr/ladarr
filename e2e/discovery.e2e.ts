@@ -331,7 +331,7 @@ test('the Discovery item opens the page with a row for each list', async ({ page
 
   // The sort reads the lists again from the first page.
   await page.getByRole('combobox').click();
-  await page.getByRole('option', { name: 'TMDB rating (desc)' }).click();
+  await page.getByRole('option', { name: 'TMDB rating' }).click();
   await expect(main.getByRole('link', { name: /Bench Movie Bravo/ })).toBeVisible();
 
   // The genre of the filter panel reaches both lists.

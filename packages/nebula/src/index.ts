@@ -26,6 +26,7 @@ export { Field } from './components/Field.tsx';
 export { DropFileField, FileField } from './components/FileField.tsx';
 export { Form } from './components/Form.tsx';
 export { Gallery } from './components/Gallery.tsx';
+export { Group } from './components/Group.tsx';
 export { Hint } from './components/Hint.tsx';
 export { List } from './components/List.tsx';
 export { Loading } from './components/Loading.tsx';

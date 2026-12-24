@@ -1,7 +1,7 @@
-import type { DiscoveryFilters, DiscoveryPage, DiscoverySort, PlanRequest, WatchProvider } from '@ladarr/shared/types';
+import type { DiscoveryFilters, DiscoveryPage, PlanRequest, WatchProvider } from '@ladarr/shared/types';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { ArrowUpDown, SlidersHorizontal } from 'lucide-react';
-import { ActionMenu, Avatar, Button, Dropdown, EmptyState, Field, Gallery, Panel, SearchField, Slider, Spinner, SubMenu, Text, Tile } from 'nebula';
+import { ArrowDown, ArrowUp, ArrowUpDown, SlidersHorizontal } from 'lucide-react';
+import { ActionMenu, Avatar, Button, Dropdown, EmptyState, Field, Gallery, Group, Panel, SearchField, Slider, Spinner, SubMenu, Text, Tile } from 'nebula';
 import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router';
 import { Alert } from '../../components/alert.tsx';
@@ -210,20 +210,17 @@ export function Discovery() {
     staleTime: listsTtl,
   });
   // Only a title of the library has a download.
-  const sorts: { value: DiscoverySort; label: string }[] = [
-    { value: 'popularity.asc', label: t('Popularity (asc)') },
-    { value: 'popularity.desc', label: t('Popularity (desc)') },
-    { value: 'release.asc', label: t('Release date (asc)') },
-    { value: 'release.desc', label: t('Release date (desc)') },
-    { value: 'rating.asc', label: t('TMDB rating (asc)') },
-    { value: 'rating.desc', label: t('TMDB rating (desc)') },
-    ...(library ? [
-      { value: 'available.asc' as const, label: t('Available (asc)') },
-      { value: 'available.desc' as const, label: t('Available (desc)') },
-    ] : []),
+  const sortFields = [
+    { value: 'popularity', label: t('Popularity') },
+    { value: 'release', label: t('Release date') },
+    { value: 'rating', label: t('TMDB rating') },
+    ...(library ? [{ value: 'available', label: t('Available') }] : []),
   ];
   const initialSort = 'popularity.desc';
-  const sort = sorts.find((option) => option.value === params.get('sort'))?.value ?? initialSort;
+  const sort = sortFields.flatMap(({ value }) => [`${value}.asc`, `${value}.desc`]).find((value) => value === params.get('sort')) ?? initialSort;
+  const [sortField, direction] = sort.split('.');
+  const ascending = direction === 'asc';
+  const setSort = (value: string) => update({ sort: value === initialSort ? '' : value });
   const request = new URLSearchParams(params);
   request.delete('page');
   // The server names the scope of the titles of the library `library`.
@@ -313,7 +310,12 @@ export function Discovery() {
             />
           )}
           <div className="flex items-center gap-4 max-sm:gap-2 max-sm:ml-auto">
-            <Dropdown label={t('Sort by')} hideLabel reserve={false} icon={<ArrowUpDown />} value={sort} options={sorts} onValueChange={(value) => update({ sort: value === initialSort ? '' : value ?? '' })} />
+            <Group>
+              <Dropdown label={t('Sort by')} hideLabel reserve={false} icon={<ArrowUpDown />} value={sortField} options={sortFields} onValueChange={(field) => setSort(`${field}.${direction}`)} />
+              <Button iconOnly aria-label={t(ascending ? 'Ascending' : 'Descending')} onClick={() => setSort(`${sortField}.${ascending ? 'desc' : 'asc'}`)}>
+                {ascending ? <ArrowUp /> : <ArrowDown />}
+              </Button>
+            </Group>
             <Panel
               label={t('Filters')}
               title={t('Apply filter')}

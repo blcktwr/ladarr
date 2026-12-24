@@ -382,7 +382,7 @@ test.describe('phone', () => {
     near(sort.width, sort.bottom - sort.top, 'width of the sort button, against its height', 2);
     // A text for a screen reader only (1px or less) does not show.
     const shown = await main(page)
-      .getByText('Popularity (desc)', { exact: true })
+      .getByText('Popularity', { exact: true })
       .evaluateAll((nodes) => nodes.filter((node) => node.checkVisibility() && node.getBoundingClientRect().width > 1 && node.getBoundingClientRect().height > 1).length);
     expect(shown, 'texts of the sort value on the screen').toBe(0);
   });
@@ -453,7 +453,7 @@ test.describe('phone', () => {
   test('a choice in the sort of discovery goes to the address and closes the list', async ({ page }) => {
     await openDiscovery(page);
     await sortBy(page).click();
-    await page.getByRole('option', { name: 'TMDB rating (desc)', exact: true }).click();
+    await page.getByRole('option', { name: 'TMDB rating', exact: true }).click();
     await expect(page).toHaveURL(/[?&]sort=rating\.desc(&|$)/);
     await expect(page.getByRole('listbox')).toBeHidden();
   });
@@ -560,7 +560,7 @@ test.describe('desktop', () => {
 
   test('the sort of discovery shows its value in a wide field', async ({ page }) => {
     await openDiscovery(page);
-    await expect(sortBy(page).getByText('Popularity (desc)', { exact: true })).toBeVisible();
+    await expect(sortBy(page).getByText('Popularity', { exact: true })).toBeVisible();
     expect((await box(sortBy(page))).width, 'width of the sort field').toBeGreaterThan(150);
   });
 

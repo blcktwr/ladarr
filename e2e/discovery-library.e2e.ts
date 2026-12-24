@@ -129,10 +129,10 @@ test('My catalog has the filters and the sorts of Discovery, and the sorts by Av
   const sort = main(page).getByRole('combobox', { name: 'Sort by', exact: true });
   const filters = page.getByRole('button', { name: 'Filters' });
   const close = page.getByRole('button', { name: 'Close' });
-  const shared = ['Popularity (asc)', 'Popularity (desc)', 'Release date (asc)', 'Release date (desc)', 'TMDB rating (asc)', 'TMDB rating (desc)'];
+  const shared = ['Popularity', 'Release date', 'TMDB rating'];
 
   async function check(options: string[]) {
-    await expect(sort).toContainText('Popularity (desc)');
+    await expect(sort).toContainText('Popularity');
     await sort.click();
     await expect(page.getByRole('option')).toHaveText(options);
     await page.keyboard.press('Escape');
@@ -150,10 +150,34 @@ test('My catalog has the filters and the sorts of Discovery, and the sorts by Av
 
   await page.goto(`${URL_BASE}/discovery?catalog`);
   await expect(posters(page)).toHaveText([/Show Name/, /Two Seasons/, /Movie Name/]);
-  await check([...shared, 'Available (asc)', 'Available (desc)']);
+  await check([...shared, 'Available']);
 
   await source(page, 'Discovery').click();
   await check(shared);
+});
+
+test('the arrow button changes the direction of the sort, and the dropdown keeps it', async ({ page }) => {
+  const sort = main(page).getByRole('combobox', { name: 'Sort by', exact: true });
+  const ascending = main(page).getByRole('button', { name: 'Ascending', exact: true });
+  const descending = main(page).getByRole('button', { name: 'Descending', exact: true });
+  const sorted = (value: string | null) => expect(page).toHaveURL((url) => url.searchParams.get('sort') === value);
+  await page.goto(`${URL_BASE}/discovery?catalog`);
+
+  await descending.click();
+  await sorted('popularity.asc');
+  await expect(posters(page)).toHaveText([/Movie Name/, /Two Seasons/, /Show Name/]);
+
+  await sort.click();
+  await page.getByRole('option', { name: 'Release date', exact: true }).click();
+  await sorted('release.asc');
+
+  await ascending.click();
+  await sorted('release.desc');
+  await expect(sort).toContainText('Release date');
+
+  await sort.click();
+  await page.getByRole('option', { name: 'Popularity', exact: true }).click();
+  await sorted(null);
 });
 
 test('the country and the streaming services filter My catalog, and the source menu keeps them and the sort', async ({ page }) => {
@@ -205,12 +229,14 @@ test('a switch to Discovery drops a sort by Available and keeps the filters', as
   const sort = main(page).getByRole('combobox', { name: 'Sort by', exact: true });
   await page.goto(`${URL_BASE}/discovery?catalog&type=tv&region=US`);
   await sort.click();
-  await page.getByRole('option', { name: 'Available (desc)', exact: true }).click();
-  await expect(page).toHaveURL((url) => url.searchParams.get('sort') === 'available.desc');
+  await page.getByRole('option', { name: 'Available', exact: true }).click();
+  await main(page).getByRole('button', { name: 'Descending', exact: true }).click();
+  await expect(page).toHaveURL((url) => url.searchParams.get('sort') === 'available.asc');
 
   await source(page, 'Discovery').click();
   await expect(page).toHaveURL((url) => !url.searchParams.has('catalog') && !url.searchParams.has('sort') && url.searchParams.get('type') === 'tv' && url.searchParams.get('region') === 'US');
-  await expect(sort).toContainText('Popularity (desc)');
+  await expect(sort).toContainText('Popularity');
+  await expect(main(page).getByRole('button', { name: 'Descending', exact: true })).toBeVisible();
 });
 
 test('a service that no title of My catalog has shows that no titles match', async ({ page }) => {

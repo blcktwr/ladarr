@@ -1,9 +1,9 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
-import { ActionMenu, Activity, alert, Alerts, Backdrop, Background, Badge, Button, Checkbox, Confirm, Details, Divider, Dropdown, EmptyState, Field, Form, Gallery, Hint, List, Loading, Modal, Navbar, Pagination, Pane, Panel, Progress, Row, Score, SearchField, Section, SideMenu, Slider, Spinner, SubMenu, Switch, Table, TagInput, Text, Thumbnail } from './index.ts';
+import { ActionMenu, Activity, alert, Alerts, Backdrop, Background, Badge, Button, Checkbox, Confirm, Details, Divider, Dropdown, EmptyState, Field, Form, Gallery, Group, Hint, List, Loading, Modal, Navbar, Pagination, Pane, Panel, Progress, Row, Score, SearchField, Section, SideMenu, Slider, Spinner, SubMenu, Switch, Table, TagInput, Text, Thumbnail } from './index.ts';
 import { BlockedIcon, DownloadIcon, ImportingIcon, PausedIcon, SearchingIcon, ValidatingIcon, WaitingIcon } from './index.ts';
-import { Menu as MenuIcon, Play, Plus, SlidersHorizontal } from 'lucide-react';
+import { ArrowDown, Menu as MenuIcon, Play, Plus, SlidersHorizontal } from 'lucide-react';
 
 const variants = ['primary', 'ghost', 'danger', 'ghost-danger', 'link', 'link-inherit'];
 const label = variant => variant[0].toUpperCase() + variant.slice(1).replace('-', ' ');
@@ -360,7 +360,7 @@ const Sheet = () => {
           <section className={card}>
             <h1 className={h1}>Dropdown</h1>
             <Pane>
-              <div className="flex flex-wrap items-end gap-6"><Dropdown label="Label" options={options} defaultValue="Option 1" /><Dropdown label="Label" options={options} defaultValue="Option 1" /><Dropdown label="Label" options={many} defaultValue="Option 30" /></div>
+              <div className="flex flex-wrap items-end gap-6"><Dropdown label="Label" options={options} defaultValue="Option 1" /><Dropdown label="Label" options={options} defaultValue="Option 1" /><Dropdown label="Label" options={many} defaultValue="Option 30" /><Group><Dropdown options={options} defaultValue="Option 1" /><Button iconOnly aria-label="Descending"><ArrowDown /></Button></Group></div>
             </Pane>
           </section>
           <section className={wide}>
