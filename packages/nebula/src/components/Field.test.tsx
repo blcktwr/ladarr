@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { Field } from '../index.ts';
 
 describe('Field', () => {
@@ -48,5 +48,74 @@ describe('Field', () => {
     expect(field.contains(action)).toBe(false);
     expect(action.parentElement).toBe(field.parentElement);
     expect(field.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  const input = () => screen.getByLabelText('Password') as HTMLInputElement;
+  const reveal = () => screen.getByRole('button', { name: 'Show password' }) as HTMLButtonElement;
+
+  it('renders a reveal button that is not pressed for a password', () => {
+    render(<Field label="Password" type="password" revealLabel="Show password" />);
+
+    expect(input().type).toBe('password');
+    expect(reveal().getAttribute('aria-pressed')).toBe('false');
+    expect(reveal().type).toBe('button');
+  });
+
+  it('shows the password on a click and hides it on the next, and keeps the value', () => {
+    render(<Field label="Password" type="password" revealLabel="Show password" defaultValue="hunter2" />);
+
+    fireEvent.click(reveal());
+    expect(input().type).toBe('text');
+    expect(input().value).toBe('hunter2');
+    expect(reveal().getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(reveal());
+    expect(input().type).toBe('password');
+    expect(input().value).toBe('hunter2');
+    expect(reveal().getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('keeps a typed value on a toggle', () => {
+    render(<Field label="Password" type="password" revealLabel="Show password" />);
+
+    fireEvent.change(input(), { target: { value: 'typed' } });
+    fireEvent.click(reveal());
+
+    expect(input().value).toBe('typed');
+  });
+
+  it('does not submit the form on a reveal', () => {
+    const onSubmit = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
+    render(
+      <form onSubmit={onSubmit}>
+        <Field label="Password" type="password" revealLabel="Show password" />
+      </form>,
+    );
+
+    fireEvent.click(reveal());
+
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('disables the reveal button with the field', () => {
+    render(<Field label="Password" type="password" revealLabel="Show password" disabled />);
+
+    expect(reveal().disabled).toBe(true);
+    fireEvent.click(reveal());
+    expect(input().type).toBe('password');
+  });
+
+  it('renders no button for a password without revealLabel', () => {
+    render(<Field label="Password" type="password" />);
+
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(input().type).toBe('password');
+  });
+
+  it.each(['text', 'email', undefined])('renders no button for the type %s', (type) => {
+    render(<Field label="Password" type={type} revealLabel="Show password" />);
+
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(input().type).toBe(type ?? 'text');
   });
 });
