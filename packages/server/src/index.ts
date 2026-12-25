@@ -79,7 +79,7 @@ const watch = createWatch({ queue, finder, clients });
 const importStatus = createImportStatus(events);
 const worker = createWorker(
   save,
-  jobHandlers({ backupDir: config.backupDir, events, save, tmdb, enqueue: (input) => worker.enqueue(input), clients, queue, finder, indexers, importStatus }),
+  jobHandlers({ backupDir: config.backupDir, events, save, tmdb, enqueue: (input) => worker.enqueue(input), clients, queue, finder, indexers, importStatus, opensubtitlesUrl: config.opensubtitlesUrl }),
 );
 // A lease from the previous process cannot still have a worker.
 for (const job of Object.values(db.data.jobs)) {

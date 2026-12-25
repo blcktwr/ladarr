@@ -5,6 +5,7 @@ import { clock, summarize } from '../library/tools/api.ts';
 import { seriesCounts } from '../library/library.ts';
 import { downloadedQuality } from '../library/grab/upgrades.ts';
 import { visibleTitle } from './banned.ts';
+import { subtitlesOf } from './subtitles.ts';
 import type { Db, Episode, Events, Title } from '../types.ts';
 import { normalizeNumbering, releasePoint, seasonRevision } from '@ladarr/shared/numbering';
 import type { Override } from '@ladarr/shared/enums';
@@ -120,6 +121,8 @@ export function detail(title: Title): TitleDetail {
     seasons,
     downloadedQualities: downloadedQualitiesOf(title),
     numbering: title.numbering ?? { revision: 0, ranges: [] },
+    languageProfile: title.languageProfile ?? null,
+    subtitles: subtitlesOf(title),
   };
 }
 

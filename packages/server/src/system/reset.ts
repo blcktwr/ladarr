@@ -7,6 +7,7 @@ import { createQbittorrent } from '../library/downloads/qbittorrent.ts';
 import { ownsUpload } from '../library/downloads/queue.ts';
 import { inside, sameIdentity } from '../library/roots.ts';
 import { sameSeen, seeFile, torrentsForRemoval } from '../library/tools/remove.ts';
+import { writtenSubtitles } from '../subtitles/records.ts';
 import type { JournalStep, Root, Seen } from '../types.ts';
 
 function ignoreMissing(error: NodeJS.ErrnoException) {
@@ -59,7 +60,9 @@ async function libraryFiles(configDir: string) {
     files.set(found.abs, { root, path, seen: found.seen });
   }
 
-  for (const file of Object.values(db.data.files)) await add(file.titleKey, file.path);
+  for (const file of Object.values(db.data.files)) {
+    for (const path of [file.path, ...writtenSubtitles(file)]) await add(file.titleKey, path);
+  }
   for (const journal of Object.values(db.data.imports)) {
     for (const step of journal.steps) {
       if (journal.kind !== 'rename') {

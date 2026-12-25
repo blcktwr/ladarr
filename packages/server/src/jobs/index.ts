@@ -19,10 +19,12 @@ import { queueRssHandler } from './queue-rss.ts';
 import { queueSearchHandler } from './queue-search.ts';
 import { queueSendHandler } from './queue-send.ts';
 import { queueSweepHandler } from './queue-sweep.ts';
+import { subtitlesRetryHandler } from './subtitles-retry.ts';
+import { subtitlesSearchHandler } from './subtitles-search.ts';
 import { webhookDeliverHandler } from './webhook-deliver.ts';
 import type { Handler, IndexDeps } from '../types.ts';
 
-export function jobHandlers({ backupDir, events, save, tmdb, enqueue, clients, queue, finder, indexers, importStatus }: IndexDeps): Record<string, Handler> {
+export function jobHandlers({ backupDir, events, save, tmdb, enqueue, clients, queue, finder, indexers, importStatus, opensubtitlesUrl }: IndexDeps): Record<string, Handler> {
   return {
     'backup.auto': backupAutoHandler(backupDir),
     'library.scan': libraryScanHandler({ events, queue, clients }),
@@ -40,6 +42,8 @@ export function jobHandlers({ backupDir, events, save, tmdb, enqueue, clients, q
     'import.run': importRunHandler({ queue, events, clients, save, status: importStatus, partial: finder.partial }),
     'import.resume': importResumeHandler(),
     'import.local': importLocalHandler({ queue, clients }),
+    'subtitles.search': subtitlesSearchHandler({ events, opensubtitlesUrl }),
+    'subtitles.retry': subtitlesRetryHandler({ enqueue }),
     ...webhookDeliverHandler({}),
     ...pushDeliverHandler({}),
   };

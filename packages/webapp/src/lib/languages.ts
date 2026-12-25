@@ -1,3 +1,8 @@
+import { getLanguage } from '../i18n/index.ts';
+
+// The name of a language of ISO 639-1, in the language of the page.
+export const languageName = (code: string) => new Intl.DisplayNames(getLanguage(), { type: 'language' }).of(code) ?? code;
+
 // The languages that an indexer can prefer. The value is the language code that TMDB uses, and the name is the key of
 // its translation.
 export const languages = [

@@ -32,6 +32,17 @@ test('the torrent tab of a downloaded file shows the torrent information and its
     // The three fields of the file come first, and the information of the torrent follows them.
     await expect(panel.getByRole('term')).toHaveText(['Name', 'Hash', 'Original file', 'Pieces', 'Size', 'Resolution', 'Quality', 'Comment']);
     await expect(panel.getByRole('definition')).toHaveText([MOVIE_RELEASE, hash, original, '1 (16.0 KiB)', '2.0 KiB', '1080p', 'BluRay', 'A comment from the writer']);
+    // Name, Hash, and Original file take one row each: each term is below the one before, with the same left edge.
+    const [nameTerm, hashTerm, originalTerm] = await panel.getByRole('term').evaluateAll((terms) =>
+      terms.slice(0, 3).map((term) => {
+        const { x, y, height } = term.getBoundingClientRect();
+        return { x, y, height };
+      }),
+    );
+    expect(hashTerm!.y).toBeGreaterThan(nameTerm!.y + nameTerm!.height);
+    expect(originalTerm!.y).toBeGreaterThan(hashTerm!.y + hashTerm!.height);
+    expect(hashTerm!.x).toBeCloseTo(nameTerm!.x, 0);
+    expect(originalTerm!.x).toBeCloseTo(nameTerm!.x, 0);
     await expect(panel.getByRole('heading', { name: 'Files (2)', exact: true })).toBeVisible();
     const tree = panel.getByRole('tree', { name: 'Files in the torrent' });
     await expect(tree.getByRole('treeitem', { name: `${video} 1000 B`, exact: true })).toBeVisible();

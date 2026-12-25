@@ -1313,6 +1313,9 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
         queue.block(entry, problem, cause, problem.code, said ? null : steps.blocked(problem, phase, { data: resultOf(entry, problem.code, null) }));
         if (paused) queue.pause(entry, cause);
       }
+      // A release that the user chose goes to the client for the episodes that it holds, also when the rest of the season stops.
+      for (const torrent of Object.values(item.selected)) if (torrent.status === 'prepared' && torrent.release.manual) torrent.send = true;
+      queue.updateItem(item, { selected: item.selected });
       sendPrepared(item);
     };
     for (const entry of left) {

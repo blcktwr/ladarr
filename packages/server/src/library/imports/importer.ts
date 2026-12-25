@@ -1,6 +1,6 @@
 import { type ImportCheckId, IMPORT_CHECK_IDS } from '@ladarr/shared/enums';
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, lstatSync } from 'node:fs';
 import { copyFile as fsCopyFile, link as fsLink, lstat, mkdir, readdir, realpath, rename as fsRename, rm, stat, statfs, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { db } from '../../core/db.ts';
@@ -19,6 +19,9 @@ import { autoUpgrading, entryId, isActive, ownsUpload, phaseOfEntry } from '../d
 import * as lines from '../downloads/steps.ts';
 import { checkRoot, sameIdentity } from '../roots.ts';
 import { pendingFile } from './reconcile.ts';
+import { subtitlesSearchJob } from '../../jobs/subtitles-search.ts';
+import { subtitlePath } from '../../subtitles/files.ts';
+import { writtenSubtitles } from '../../subtitles/records.ts';
 import { MAX_IMPORT_ATTEMPTS } from './limits.ts';
 import type { ClientHandle, Episode, Fs, ImporterDeps, ImporterFound, ImportJournal, JournalStep, MediaFile, ProbeResult, QueueEntry, Title, Torrent } from '../../types.ts';
 
@@ -753,7 +756,16 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
     if (!info.isFile() || (step.stagedIdentity && !sameIdentity(step.stagedIdentity, info))) throw new ImportProblem('file_unreadable');
     // No await from here, so the record changes in one step. A restart can find the record at the new path already.
     const file = Object.values(db.data.files).find((item) => item.titleKey === journal.titleKey && (item.path === step.replaces || item.path === step.dest));
-    if (file) Object.assign(file, { path: step.dest, sizeBytes: info.size, mtimeMs: info.mtimeMs, missing: false });
+    if (file) {
+      Object.assign(file, { path: step.dest, sizeBytes: info.size, mtimeMs: info.mtimeMs, missing: false });
+      for (const item of file.subtitles ?? []) {
+        if (!item.path || item.source === 'file') continue;
+        const to = subtitlePath(step.dest, item.language);
+        if (to === item.path || taken(join(rootReal, item.path), join(rootReal, to))) continue;
+        (step.subtitles ??= []).push({ from: item.path, to });
+        item.path = to;
+      }
+    }
     step.state = 'committed';
     const title = db.data.titles[journal.titleKey];
     if (title && step.expected) step.expected.library = libraryOf(title, step);
@@ -802,6 +814,13 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
       if (before && download && before.hash !== download.hash) db.data.replacedTorrents[before.hash] = { clientId: before.clientId, titleKey: title.key };
     };
     if (existing && !inPlace) replaced(existing.download);
+    // The subtitle files of ladarr are for the old video only. retire() deletes them.
+    const old: string[] = [];
+    if (existing && !inPlace) {
+      old.push(...writtenSubtitles(existing));
+      delete existing.subtitles;
+      delete existing.subtitlesPending;
+    }
     Object.assign(file, { sizeBytes: info.size, mtimeMs: info.mtimeMs, episodes: step.episodes, missing: false, source: inPlace ? existing!.source ?? null : parsed?.source ?? null, resolution: inPlace ? existing!.resolution ?? null : parsed?.resolution ?? null, download: inPlace ? existing!.download ?? null : download });
     file.association = step.association ? { ...step.association, originalName: file.download?.file ?? step.association.originalName, identity: { sizeBytes: info.size, mtimeMs: info.mtimeMs, dev: info.dev, ino: info.ino } } : undefined;
     db.data.files[file.id] = file;
@@ -829,10 +848,12 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
       for (const id of previous) {
         const stillUsed = title.fileId === id || title.episodes.some((e) => e.fileId === id);
         if (stillUsed || !db.data.files[id]) continue;
+        old.push(...writtenSubtitles(db.data.files[id]));
         replaced(db.data.files[id].download);
         delete db.data.files[id];
       }
     }
+    if (old.length) step.subtitles = old.map((from) => ({ from }));
     title.folder ??= step.dest.split('/')[0]!;
     if (journal.sourceBase) settleQueue(title, step);
     for (const entry of entriesOf(step.entryIds)) {
@@ -854,12 +875,24 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
     if (step.expected) step.expected.library = libraryOf(title, step);
   }
 
+  // A file of the user can have the new name. It stays, so the subtitle of ladarr stays at the old name.
+  function taken(from: string, to: string) {
+    const target = lstatSync(to, { throwIfNoEntry: false });
+    if (!target) return false;
+    const source = lstatSync(from, { throwIfNoEntry: false });
+    return source?.ino !== target.ino || source.dev !== target.dev;
+  }
+
   // The new name is the same data as the old name. The old name goes, but only when it is still that data.
   async function retireRename(step: JournalStep, rootReal: string) {
     const [old, current] = [join(rootReal, step.replaces!), join(rootReal, step.dest)];
     const [a, b, same] = await Promise.all([lstat(old).catch(() => undefined), stat(current), realpath(old).then(async (path) => path === (await realpath(current)), () => false)]);
     // A file system that ignores letter case can give both names to one entry. Then the old name must stay.
     if (a?.isFile() && !same && a.ino === b.ino && a.dev === b.dev) await unlink(old);
+    for (const { from, to } of step.subtitles ?? []) {
+      const [source, target] = [join(rootReal, from), join(rootReal, to!)];
+      if (lstatSync(source, { throwIfNoEntry: false }) && !taken(source, target)) await fsRename(source, target);
+    }
     step.state = 'retired';
   }
 
@@ -868,8 +901,9 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
     await cleanupStage(journal, step, rootReal);
     if (journal.kind === 'rename') return retireRename(step, rootReal);
     // A replaced file with another name is removed. The same name was replaced at publish.
-    if (step.replaces && step.replaces !== step.dest) {
-      await unlink(join(rootReal, step.replaces)).catch((error) => {
+    const gone = [...(step.replaces && step.replaces !== step.dest ? [step.replaces] : []), ...(step.subtitles ?? []).map((item) => item.from)];
+    for (const path of gone) {
+      await unlink(join(rootReal, path)).catch((error) => {
         if (errno(error) !== 'ENOENT') throw error;
       });
     }
@@ -1103,6 +1137,14 @@ export function createImporter({ queue, events, clients, save, probe = probeFile
           }
         }
         finishDownload(journal);
+        // A new download gets its subtitles at once. An import by hand and a rename do not search.
+        for (const step of journal.steps) {
+          const file = Object.values(db.data.files).find((file) => file.titleKey === title.key && file.path === step.dest);
+          if (!file) continue;
+          file.subtitlesPending = true;
+          // shortcut: a search of the same file that runs now takes this one in, and then the retry job searches again.
+          enqueueJob({ ...subtitlesSearchJob(file.id), priority: true });
+        }
       }
       delete db.data.imports[journal.id];
       // The files are in, so a search only targets the episodes that have no file. A download import runs it too:

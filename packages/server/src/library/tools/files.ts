@@ -7,6 +7,7 @@ import { inside } from '../imports/folder-files.ts';
 import { seeFile } from './remove.ts';
 import { ffprobeRaw } from '../probe.ts';
 import { downloadedQuality } from '../grab/upgrades.ts';
+import { profileOf, subtitleRows } from '../../subtitles/records.ts';
 import type { Db, FilesDeps, MediaFile, ProbeRaw, Stream, Title } from '../../types.ts';
 
 const KEY = /^(movie|tv):[1-9]\d*$/;
@@ -15,6 +16,8 @@ const MAX_PROBES = 3;
 
 export const fileRow = (file: MediaFile): FileRow => {
   const quality = downloadedQuality(file);
+  const title = db.data.titles[file.titleKey];
+  const profile = title && profileOf(title);
   return {
     id: file.id,
     path: file.path,
@@ -25,6 +28,7 @@ export const fileRow = (file: MediaFile): FileRow => {
     resolution: quality?.resolution ?? null,
     quality: quality?.label ?? null,
     torrent: file.download ? { hash: file.download.hash, name: file.download.name, file: file.download.file } : null,
+    subtitles: profile && file.subtitles ? subtitleRows(file, profile) : null,
   };
 };
 

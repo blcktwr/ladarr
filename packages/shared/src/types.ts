@@ -151,6 +151,32 @@ export type SeasonRow = SeasonSummary & { counts: EpisodeCounts; override: Overr
 
 export type DownloadedQuality = { resolution: number; label: string; sizeBytes: number };
 
+// ---- subtitles ----
+
+// The tool that adjusts the timing of a subtitle.
+export type SubtitleSync = 'alass' | 'ffsubsync' | 'lapse' | 'none';
+export type SubtitleSettings = {
+  sync: SubtitleSync;
+  utf8: boolean;
+  defaultProfiles: { movie: string | null; tv: string | null };
+  // The parameters of each sync tool.
+  alass: { splitPenalty: number; noSplit: boolean; fixFramerate: boolean };
+  ffsubsync: { maxOffsetSeconds: number; fixFramerate: boolean; gss: boolean };
+  lapse: { confidence: number; minShiftMs: number; snap: boolean };
+};
+export type LanguageProfile = { id: string; name: string; languages: string[] };
+export type ProviderField = { key: string; type: 'text' | 'password' | 'switch'; secret?: boolean; default?: boolean };
+export type ProviderKind = { id: string; name: string; media: MediaType[]; fields: ProviderField[] };
+// The saved values of a provider with no secret. `secrets` names the secret keys that have a value.
+export type ProviderView = { id: string; values: Record<string, string | boolean>; secrets: string[] };
+export type SubtitlesResponse = { profiles: LanguageProfile[]; providers: ProviderView[]; kinds: ProviderKind[] };
+// How the timing of a separate subtitle file matches the video.
+export type TimingSync = 'match' | 'synced' | 'none';
+// One language of one file. A null source means that the language is missing.
+export type SubtitleRow = { season: number | null; number: number | null; language: string; source: string | null; sync: TimingSync | null };
+export type FileSubtitleRow = Omit<SubtitleRow, 'season' | 'number'>;
+export type TitleSubtitles = { languages: string[]; rows: SubtitleRow[] };
+
 export type TitleDetail = TitleSummary & {
   // The bell of the title: each download of it sends a notice.
   notify: boolean;
@@ -180,6 +206,10 @@ export type TitleDetail = TitleSummary & {
   seasons: SeasonRow[];
   // The distinct qualities of the files on disk, with the highest resolution first.
   downloadedQualities: DownloadedQuality[];
+  // The language profile that the user chose for the title. Null uses the default of the media type.
+  languageProfile: string | null;
+  // Null when the search read no file of the title.
+  subtitles: TitleSubtitles | null;
   // Series only. How the releases number the seasons and the episodes.
   numbering: Numbering;
 };
@@ -214,6 +244,8 @@ export type FileRow = {
   resolution: number | null;
   quality: string | null;
   torrent: { hash: string; name?: string; file?: string } | null;
+  // The languages of the file that the last subtitle search saw, and the ones of the profile that it lacks. Null when no search read the file, or the title has no profile.
+  subtitles: FileSubtitleRow[] | null;
 };
 
 export type FileDetails =
@@ -350,6 +382,7 @@ export type SettingsData = {
   autoUpgrade: AutoUpgrade;
   bannedLanguages: string[];
   languageCountries: string[];
+  subtitles: SubtitleSettings;
 };
 
 export type SettingsResponse = {

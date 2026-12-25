@@ -1,7 +1,7 @@
-import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, PersonCredits, PlanRequest, RatingsResponse, RottenTomatoesRatings, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, SettingsResponse, TitleDetail, TitlePreview, TorrentUploadPreview } from '@ladarr/shared/types';
+import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, PersonCredits, PlanRequest, RatingsResponse, RottenTomatoesRatings, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, SettingsResponse, SubtitlesResponse, TitleDetail, TitlePreview, TitleSubtitles, TorrentUploadPreview } from '@ladarr/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowLeft, Ban, BellOff, BellRing, ChevronDown, ChevronUp, Download, Magnet, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Ban, BellOff, BellRing, ChevronDown, ChevronUp, Download, Magnet, Plus, Trash2, Volume2 } from 'lucide-react';
 import { Link as RouterLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { api, ApiError, upload } from '../../lib/api.ts';
 import { ResultItem } from '../search/result-item.tsx';
@@ -30,6 +30,7 @@ import { PlanDialog } from './library-bulk.tsx';
 import { FileInfoDialog } from './library-files.tsx';
 import { UntitledFolders } from './library-folders.tsx';
 import { AttachDownloadDialog } from './title-files.tsx';
+import { LanguageProfileDialog, SubtitleBadge } from './title-subtitles.tsx';
 
 type Target = { titleKey: string; season?: number; number?: number; numberingRevision?: number };
 
@@ -328,6 +329,7 @@ function LanguageBadge({ code }: { code: string }) {
         onClick={() => (isBanned ? void save(banned.filter((item) => item !== code)) : setAsking(true))}
       >
         {isBanned && <Ban aria-hidden="true" />}
+        <Volume2 aria-hidden="true" />
         {name}
       </Badge>
       <Modal
@@ -381,7 +383,7 @@ const heroRow = 'flex flex-wrap items-end gap-6 max-sm:grid max-sm:grid-cols-[au
 
 // The hero of a title has one shape for a movie and for a series. The parts below it are the ones that differ.
 // The children are the extra facts of a person. A photo of a person is not a poster, so it has its own size.
-function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities, onQuality, type, state, stateLabel, actions, controls, children }: { header: Header; posterSize?: 'w342' | 'h632'; mediaType?: string; tmdbId?: number; qualities?: DownloadedQuality[]; onQuality?: (quality: DownloadedQuality) => void; type?: string; state?: ThumbnailState; stateLabel?: string; actions?: ReactNode; controls?: ReactNode; children?: ReactNode }) {
+function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, subtitles, qualities, onQuality, type, state, stateLabel, actions, controls, children }: { header: Header; posterSize?: 'w342' | 'h632'; mediaType?: string; tmdbId?: number; subtitles?: TitleSubtitles | null; qualities?: DownloadedQuality[]; onQuality?: (quality: DownloadedQuality) => void; type?: string; state?: ThumbnailState; stateLabel?: string; actions?: ReactNode; controls?: ReactNode; children?: ReactNode }) {
   const facts = factsOf(header, mediaType);
   return (
     <Backdrop image={posterUrl(header.backdropPath, 'w1280') ?? ''} className="mb-8">
@@ -401,10 +403,11 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, qualities
                 <Text variant="title">{`${header.title}${header.year ? ` (${header.year})` : ''}`}</Text>
                 {mediaType !== undefined && header.imdbId !== null && <Score image={imdbLogo} label="IMDb" href={`https://www.imdb.com/title/${header.imdbId}/`} />}
               </div>
-              {(facts.length > 0 || header.originalLanguage) && (
+              {(facts.length > 0 || header.originalLanguage || subtitles) && (
                 <div className="flex flex-wrap items-center gap-2">
                   {facts.length > 0 && <Text>{facts.join(' | ')}</Text>}
                   {header.originalLanguage && <LanguageBadge code={header.originalLanguage} />}
+                  {subtitles && <SubtitleBadge subtitles={subtitles} series={mediaType === 'tv'} />}
                 </div>
               )}
             </div>
@@ -504,6 +507,7 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
   const [info, setInfo] = useState<DownloadedQuality | null>(null);
   const [adding, setAdding] = useState<{ season: number | null } | null>(null);
   const [attaching, setAttaching] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [torrent, setTorrent] = useState<TorrentSelection | null>(null);
   const previewQueue = useRef(Promise.resolve());
   const selection = useRef<TorrentSelection | null>(null);
@@ -657,6 +661,7 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
   const oneSeason = !title && seasonList.length === 1 ? seasonList[0]!.seasonNumber : null;
   // Search looks for what is missing, and Upgrade replaces a file that the library has. A series that lacks some episodes can need both.
   const hasFile = title ? (series ? (title.counts?.available ?? 0) > 0 : title.availability === 'available') : false;
+  const profiles = useQuery<SubtitlesResponse>({ queryKey: ['/subtitles'], enabled: title !== undefined }).data?.profiles;
   // A title that was searched has a target in the queue, so it has no Search of its own.
   const searched = title !== undefined && title.queueStatus !== null && title.queueStatus !== 'available';
   // The facts of a title that was just added arrive after the add. The page keeps its content, and the control that
@@ -677,6 +682,7 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
         type={contentType(header.mediaType, header.seriesType)}
         state={state?.state}
         stateLabel={state?.label}
+        subtitles={title?.subtitles}
         qualities={title?.downloadedQualities}
         onQuality={title ? setInfo : undefined}
         actions={
@@ -709,9 +715,11 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
             { label: t('Upgrade'), disabled: !hasFile, onClick: () => void upgrade() },
             { label: t('Upload torrent'), onClick: () => { setMessage(''); selectTorrent(titleKey, 'default'); } },
             { label: t('Attach download'), onClick: () => setAttaching(true) },
+            ...(title && profiles?.length ? [{ label: t('Subtitles'), onClick: () => setChoosing(true) }] : []),
           ]} />
         }
       />
+      {choosing && title && profiles?.length ? <LanguageProfileDialog title={title} profiles={profiles} onSaved={reload} onClose={() => setChoosing(false)} /> : null}
       {message && <Alert tone="danger">{message}</Alert>}
       {torrent && titleKey === torrent.titleKey && (
         <TorrentDialog

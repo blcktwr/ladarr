@@ -24,7 +24,7 @@ echo '{"format":{"duration":"2700.0","format_name":"matroska,webm"},"streams":[{
 
 // The real server (packages/server/src/index.ts) in its own process, on a temp config folder.
 // TMDB, Rotten Tomatoes, the Torznab indexer, qBittorrent, and ffprobe are local fakes. Nothing reaches a real service.
-export async function startStack() {
+export async function startStack(env: NodeJS.ProcessEnv = {}) {
   // A short path, because the folder paths show in the pages, and a long path can break a narrow layout.
   const dir = realpathSync(mkdtempSync('/tmp/ladarr-e2e-'));
   const folders = { config: join(dir, 'config'), movies: join(dir, 'movies'), tv: join(dir, 'tv'), downloads: join(dir, 'downloads'), bin: join(dir, 'bin') };
@@ -67,6 +67,8 @@ export async function startStack() {
         // The proxy ports are not part of this test stack. The tests that need them start the app directly.
         LADARR_COMPAT_PORTS: '0',
         PATH: `${folders.bin}:${process.env.PATH}`,
+        // The values that one test file adds.
+        ...env,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });

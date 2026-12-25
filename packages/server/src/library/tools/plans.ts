@@ -15,6 +15,7 @@ import { refreshJob } from '../metadata.ts';
 import { log } from '../../core/log.ts';
 import { isActive } from '../downloads/queue.ts';
 import * as steps from '../downloads/steps.ts';
+import { writtenSubtitles } from '../../subtitles/records.ts';
 import { checkRoot } from '../roots.ts';
 import type { Db, Failure, PlansDeps, Stored, Title } from '../../types.ts';
 
@@ -73,10 +74,13 @@ export function libraryPlansRouter({ tmdb, events, enqueue, queue, cancelJob, cl
   const destructive = (request: PlanRequest) => request.action === 'delete_files' || (request.action === 'remove' && request.deleteFiles === true);
   const journalOf = (key: string) => Object.values(db.data.imports).some((journal) => journal.titleKey === key);
 
+  // A torrent that cannot be deleted does not stop the removal.
   async function removeTorrents(refs: { clientId: string; hash: string }[], title: Title, season?: number, points?: Set<string>) {
+    // A client that failed is not asked again, so many torrents do not mean many timeouts.
+    const down = new Set<string>();
     for (const ref of refs) {
       const client = clients?.get(ref.clientId);
-      if (!client) return false;
+      if (!client || down.has(ref.clientId)) continue;
       try {
         if (season !== undefined) {
           const files = await client.api.files(ref.hash);
@@ -87,10 +91,9 @@ export function libraryPlansRouter({ tmdb, events, enqueue, queue, cancelJob, cl
         await removeTorrent(client, ref, title);
       } catch (error) {
         log.warn('could not remove torrent', { clientId: ref.clientId, hash: ref.hash, error: String(error) });
-        return false;
+        down.add(ref.clientId);
       }
     }
-    return true;
   }
 
   // The real path of the root, or the reason that the files cannot be touched now.
@@ -227,6 +230,13 @@ export function libraryPlansRouter({ tmdb, events, enqueue, queue, cancelJob, cl
       }
       const outcome = await retireFile(root.real, file.path, stored.seen.get(file.id) ?? null);
       if (outcome.ok) {
+        // The subtitle files of ladarr go with their video. The files of the user stay.
+        const record = db.data.files[file.id];
+        for (const path of record ? writtenSubtitles(record) : []) {
+          const found = await seeFile(root.real, path);
+          const removed = 'reason' in found ? found : await retireFile(root.real, path, found.seen);
+          if ('reason' in removed) result.failed.push({ path, reason: removed.reason });
+        }
         retired.push(file.id);
         if (outcome.how === 'deleted') result.deleted++;
       } else {
@@ -286,14 +296,9 @@ export function libraryPlansRouter({ tmdb, events, enqueue, queue, cancelJob, cl
             const removed = new Set(entries.filter((entry) => entry.titleKey === row.key && (season === undefined || inSeason(entry, season, stored.points))));
             const files = Object.values(db.data.files);
             const ids = new Set(stored.ids.get(row.key));
-            // A torrent of a client that is gone cannot be deleted, so it does not stop the removal.
-            const past = (title.torrents ?? []).filter((torrent) => (season === undefined || inSeason(torrent, season, stored.points)) && db.data.downloadClients.some(({ id }) => id === torrent.clientId));
+            const past = (title.torrents ?? []).filter((torrent) => season === undefined || inSeason(torrent, season, stored.points));
             const refs = torrentsForRemoval([...removed], entries.filter((entry) => !removed.has(entry)), files.filter((file) => ids.has(file.id)), files.filter((file) => !ids.has(file.id)), db.data.queueItems, past);
-            if (!(await removeTorrents(refs, title, season, stored.points))) {
-              skip(row.key, 'torrent_not_deleted');
-              await db.write();
-              continue;
-            }
+            await removeTorrents(refs, title, season, stored.points);
           }
           if ('real' in root) {
             kept = (await retireTitle(stored, row.key, root, result)) > 0;

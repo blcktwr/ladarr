@@ -8,6 +8,7 @@ import { formatBytes, formatDuration } from '../../lib/format.ts';
 import { t } from '../../i18n/index.ts';
 import { TorrentInfo } from '../activity/activity.tsx';
 import { episodeLabel, PlanDialog } from './library-bulk.tsx';
+import { SubtitleTable } from './title-subtitles.tsx';
 
 const stateText: Record<Exclude<FileDetails['state'], 'ok'>, string> = {
   missing: 'The file is not on the disk.',
@@ -130,15 +131,25 @@ export function FileInfoDialog({ titleKey, quality, onClose }: { titleKey: strin
               {torrent ? (
                 <>
                   <Fields items={[
-                    ...(torrent.name ? [{ label: t('Name'), value: torrent.name }] : []),
-                    { label: t('Hash'), value: torrent.hash },
-                    ...(torrent.file ? [{ label: t('Original file'), value: torrent.file }] : []),
+                    ...(torrent.name ? [{ label: t('Name'), value: torrent.name, wide: true }] : []),
+                    { label: t('Hash'), value: torrent.hash, wide: true },
+                    ...(torrent.file ? [{ label: t('Original file'), value: torrent.file, wide: true }] : []),
                   ]} />
                   <TorrentInfo path={`/library/${titleKey}/files/${current.id}/torrent`} />
                 </>
               ) : (
                 <EmptyState>{t('No torrent for this file.')}</EmptyState>
               )}
+            </div>
+          ) : status,
+        },
+        {
+          value: 'subtitles',
+          label: t('Subtitles'),
+          content: current ? (
+            <div className="grid gap-5">
+              {picker}
+              {current.subtitles ? <SubtitleTable rows={current.subtitles} series={false} /> : <EmptyState>{t('No subtitle was read for this file.')}</EmptyState>}
             </div>
           ) : status,
         },

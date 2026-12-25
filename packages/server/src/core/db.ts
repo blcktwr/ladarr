@@ -44,12 +44,22 @@ export const emptyData = (): Data => ({
     autoUpgrade: { quality: false, audio: false, repack: false, hdr: false, channels: false, pack: false },
     bannedLanguages: [],
     languageCountries: [],
+    subtitles: {
+      sync: 'alass',
+      utf8: true,
+      defaultProfiles: { movie: null, tv: null },
+      alass: { splitPenalty: 7, noSplit: false, fixFramerate: true },
+      ffsubsync: { maxOffsetSeconds: 60, fixFramerate: true, gss: false },
+      lapse: { confidence: 8, minShiftMs: 0, snap: false },
+    },
   },
   profiles: defaultProfiles(),
   profileOrder: ['p1080', 'p2160'],
   qualitySizes: { movie: unlimitedSizes(), tv: defaultSizes() },
   qualitySizesVersion: QUALITY_TABLE_VERSION,
   roots: {},
+  languageProfiles: {},
+  subtitleProviders: {},
   titles: {},
   ledger: {},
   migrationBatch: null,
@@ -110,7 +120,7 @@ export function rememberTorrent(data: Data, entry: QueueEntry, state: QueueState
 // A file from an older version can lack a collection that a newer version added.
 export function withDefaults(data: Data): Data {
   const empty = emptyData();
-  const loaded = { ...empty.settings, ...data.settings, autoUpgrade: { ...empty.settings.autoUpgrade, ...data.settings?.autoUpgrade } } as Settings & { maxAliases?: number; aliasLanguages?: string[] | null; upgrades?: { enabled: boolean; stopAt: string }; defaultPreset?: string; recentDays?: number; recoveryDays?: number; region?: string; keepQueueLogs?: boolean; bannedCountries?: string[] };
+  const loaded = { ...empty.settings, ...data.settings, subtitles: { ...empty.settings.subtitles, ...data.settings?.subtitles }, autoUpgrade: { ...empty.settings.autoUpgrade, ...data.settings?.autoUpgrade } } as Settings & { maxAliases?: number; aliasLanguages?: string[] | null; upgrades?: { enabled: boolean; stopAt: string }; defaultPreset?: string; recentDays?: number; recoveryDays?: number; region?: string; keepQueueLogs?: boolean; bannedCountries?: string[] };
   delete loaded.keepQueueLogs;
   // The ban is by original language now.
   delete loaded.bannedCountries;

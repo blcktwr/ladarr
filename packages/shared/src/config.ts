@@ -33,6 +33,7 @@ export function loadConfig() {
     tmdbBaseUrl: process.env.LADARR_TMDB_BASE_URL?.trim() || undefined,
     tmdbImageUrl: process.env.LADARR_TMDB_IMAGE_URL?.trim() || undefined,
     rottenTomatoesUrl: process.env.LADARR_ROTTEN_TOMATOES_URL?.trim() || undefined,
+    opensubtitlesUrl: process.env.LADARR_OPENSUBTITLES_URL?.trim() || undefined,
     urlBase: (process.env.LADARR_URL_BASE ?? '').replace(/\/+$/, ''),
   };
 }

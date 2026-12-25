@@ -1000,14 +1000,13 @@ describe('a partial release that the user chose', () => {
 
     expect((await api!.post(`/queue/entries/${entryId}/releases/grab`, { indexerId: release.indexerId, guid: release.guid, scope: 'season' })).status).toBe(202);
     await expect.poll(async () => (await group(series.key)).status).toBe('stuck');
+    await expect.poll(adds).toEqual([add(lowPack())]);
 
-    expect(pipe.queue.findItem(series.key, 1)!.selected[hash]).toMatchObject({
-      status: 'prepared', release: { title: LOW_PACK, manual: true },
+    await expect.poll(() => pipe.queue.findItem(series.key, 1)!.selected[hash]).toMatchObject({
+      status: 'accepted', release: { title: LOW_PACK, manual: true },
       matches: { [`${series.key}:1x1`]: `${LOW_PACK}/${file(1)}`, [`${series.key}:1x2`]: `${LOW_PACK}/${file(2)}` },
     });
     for (const n of [1, 2]) expect(pipe.queue.get(`${series.key}:1x${n}`)).toMatchObject({ transferHash: hash, release: { title: LOW_PACK } });
-    expect(pipe.db.data.torrents[hash]).toBeDefined();
-    expect(adds()).toEqual([]);
   });
 
   it('stays mapped when a later search of another episode finds no match', async () => {

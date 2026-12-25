@@ -60,16 +60,22 @@ const dangerColor = (page: Page) =>
     return color;
   });
 
+// The badge of the audio has its icon in each state, and the icon of the ban only when the language is banned.
+const icon = (page: Page, label: string, name: 'volume-2' | 'ban') => button(page, label).locator(`svg.lucide-${name}`);
+
 async function expectNotBanned(page: Page, label: string, text: string) {
   await expect(button(page, label)).toHaveText(text);
   await expect(button(page, label)).not.toHaveCSS('color', await dangerColor(page));
+  await expect(icon(page, label, 'volume-2')).toBeVisible();
+  await expect(icon(page, label, 'ban')).toHaveCount(0);
   await expect(badges(page)).toHaveCount(1);
 }
 
 async function expectBanned(page: Page, label: string, text: string) {
   await expect(button(page, label)).toHaveText(text);
   await expect(button(page, label)).toHaveCSS('color', await dangerColor(page));
-  await expect(button(page, label).locator('svg')).toBeVisible();
+  await expect(icon(page, label, 'volume-2')).toBeVisible();
+  await expect(icon(page, label, 'ban')).toBeVisible();
   await expect(badges(page)).toHaveCount(1);
 }
 

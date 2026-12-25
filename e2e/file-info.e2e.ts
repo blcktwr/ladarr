@@ -36,6 +36,16 @@ for (const mediaType of ['movie', 'tv'] as const) {
         if (series) title.episodes.find((e) => e.season === 1 && e.number === number)!.fileId = path;
         else if (number === 1) title.fileId = path;
       }
+      // The search read the first file only. The profile of the title asks for one more language.
+      data.languageProfiles.demo = { id: 'demo', name: 'Demo', languages: ['es', 'en', 'fr', 'de', 'it', 'ja'] };
+      title.languageProfile = 'demo';
+      data.files['Library.File.1.1080p.WEB-DL.mkv']!.subtitles = [
+        { language: 'es', source: 'opensubtitlescom', path: 'Library.File.1.1080p.WEB-DL.es.srt', sync: 'match' },
+        { language: 'en', source: 'file', path: 'Library.File.1.1080p.WEB-DL.en.srt' },
+        { language: 'fr', source: 'opensubtitlescom', path: 'Library.File.1.1080p.WEB-DL.fr.srt', sync: 'synced' },
+        { language: 'de', source: 'opensubtitlescom', path: 'Library.File.1.1080p.WEB-DL.de.srt', sync: 'none' },
+        { language: 'it', source: 'embedded' },
+      ];
       writeFileSync(database, JSON.stringify(data));
       await stack.server.start();
 
@@ -53,6 +63,7 @@ for (const mediaType of ['movie', 'tv'] as const) {
       const file = dialog.getByRole('tab', { name: 'File', exact: true });
       const torrent = dialog.getByRole('tab', { name: 'Torrent', exact: true });
       const picker = dialog.getByRole('combobox', { name: 'File', exact: true });
+      await expect(dialog.getByRole('tab')).toHaveText(['File', 'Torrent', 'Subtitles']);
       await expect(file).toHaveAttribute('aria-selected', 'true');
       await expect(dialog.getByRole('tabpanel', { name: 'File' })).toContainText('matroska,webm');
       if (!series) await expect(picker).toHaveCount(0);
@@ -71,6 +82,34 @@ for (const mediaType of ['movie', 'tv'] as const) {
         await expect(panel).toContainText(/no .*torrent|torrent.*not |no .*download/i);
       }
 
+      // The tab Subtitles has the file picker for a series, and a table of the languages for the file that the search read.
+      const subtitles = dialog.getByRole('tab', { name: 'Subtitles', exact: true });
+      const subtitlesPanel = dialog.getByRole('tabpanel', { name: 'Subtitles' });
+      const empty = subtitlesPanel.getByText('No subtitle was read for this file.', { exact: true });
+      const table = subtitlesPanel.getByRole('table', { name: 'Subtitles' });
+      await subtitles.click();
+      if (series) {
+        // The file of S01E02 is the one that is chosen, and the search did not read it.
+        await expect(picker).toBeVisible();
+        await expect(empty).toBeVisible();
+        await expect(table).toHaveCount(0);
+        await picker.click();
+        await page.getByRole('option', { name: 'S01E01', exact: true }).click();
+      } else {
+        await expect(picker).toHaveCount(0);
+      }
+      await expect(empty).toHaveCount(0);
+      await expect(table.getByRole('columnheader')).toHaveText(['Language', 'Source', 'Sync']);
+      // The rows are sorted by the name of the language. A missing source and a sync that is not known show as Missing and as an empty cell.
+      await expect(table.getByRole('cell')).toHaveText([
+        'English', 'File', '',
+        'French', 'OpenSubtitles.com', 'Synced',
+        'German', 'OpenSubtitles.com', 'Not synced',
+        'Italian', 'In the video', '',
+        'Japanese', 'Missing', '',
+        'Spanish', 'OpenSubtitles.com', 'Hash match',
+      ]);
+
       await dialog.getByText('Close', { exact: true }).click();
       await other.click();
       await expect(dialog.getByRole('tabpanel', { name: 'File' })).toContainText('matroska,webm');
@@ -78,6 +117,9 @@ for (const mediaType of ['movie', 'tv'] as const) {
       await torrent.click();
       await expect(panel).not.toContainText(source.hash);
       await expect(panel).toContainText(/no .*torrent|torrent.*not |no .*download/i);
+      await subtitles.click();
+      await expect(empty).toBeVisible();
+      await expect(table).toHaveCount(0);
     } finally {
       await stack.stop();
     }

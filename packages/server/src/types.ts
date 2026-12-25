@@ -1,6 +1,6 @@
 import type { Language, MediaType, Override, WebhookEventType, ClientState, TorrentStatus, TrackerStatus, WANT_KIND, IndexerApp, Policy, RootProblem, AddMode, ImportNote, BackupKind } from '@ladarr/shared/enums';
 import type { Phase, QueueState } from '@ladarr/shared/queue';
-import type { AutoUpgrade, CacheKind, SizeLimits, QueueClientDetail, IndexerHealth, QualityProfile, ImportCheck, PlanPreview, SearchResult, SeasonSummary, MigrationRow, Numbering } from '@ladarr/shared/types';
+import type { AutoUpgrade, CacheKind, SizeLimits, QueueClientDetail, IndexerHealth, QualityProfile, ImportCheck, PlanPreview, SearchResult, SeasonSummary, MigrationRow, Numbering, LanguageProfile, ProviderKind, SubtitleSettings, SubtitleSync, TimingSync } from '@ladarr/shared/types';
 export type { Numbering, SeasonSummary } from '@ladarr/shared/types';
 import type { Low } from 'lowdb';
 import type { copyFile as fsCopyFile, link as fsLink, rename as fsRename } from 'node:fs/promises';
@@ -42,7 +42,11 @@ export type Settings = {
   bannedLanguages: string[];
   // The countries that group the banned languages in Settings. The filters read only bannedLanguages.
   languageCountries: string[];
+  subtitles: SubtitleSettings;
 };
+// One language that a video file has. `embedded` is a track of the video, `file` is a file that ladarr did not write,
+// and every other source is the id of the provider that gave the file.
+export type FileSubtitle = { language: string; source: string; path?: string; sync?: TimingSync };
 // One title from a Sonarr or Radarr import. The ledger keeps the result, so a second import skips what is done.
 export type LedgerEntry = {
   status: 'pending' | 'imported' | 'matched' | 'failed';
@@ -96,6 +100,10 @@ export type MediaFile = {
     numberingRevision: number;
     identity: { sizeBytes: number; mtimeMs: number; dev?: number; ino?: number };
   };
+  // The languages of the file, as the last subtitle search saw them. A file that no search read has none.
+  subtitles?: FileSubtitle[];
+  // A new download that lacks a language of its profile. The retry job searches it again.
+  subtitlesPending?: boolean;
 };
 // A library folder. `dev` is the device number at the time the user accepted the folder.
 // A different number later means that another disk is mounted there, or that the mount is gone.
@@ -118,6 +126,10 @@ export type Data = {
   // The version of the table that set the sizes. A new version replaces them, so an update takes priority.
   qualitySizesVersion: number;
   roots: Record<string, Root>;
+  languageProfiles: Record<string, LanguageProfile>;
+  // Keyed by the id of a provider. A provider with a record is in use, and the order of the records is its rank.
+  // It is not part of the settings, because the answer of the settings has all of them.
+  subtitleProviders: Record<string, Record<string, string | boolean>>;
   // Keyed by media type and TMDB ID, for example "tv:1396".
   titles: Record<string, Title>;
   // Keyed by the namespace of the source and the ID in the source, for example "sonarr:1a2b3c4d:57".
@@ -306,6 +318,7 @@ export type IndexDeps = {
   finder: Finder;
   indexers: IndexerService;
   importStatus: ImportStatus;
+  opensubtitlesUrl?: string;
 };
 export type LibrarySearchDeps = { finder: Finder; enqueue: (input: EnqueueInput) => Job };
 export type LibraryVerifyDeps = { queue: Queue; clients: Clients; finder: Finder; events: Events; enqueue: (input: EnqueueInput) => Job };
@@ -903,6 +916,8 @@ export type JournalStep = {
   expected?: { entries: Record<string, string>; library: string };
   // The plan deleted a file that held the destination name, because the user asked to replace it.
   removed?: true;
+  // The subtitle files of ladarr that go with the old name of the video. With `to`, a rename moves them.
+  subtitles?: { from: string; to?: string }[];
 };
 // A journal of a download has the hash of the torrent, the client that has it, and the folder of the download (`downloadBase`). It has no `sourceBase`. The other journals have a folder as source:
 // a manual import reads a folder that the user named, and a rename reads the root of the title (`kind: 'rename'`).
@@ -966,6 +981,8 @@ export type Title = {
   seriesType: 'standard' | 'anime';
   // Null uses the default preset of the settings.
   preset: string | null;
+  // Null uses the default language profile of the media type. A record from before this field has none.
+  languageProfile?: string | null;
   rootId: string;
   // How the releases number the seasons and the episodes. A record from before this field has no ranges.
   numbering?: Numbering;
@@ -1048,7 +1065,7 @@ export type Stream = {
   display_aspect_ratio?: string;
   avg_frame_rate?: string;
   channels?: number;
-  disposition?: { attached_pic?: number };
+  disposition?: { attached_pic?: number; forced?: number };
   side_data_list?: SideData[];
   color_transfer?: string;
   tags?: { language?: string; title?: string };
@@ -1320,7 +1337,7 @@ export type Manifest = {
   // The backup holds no media files and no login sessions.
   excludes: string[];
 };
-export type Sources = { tmdb?: Tmdb; heartbeat?: () => number; backupDir?: string; clientCheck?: () => Promise<ClientState>; ffprobe?: () => Promise<boolean> };
+export type Sources = { tmdb?: Tmdb; heartbeat?: () => number; backupDir?: string; clientCheck?: () => Promise<ClientState>; ffprobe?: () => Promise<boolean>; syncInstalled?: (tool: Exclude<SubtitleSync, 'none'>) => Promise<boolean> };
 export type Worker = { pause: () => Promise<boolean>; resume: () => void; enqueue: (input: EnqueueInput) => unknown };
 export type Restorer = ReturnType<typeof createRestorer>;
 export type SupervisorOptions = { execPath?: string; stopTimeoutMs?: number };
@@ -1333,3 +1350,51 @@ export type InstallOptions = { appDir?: string; fetchImpl?: typeof fetch; curren
 
 export type { TorrentStatus, TrackerStatus, IndexerApp, FolderFileStatus, Availability, Override, Policy, MediaType } from '@ladarr/shared/enums';
 export type { SizeLimits, FolderFile, FolderPlan, CastMember, PersonCredits, SearchResult } from '@ladarr/shared/types';
+
+// What a provider needs to find the subtitles of one video.
+export type SubtitleQuery = {
+  media: MediaType;
+  // The title of the movie or of the series.
+  title: string;
+  year: number | null;
+  imdbId: string | null;
+  tmdbId: number;
+  // Null for a movie.
+  season: number | null;
+  episode: number | null;
+  // ISO 639-1 codes. A provider answers only these.
+  languages: string[];
+  // The name of the release or of the video file, without its extension.
+  fileName: string;
+  // The OpenSubtitles hash of the video, or null for a very small file.
+  hash: string | null;
+  size: number;
+};
+export type SubtitleResult = {
+  language: string;
+  release: string;
+  // The episode that the provider gives for the result, when it gives one.
+  season?: number | null;
+  episode?: number | null;
+  hashMatch: boolean;
+  hearingImpaired: boolean;
+  // Machine or AI translation.
+  machine: boolean;
+  // The bytes of an SRT file, or of a ZIP or a RAR archive that holds it.
+  download: () => Promise<Uint8Array>;
+};
+export type SubtitleContext = {
+  // The saved values of the provider.
+  settings: Record<string, string | boolean>;
+  // Every request of the provider goes through this function.
+  fetch: typeof fetch;
+  signal?: AbortSignal;
+  // Replaces the address of the service. Only the end-to-end tests set it.
+  baseUrl?: string;
+};
+export type SubtitleProvider = ProviderKind & {
+  // The least time between two requests, in ms.
+  interval?: number;
+  search: (query: SubtitleQuery, context: SubtitleContext) => Promise<SubtitleResult[]>;
+};
+export type SubtitleWant = { language: string; season: number | null; episode: number | null; releases: string[]; providers: string[] };

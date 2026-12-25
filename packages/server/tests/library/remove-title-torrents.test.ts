@@ -15,6 +15,8 @@ let app: Awaited<ReturnType<typeof startTestApp>>;
 let dir: string;
 let movies: string;
 const removed: { hash: string; deleteFiles: boolean }[] = [];
+// The hash of each call to the client `dead`. Every call to that client fails.
+const calls: string[] = [];
 // The files of each torrent. A torrent that is not here holds one episode of each of two seasons.
 const manifests: Record<string, string[]> = {};
 const queue = createQueue(createEvents(), () => {});
@@ -54,6 +56,10 @@ beforeAll(async () => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'ladarr-remove-title-')));
   movies = join(dir, 'movies');
   mkdirSync(movies);
+  const dead = async (hash: string) => {
+    calls.push(hash);
+    throw new Error('Client unreachable');
+  };
   const clients = {
     get: (id: string) =>
       id === 'client'
@@ -66,7 +72,9 @@ beforeAll(async () => {
               },
             },
           }
-        : undefined,
+        : id === 'dead'
+          ? { api: { files: dead, remove: dead } }
+          : undefined,
   } as unknown as Services['clients'];
   app = await startTestApp({
     services: { clients, queue, finder: {} as Services['finder'], poller: {} as Services['poller'] },
@@ -86,6 +94,7 @@ beforeEach(() => {
   for (const hash of Object.keys(manifests)) delete manifests[hash];
   app.db.data.roots.movies!.dev = statSync(movies).dev;
   removed.length = 0;
+  calls.length = 0;
 });
 afterEach(() => {
   removed.length = 0;
@@ -152,16 +161,15 @@ describe('removal of a title and its torrent', () => {
     expect(removed).toEqual([]);
   });
 
-  it.each([['client', 'offline'], ['missing', 'hash']])('keeps the title for another attempt if %s cannot delete %s', async (clientId, hash) => {
+  it.each([['client', 'offline'], ['missing', 'hash']])('removes the title and its files when %s cannot delete %s', async (clientId, hash) => {
     await seedFilm();
     delete app.db.data.queue['movie:2'];
     const file = Object.values(app.db.data.files)[0]!;
     file.download = { clientId, hash, external: true };
     const body = await preview({ action: 'remove', keys: ['movie:2'], deleteFiles: true });
-    expect((await apply(body.planId)).body).toMatchObject({ changed: 0, skipped: [{ key: 'movie:2', reason: 'torrent_not_deleted' }] });
-    expect(app.db.data.titles['movie:2']).toBeDefined();
-    expect(app.db.data.files[file.id]?.download).toEqual({ clientId, hash, external: true });
-    expect(existsSync(join(movies, FILE))).toBe(true);
+    expect((await apply(body.planId)).body).toMatchObject({ changed: 1, deleted: 1, skipped: [] });
+    expect(app.db.data.titles['movie:2']).toBeUndefined();
+    expect(existsSync(join(movies, FILE))).toBe(false);
   });
 });
 
@@ -236,6 +244,26 @@ describe('removal of everything that a title used', () => {
 
     expect(await remove()).toMatchObject({ changed: 1, skipped: [] });
     expect(removed).toEqual([]);
+  });
+
+  it('calls a client that fails one time, deletes the other torrents, and keeps the records for a later removal', async () => {
+    app.db.data.downloadClients.push({ id: 'dead', enabled: true } as (typeof app.db.data.downloadClients)[number]);
+    manifests.first = manifests.second = manifests.third = ['Show.S01E01.mkv'];
+    const torrent = (clientId: string, hash: string) => ({ clientId, hash, season: 1, number: 1 });
+    const stuck = [torrent('dead', 'first'), torrent('dead', 'second')];
+    app.db.data.titles['tv:1']!.torrents = [...stuck, torrent('client', 'third')];
+    app.db.data.sentTorrents = { first: 1, second: 1, third: 1 };
+
+    expect(await remove(1)).toMatchObject({ changed: 1, skipped: [] });
+    expect(calls).toEqual(['first']);
+    expect(hashes()).toEqual(['third']);
+    expect(app.db.data.titles['tv:1']!.torrents).toEqual(stuck);
+    expect(Object.keys(app.db.data.sentTorrents)).toEqual(['first', 'second']);
+
+    calls.length = 0;
+    expect(await remove()).toMatchObject({ changed: 1, skipped: [] });
+    expect(calls).toEqual(['first']);
+    expect(app.db.data.titles['tv:1']).toBeUndefined();
   });
 
   it('removes the verification and the Seerr requests of the title only', async () => {

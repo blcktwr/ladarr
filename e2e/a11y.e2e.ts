@@ -104,6 +104,39 @@ const PAGES: [string, Opener][] = [
     }),
   ],
   [
+    'settings subtitles',
+    settingsTab('Subtitles', async (page) => {
+      await expect(page.getByRole('button', { name: 'Add profile' })).toBeEnabled();
+      await expect(page.getByRole('button', { name: 'Add provider' })).toBeEnabled();
+      await expect(page.getByRole('combobox', { name: 'Sync tool' })).toBeVisible();
+    }),
+  ],
+  [
+    'settings subtitles profile form',
+    // With one language, so that its tag shows too. The list of the options is closed.
+    settingsTab('Subtitles', async (page) => {
+      await page.getByRole('button', { name: 'Add profile' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Add a language profile' });
+      const languages = dialog.getByRole('combobox', { name: 'Languages', exact: true });
+      await languages.click();
+      await page.getByRole('option', { name: 'Spanish', exact: true }).click();
+      await expect(dialog.getByRole('button', { name: 'Delete Spanish' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(languages).toHaveAttribute('aria-expanded', 'false');
+    }),
+  ],
+  [
+    'settings subtitles provider form',
+    // The fields show after the choice of a provider. This one has text, secret, and switch fields.
+    settingsTab('Subtitles', async (page) => {
+      await page.getByRole('button', { name: 'Add provider' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Add a provider' });
+      await dialog.getByRole('combobox', { name: 'Provider', exact: true }).click();
+      await page.getByRole('option', { name: 'OpenSubtitles.com', exact: true }).click();
+      await expect(dialog.getByLabel(/^API key/)).toBeVisible();
+    }),
+  ],
+  [
     'settings connections',
     settingsTab('Connections', async (page) => {
       await expect(page.getByRole('table', { name: 'Indexers' }).getByRole('button', { name: /^Actions for/ })).toBeVisible();

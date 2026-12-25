@@ -56,6 +56,7 @@ const errorTexts: Record<string, string> = {
   already_in_library: 'This title is in the library already.',
   last_profile: 'The list needs one quality profile.',
   profile_in_use: 'Titles use this profile.',
+  profile_is_default: 'This profile is the default. Select another default first.',
   invalid_profile: 'The profile is not valid.',
   invalid_order: 'The order of the profiles is not valid.',
   invalid_sizes: 'The sizes are not in order. The minimum is the smallest, then the preferred size, then the maximum.',

@@ -19,6 +19,7 @@ import { Backups, CacheSettings, SystemVersion } from './system-settings.tsx';
 import { BannedSettings } from './banned-settings.tsx';
 import { PushSettings } from './push-settings.tsx';
 import { Webhook } from './webhook-settings.tsx';
+import { LanguageProfiles, SubtitleProviders, SubtitleSync } from './subtitle-settings.tsx';
 import { Bridges, copy, Help } from './help-settings.tsx';
 
 function ApiKey() {
@@ -232,6 +233,23 @@ const categories = [
         </Pane>
         <Pane>
           <BannedSettings />
+        </Pane>
+      </>
+    ),
+  },
+  {
+    value: 'subtitles',
+    label: 'Subtitles',
+    content: (
+      <>
+        <Pane>
+          <LanguageProfiles />
+        </Pane>
+        <Pane>
+          <SubtitleSync />
+        </Pane>
+        <Pane>
+          <SubtitleProviders />
         </Pane>
       </>
     ),

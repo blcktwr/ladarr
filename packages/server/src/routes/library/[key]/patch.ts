@@ -29,6 +29,7 @@ export function libraryTitleUpdate({ events, enqueue, finder }: PatchDeps): Requ
         } else if (field === 'seriesType' && series && (value === 'standard' || value === 'anime')) next.seriesType = value;
         else if (field === 'preset' && (value === null || (typeof value === 'string' && Object.hasOwn(db.data.profiles, value)))) next.preset = value;
         else if (field === 'manualRelease' && !series && typeof value === 'boolean') next.manualRelease = value;
+        else if (field === 'languageProfile' && (value === null || (typeof value === 'string' && Object.hasOwn(db.data.languageProfiles, value)))) next.languageProfile = value;
         else if (field === 'numbering' && series) {
           const check = validateNumbering(value);
           if (!check.ok) return void res.status(400).json({ error: check.error, ...(check.index === undefined ? {} : { index: check.index }), ...(check.field ? { field: check.field } : {}) });

@@ -17,7 +17,7 @@ const rootText: Record<Exclude<RootProblem, 'low_space'>, { message: string; act
   mount_changed: { message: 'Another disk is mounted at {path} now, or the mount is gone.', action: 'If the disk is right, accept it. If not, mount the right disk.' },
 };
 
-export async function collectProblems({ tmdb, heartbeat, backupDir, clientCheck, ffprobe }: Sources): Promise<Problem[]> {
+export async function collectProblems({ tmdb, heartbeat, backupDir, clientCheck, ffprobe, syncInstalled }: Sources): Promise<Problem[]> {
   const problems: Problem[] = [];
 
   if (!tmdb) problems.push({ id: 'metadata_missing', message: 'No metadata provider is connected.', action: 'Build the image with a TMDB key.' });
@@ -75,6 +75,10 @@ export async function collectProblems({ tmdb, heartbeat, backupDir, clientCheck,
   }
   if (ffprobe && !(await ffprobe())) {
     problems.push({ id: 'ffprobe_missing', message: 'ffprobe is not installed, so files get a basic check only.', action: 'Install ffmpeg.' });
+  }
+  const { sync } = db.data.settings.subtitles;
+  if (syncInstalled && sync !== 'none' && Object.keys(db.data.subtitleProviders).length && !(await syncInstalled(sync))) {
+    problems.push({ id: 'sync_missing', message: 'The sync tool {name} is not installed.', action: 'Select a different sync tool in Settings.', params: { name: sync } });
   }
 
   if (backupDir) {

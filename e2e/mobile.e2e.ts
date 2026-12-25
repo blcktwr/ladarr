@@ -479,8 +479,8 @@ test.describe('phone', () => {
     // The veil shows at the right of the drawer.
     expect(edge.right, 'right edge of the drawer').toBeLessThan((await view(page)).width);
     await expect(settingsMenu(drawer)).toBeVisible();
-    await expect(settingsMenu(drawer).getByRole('tab')).toHaveCount(6);
-    for (const name of ['General', 'Media', 'Connections', 'Telemetry', 'Backups', 'Help']) {
+    await expect(settingsMenu(drawer).getByRole('tab')).toHaveCount(7);
+    for (const name of ['General', 'Media', 'Subtitles', 'Connections', 'Telemetry', 'Backups', 'Help']) {
       await expect(settingsMenu(drawer).getByRole('tab', { name, exact: true }), `tab ${name}`).toBeVisible();
     }
     await expect(signOut(drawer)).toBeVisible();
