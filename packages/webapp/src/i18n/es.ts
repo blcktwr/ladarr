@@ -420,7 +420,7 @@ export const es: Record<string, string> = {
   'Edit the webhook': 'Editar el webhook',
   'No webhook is set.': 'No hay ningún webhook configurado.',
   'Title with bell downloaded': 'Título con campana descargado',
-  'Browser notifications': 'Notificaciones del navegador',
+  'Notifications': 'Notificaciones',
   'Notify this browser': 'Avisar en este navegador',
   'Notify': 'Avisar',
   'Add an indexer': 'Agregar un indexador',

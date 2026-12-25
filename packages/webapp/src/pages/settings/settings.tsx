@@ -214,6 +214,9 @@ const categories = [
         <Pane>
           <CacheSettings />
         </Pane>
+        <Pane>
+          <PushSettings />
+        </Pane>
       </>
     ),
   },
@@ -267,9 +270,6 @@ const categories = [
         </Pane>
         <Pane>
           <Webhook />
-        </Pane>
-        <Pane>
-          <PushSettings />
         </Pane>
         <Pane>
           <Bridges />

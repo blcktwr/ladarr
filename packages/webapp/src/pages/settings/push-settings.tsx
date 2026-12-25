@@ -66,7 +66,7 @@ export function PushSettings() {
   }
 
   return (
-    <Section title={t('Browser notifications')}>
+    <Section title={t('Notifications')}>
       {failed && <Alert tone="danger">{t('The request did not complete. Try again.')}</Alert>}
       {error && !data ? (
         <LoadFailed onRetry={reload} />

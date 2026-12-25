@@ -61,14 +61,14 @@ test('only a title of the library has a bell, and the episodes have no notice co
   await expect(bell(page)).toHaveCount(0);
 });
 
-test('the connection settings have the browser notifications and the new webhook event', async ({ page }) => {
+test('the settings have the browser notifications and the new webhook event', async ({ page }) => {
   await page.goto(`${URL_BASE}/settings`);
-  await page.getByRole('tab', { name: 'Connections' }).click();
   // No test subscribes, because a subscription goes to a real push service.
-  const control = page.getByRole('region', { name: 'Browser notifications', exact: true }).getByRole('checkbox', { name: 'Notify this browser', exact: true });
+  const control = page.getByRole('region', { name: 'Notifications', exact: true }).getByRole('checkbox', { name: 'Notify this browser', exact: true });
   await expect(control).toBeVisible();
   await expect(control).not.toBeChecked();
 
+  await page.getByRole('tab', { name: 'Connections' }).click();
   await page.getByRole('button', { name: 'Add webhook' }).click();
   await page.getByRole('dialog', { name: 'Add a webhook' }).getByRole('combobox', { name: 'Event' }).click();
   await expect(page.getByRole('option', { name: 'Title with bell downloaded', exact: true })).toBeVisible();
