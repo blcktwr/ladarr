@@ -227,7 +227,7 @@ export function SubtitleSync() {
   return (
     <Section title={t('Synchronization')}>
       {message && <Alert tone="danger">{message}</Alert>}
-      <div className="flex flex-wrap items-end gap-6">
+      <div className="grid justify-items-start gap-8">
         <Dropdown
           label={t('Sync tool')}
           reserve={false}
@@ -240,9 +240,13 @@ export function SubtitleSync() {
           ]}
           onValueChange={(value) => value && void save({ sync: value as SubtitleSettings['sync'] })}
         />
-        <div className="flex h-11 items-center">
-          <Checkbox label={t('Encode subtitles to UTF-8')} checked={utf8} disabled={pending} onCheckedChange={(next) => void save({ utf8: next })} />
-        </div>
+        <Checkbox
+          label={t('Encode subtitles to UTF-8')}
+          description={t('Save each subtitle as UTF-8, not in its original encoding.')}
+          checked={utf8}
+          disabled={pending}
+          onCheckedChange={(next) => void save({ utf8: next })}
+        />
       </div>
       {sync === 'alass' && (
         <>
@@ -320,6 +324,29 @@ function ProviderForm({ kinds, provider, added, onDone }: { kinds: ProviderKind[
     }
   }
 
+  // The password goes in the row of the username.
+  const password = kind?.fields.some((field) => field.key === 'username') ? kind.fields.find((field) => field.key === 'password') : undefined;
+  const input = (field: ProviderKind['fields'][number]) =>
+    field.type === 'switch' ? (
+      <Checkbox
+        key={field.key}
+        label={t(FIELD_LABELS[field.key] ?? field.key)}
+        description={FIELD_DESCRIPTIONS[field.key] && t(FIELD_DESCRIPTIONS[field.key]!)}
+        checked={Boolean(values[field.key] ?? field.default)}
+        onCheckedChange={(next) => setValues({ ...values, [field.key]: next })}
+      />
+    ) : (
+      <Field
+        key={field.key}
+        width="full"
+        label={t(FIELD_LABELS[field.key] ?? field.key)}
+        type={field.secret ? 'password' : 'text'}
+        revealLabel={field.secret ? `${t('Show')}: ${t(FIELD_LABELS[field.key] ?? field.key)}` : undefined}
+        value={String(values[field.key] ?? '')}
+        onValueChange={(next) => setValues({ ...values, [field.key]: next })}
+      />
+    );
+
   return (
     <Form
       onSubmit={(e) => {
@@ -342,24 +369,13 @@ function ProviderForm({ kinds, provider, added, onDone }: { kinds: ProviderKind[
         />
       )}
       {kind?.fields.map((field) =>
-        field.type === 'switch' ? (
-          <Checkbox
-            key={field.key}
-            label={t(FIELD_LABELS[field.key] ?? field.key)}
-            description={FIELD_DESCRIPTIONS[field.key] && t(FIELD_DESCRIPTIONS[field.key]!)}
-            checked={Boolean(values[field.key] ?? field.default)}
-            onCheckedChange={(next) => setValues({ ...values, [field.key]: next })}
-          />
+        field === password ? null : field.key === 'username' && password ? (
+          <div key={field.key} className="grid grid-cols-1 sm:grid-cols-2 gap-5 w-full">
+            {input(field)}
+            {input(password)}
+          </div>
         ) : (
-          <Field
-            key={field.key}
-            width="full"
-            label={t(FIELD_LABELS[field.key] ?? field.key)}
-            type={field.secret ? 'password' : 'text'}
-            revealLabel={field.secret ? `${t('Show')}: ${t(FIELD_LABELS[field.key] ?? field.key)}` : undefined}
-            value={String(values[field.key] ?? '')}
-            onValueChange={(next) => setValues({ ...values, [field.key]: next })}
-          />
+          input(field)
         ),
       )}
       <ModalActions>

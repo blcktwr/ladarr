@@ -1159,6 +1159,7 @@ export const es: Record<string, string> = {
   'Synchronization': 'Sincronización',
   'Sync tool': 'Herramienta de sincronización',
   'Encode subtitles to UTF-8': 'Codificar los subtítulos en UTF-8',
+  'Save each subtitle as UTF-8, not in its original encoding.': 'Guardar cada subtítulo en UTF-8, no en su codificación original.',
   'Providers': 'Proveedores',
   'Provider': 'Proveedor',
   'Add provider': 'Agregar proveedor',
