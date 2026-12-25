@@ -223,7 +223,7 @@ export function SubtitleSync() {
   return (
     <Section title={t('Synchronization')} description={t('The sync tool moves the lines of each downloaded subtitle to match the speech in the video.')}>
       {message && <Alert tone="danger">{message}</Alert>}
-      <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-5 w-full max-w-3xl">
+      <div className="w-full max-w-4xl">
         <Branches
           source={
             <Dropdown
@@ -237,6 +237,15 @@ export function SubtitleSync() {
                 { value: 'none', label: t('None') },
               ]}
               onValueChange={(value) => value && void save({ sync: value as SubtitleSettings['sync'] })}
+            />
+          }
+          below={
+            <Checkbox
+              label={t('Encode subtitles to UTF-8')}
+              description={t('Save each subtitle as UTF-8, not in its original encoding.')}
+              checked={utf8}
+              disabled={pending}
+              onCheckedChange={(next) => void save({ utf8: next })}
             />
           }
         >
@@ -256,13 +265,6 @@ export function SubtitleSync() {
             <Checkbox key="snap" label={t('Snap to scene cuts')} description={t('Move the start and end of a line to a scene cut that is 120 ms away or less.')} checked={lapse.snap} disabled={pending} onCheckedChange={(snap) => void save({ lapse: { snap } })} />,
           ]}
         </Branches>
-        <Checkbox
-          label={t('Encode subtitles to UTF-8')}
-          description={t('Save each subtitle as UTF-8, not in its original encoding.')}
-          checked={utf8}
-          disabled={pending}
-          onCheckedChange={(next) => void save({ utf8: next })}
-        />
       </div>
     </Section>
   );
