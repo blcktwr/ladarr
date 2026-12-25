@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Locator } from '@playwright/test';
 import { hashOf } from '../packages/server/tests/helpers/test-pipeline.ts';
 import { osHash } from '../packages/server/tests/helpers/test-subtitles.ts';
 import { ACCOUNT, SPANISH, startFakeOpenSubtitles } from './fake-opensubtitles.ts';
@@ -95,15 +96,20 @@ test('a language profile gets the subtitle of a new download, and the title page
   expect((await saved()).defaultProfiles).toEqual({ movie: movieId, tv: null });
   await stack.call('DELETE', `/subtitles/profiles/${other}`);
 
-  // Each sync tool shows its own parameters. A switch saves at once, and a number saves on Enter or when it loses focus.
+  // Each sync tool shows its own parameters. A checkbox saves at once, and a number saves on Enter or when it loses focus.
   const choose = async (name: string) => {
     await page.getByRole('combobox', { name: 'Sync tool' }).click();
     await page.getByRole('option', { name, exact: true }).click();
   };
   const number = (name: string) => page.getByRole('spinbutton', { name });
-  const toggle = (name: string) => page.getByRole('switch', { name });
+  const toggle = (name: string) => page.getByRole('checkbox', { name });
+  // Each option says what it does. An error adds to the description, so this runs before a wrong number.
+  const described = async (...options: Locator[]) => {
+    for (const option of [toggle('Encode subtitles to UTF-8'), ...options]) await expect(option).toHaveAccessibleDescription(/\S/);
+  };
   await expect(number('Split penalty')).toHaveValue('7');
   await expect(toggle('Fix the frame rate')).toBeChecked();
+  await described(number('Split penalty'), toggle('Shift only, no splits'), toggle('Fix the frame rate'));
   await number('Split penalty').fill('1001');
   await number('Split penalty').press('Enter');
   await expect(page.getByText('Enter a number from 0 to 1000.')).toBeVisible();
@@ -118,6 +124,7 @@ test('a language profile gets the subtitle of a new download, and the title page
   await expect(number('Maximum offset')).toHaveValue('60');
   await expect(number('Split penalty')).toHaveCount(0);
   await expect(toggle('Shift only, no splits')).toHaveCount(0);
+  await described(number('Maximum offset'), toggle('Fix the frame rate'), toggle('Golden-section search'));
   await number('Maximum offset').fill('0');
   await number('Maximum offset').blur();
   await expect(page.getByText('Enter a number greater than 0.')).toBeVisible();
@@ -126,6 +133,7 @@ test('a language profile gets the subtitle of a new download, and the title page
 
   await choose('lapse');
   await expect(number('Minimum confidence')).toHaveValue('8');
+  await described(number('Minimum confidence'), number('Minimum shift'), toggle('Snap to scene cuts'));
   await number('Minimum shift').fill('-1');
   await number('Minimum shift').blur();
   await expect(page.getByText('Enter a number of 0 or more.')).toBeVisible();
