@@ -534,6 +534,16 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
     }
   }
 
+  async function searchSubtitles() {
+    setMessage('');
+    try {
+      await api(`/library/${titleKey}/subtitles`, { method: 'POST' });
+      alert.success(t('Added to the queue'));
+    } catch (err) {
+      setMessage(describeError(err));
+    }
+  }
+
   async function run(action: () => Promise<number>) {
     setMessage('');
     try {
@@ -662,6 +672,8 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
   // Search looks for what is missing, and Upgrade replaces a file that the library has. A series that lacks some episodes can need both.
   const hasFile = title ? (series ? (title.counts?.available ?? 0) > 0 : title.availability === 'available') : false;
   const profiles = useQuery<SubtitlesResponse>({ queryKey: ['/subtitles'], enabled: title !== undefined }).data?.profiles;
+  const defaultProfiles = useQuery<SettingsResponse>({ queryKey: ['/settings'] }).data?.settings.subtitles.defaultProfiles;
+  const hasProfile = !!(title && (title.languageProfile ?? defaultProfiles?.[title.mediaType]));
   // A title that was searched has a target in the queue, so it has no Search of its own.
   const searched = title !== undefined && title.queueStatus !== null && title.queueStatus !== 'available';
   // The facts of a title that was just added arrive after the add. The page keeps its content, and the control that
@@ -713,6 +725,7 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
         controls={
           <ActionMenu label={t('More actions')} items={[
             { label: t('Upgrade'), disabled: !hasFile, onClick: () => void upgrade() },
+            { label: t('Search subtitle'), disabled: !hasFile || !hasProfile, onClick: () => void searchSubtitles() },
             { label: t('Upload torrent'), onClick: () => { setMessage(''); selectTorrent(titleKey, 'default'); } },
             { label: t('Attach download'), onClick: () => setAttaching(true) },
             ...(title && profiles?.length ? [{ label: t('Subtitles'), onClick: () => setChoosing(true) }] : []),

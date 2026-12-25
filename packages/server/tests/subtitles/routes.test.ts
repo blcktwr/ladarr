@@ -362,4 +362,22 @@ describe('the subtitles of a title', () => {
       { season: 1, number: 2, language: 'es', source: null, sync: null },
     ]);
   });
+
+  it('queues a priority search for each file of the title that is not missing', async () => {
+    app.db.data.jobs = {};
+    app.db.data.titles = { 'tv:1': title({ rootId: 'tv' }), 'movie:2': movie({ rootId: 'movie' }) };
+    app.db.data.files = { one: file('one', 'tv:1'), two: file('two', 'tv:1'), gone: file('gone', 'tv:1', { missing: true }), film: file('film', 'movie:2') };
+    expect(await app.fetchJson('POST', '/library/tv:1/subtitles')).toEqual({ status: 202, body: { targets: 2 } });
+    const jobs = Object.values(app.db.data.jobs).sort((a, b) => a.dedupeKey!.localeCompare(b.dedupeKey!));
+    expect(jobs).toMatchObject([
+      { type: 'subtitles.search', payload: { fileId: 'one' }, dedupeKey: 'subtitles:one', priority: expect.any(Number) },
+      { type: 'subtitles.search', payload: { fileId: 'two' }, dedupeKey: 'subtitles:two', priority: expect.any(Number) },
+    ]);
+  });
+
+  it('does not search for an unknown title, or without a session', async () => {
+    addMovie();
+    expect(await app.fetchJson('POST', '/library/movie:9/subtitles')).toEqual({ status: 404, body: { error: 'not_found' } });
+    expect((await fetch(`${app.base}/library/movie:2/subtitles`, { method: 'POST' })).status).toBe(401);
+  });
 });

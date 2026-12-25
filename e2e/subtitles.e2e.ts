@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator } from '@playwright/test';
 import { hashOf } from '../packages/server/tests/helpers/test-pipeline.ts';
@@ -255,4 +255,57 @@ test('a language profile gets the subtitle of a new download, and the title page
   await page.getByRole('button', { name: 'More actions', exact: true }).click();
   await expect(menu.getByRole('menuitem', { name: 'Attach download', exact: true })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Subtitles', exact: true })).toHaveCount(0);
+});
+
+test('Search subtitle in the menu More actions needs a file and a language profile, and it queues the search', async ({ page, context }) => {
+  await context.addCookies([{ ...cookie, url: URL_BASE }]);
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await stack.call(method, path, body);
+    expect(res.status, `${method} ${path}`).toBeLessThan(300);
+    return res.body;
+  };
+  const setDefault = (movie: string | null) => call('PATCH', '/settings', { subtitles: { defaultProfiles: { movie } } });
+  const openMenu = async () => {
+    await page.goto(`${URL_BASE}/catalog/movie/900001`);
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    return page.getByRole('menu').getByRole('menuitem', { name: 'Search subtitle', exact: true });
+  };
+
+  // A movie of its own, so this test does not need the test above.
+  const profileId: string = (await call('POST', '/subtitles/profiles', { name: 'Search', languages: ['es'] })).profile.id;
+  await setDefault(profileId);
+  await call('POST', '/library', { mediaType: 'movie', tmdbId: 900001, add: 'paused' });
+
+  // No downloaded file.
+  await expect(await openMenu()).toBeDisabled();
+
+  const folder = 'Bench Movie Alpha (2019)';
+  mkdirSync(join(stack.folders.movies, folder));
+  writeFileSync(join(stack.folders.movies, folder, `${folder}.mkv`), VIDEO);
+  const root = (await call('GET', '/roots')).roots.find((item: { mediaType: string }) => item.mediaType === 'movie');
+  await call('POST', '/library/folders/adopt', { rootId: root.id, folder, tmdbId: 900001 });
+  await expect.poll(async () => (await call('GET', '/library/movie:900001')).title.availability).toBe('available');
+
+  // No language profile, neither on the title nor as the default.
+  await setDefault(null);
+  await expect(await openMenu()).toBeDisabled();
+
+  // The default profile is enough.
+  await setDefault(profileId);
+  await expect(await openMenu()).toBeEnabled();
+
+  // The profile of the title is enough too.
+  await setDefault(null);
+  await call('PATCH', '/library/movie:900001', { languageProfile: profileId });
+  const item = await openMenu();
+  await expect(item).toBeEnabled();
+  await expect(page.getByRole('menuitem').nth(0)).toHaveText('Upgrade');
+  await expect(page.getByRole('menuitem').nth(1)).toHaveText('Search subtitle');
+
+  const sent = page.waitForResponse((response) => response.url() === `${URL_BASE}/api/library/movie:900001/subtitles` && response.request().method() === 'POST');
+  await item.click();
+  const response = await sent;
+  expect(response.status()).toBe(202);
+  expect(await response.json()).toEqual({ targets: 1 });
+  await expect(page.getByRole('region', { name: 'Notifications' }).getByText('Added to the queue')).toBeVisible();
 });

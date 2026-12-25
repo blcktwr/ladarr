@@ -131,6 +131,7 @@ import { libraryTitleUpdate } from './routes/library/[key]/patch.ts';
 import { libraryTitleDelete } from './routes/library/[key]/delete.ts';
 import { libraryRefresh } from './routes/library/[key]/refresh/post.ts';
 import { libraryRescan } from './routes/library/[key]/rescan/post.ts';
+import { librarySubtitlesSearch } from './routes/library/[key]/subtitles/post.ts';
 import { libraryEpisodes } from './routes/library/[key]/episodes/get.ts';
 import { librarySeasonUpdate } from './routes/library/[key]/seasons/[season]/patch.ts';
 import { libraryEpisodeUpdate } from './routes/library/[key]/episodes/[season]/[number]/patch.ts';
@@ -233,6 +234,7 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
   api.delete('/library/:key', titleParam(), libraryTitleDelete({ events, queue: services?.queue, cancelJob }));
   api.post('/library/:key/refresh', titleParam(), libraryRefresh({ tmdb, enqueue }));
   api.post('/library/:key/rescan', titleParam(), libraryRescan({ enqueue }));
+  api.post('/library/:key/subtitles', titleParam(), librarySubtitlesSearch({ enqueue }));
   api.get('/library/:key/episodes', titleParam(), libraryEpisodes());
   api.patch('/library/:key/seasons/:season', titleParam(), librarySeasonUpdate({ events }));
   api.patch('/library/:key/episodes/:season/:number', titleParam(), libraryEpisodeUpdate({ events }));

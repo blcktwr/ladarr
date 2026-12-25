@@ -733,6 +733,7 @@ export const es: Record<string, string> = {
   'Rotten Tomatoes critics': 'Críticos de Rotten Tomatoes',
   'Rotten Tomatoes audience': 'Audiencia de Rotten Tomatoes',
   'Upgrade': 'Mejorar',
+  'Search subtitle': 'Buscar subtítulo',
   'TMDB status: {status}': 'Estado en TMDB: {status}',
   'Digital or physical release: {date}': 'Estreno digital o físico: {date}',
   'Waiting for a release date': 'Esperando una fecha de estreno',
