@@ -1,7 +1,7 @@
 import { hotkeysCoreFeature, syncDataLoaderFeature } from '@headless-tree/core';
 import { useTree } from '@headless-tree/react';
 import { Folder } from 'lucide-react';
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { pressed } from '../theme/stone.ts';
 
 export type TreeNode = {
@@ -34,9 +34,13 @@ export function Tree({ 'aria-label': label, items, selected, onSelect }: TreePro
     result.set('', { key: '', name: label, children: items });
     return result;
   }, [items, label]);
+  const [focused, setFocused] = useState<string | null>(null);
   const tree = useTree<TreeNode>({
     rootItemId: '',
     initialState: { expandedItems: [] },
+    // A focused row that is gone would leave no row for the Tab key.
+    state: { focusedItem: focused !== null && nodes.has(focused) ? focused : null },
+    setFocusedItem: setFocused,
     getItemName: (item) => item.getItemData().name,
     isItemFolder: (item) => item.getItemData().children !== undefined,
     dataLoader: {
@@ -46,7 +50,8 @@ export function Tree({ 'aria-label': label, items, selected, onSelect }: TreePro
     features: [syncDataLoaderFeature, hotkeysCoreFeature],
   });
 
-  useEffect(() => { tree.rebuildTree(); }, [tree, nodes]);
+  // The rows must follow the items in this same render. An effect runs after it, and the old rows ask for items that are gone.
+  tree.scheduleRebuildTree();
 
   return (
     <div role="region" aria-label={label} className="w-full min-w-0 font-sans text-ink">

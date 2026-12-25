@@ -87,6 +87,18 @@ describe('Tree', () => {
     expect(screen.getByRole('treeitem', { name: 'sample.mkv 1000 B' })).toBeTruthy();
   });
 
+  it('shows the new rows when the items of another torrent replace them', () => {
+    const { rerender } = render(<Tree aria-label="Files in the torrent" items={ITEMS} />);
+    fireEvent.click(screen.getByRole('treeitem', { name: 'Sample' }));
+    screen.getByRole('treeitem', { name: 'sample.mkv 1000 B' }).focus();
+
+    rerender(<Tree aria-label="Files in the torrent" items={[{ key: 'Show/episode.mkv', name: 'episode.mkv', size: '4000 B' }]} />);
+
+    expect(screen.getAllByRole('treeitem').map((row) => row.getAttribute('aria-label'))).toEqual(['episode.mkv 4000 B']);
+    // The keyboard must still reach the tree.
+    expect(screen.getByRole('treeitem', { name: 'episode.mkv 4000 B' }).getAttribute('tabindex')).toBe('0');
+  });
+
   it('marks no row as selected without onSelect', () => {
     render(<Tree aria-label="Files in the torrent" items={ITEMS} />);
     const file = screen.getByRole('treeitem', { name: 'movie.mkv 2000 B' });
