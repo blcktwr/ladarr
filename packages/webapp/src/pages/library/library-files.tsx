@@ -1,4 +1,4 @@
-import type { DownloadedQuality, EpisodeRef, FileDetails, FileRow, PlanRequest } from '@ladarr/shared/types';
+import type { EpisodeRef, FileDetails, FileRow, PlanRequest } from '@ladarr/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Badge, Button, Details as Fields, Divider, Dropdown, EmptyState, List, Modal, Row, Section, Spinner } from 'nebula';
@@ -87,11 +87,11 @@ function FileInfo({ titleKey, fileId }: { titleKey: string; fileId: string }) {
   );
 }
 
-// The user can select a file when the badge matches more than one file.
-export function FileInfoDialog({ titleKey, quality, onClose }: { titleKey: string; quality: DownloadedQuality; onClose: () => void }) {
+// The user can select a file when the dialog covers more than one file.
+export function FileInfoDialog({ titleKey, subject, fileIds, onClose }: { titleKey: string; subject: string; fileIds: string[]; onClose: () => void }) {
   const { data, error, refetch } = useQuery<{ files: FileRow[] }>({ queryKey: [`/library/${titleKey}/files`] });
   const [chosen, setChosen] = useState<string | null>(null);
-  const files = (data?.files ?? []).filter((file) => !file.missing && file.quality === quality.label);
+  const files = (data?.files ?? []).filter((file) => !file.missing && fileIds.includes(file.id));
   const current = files.find((file) => file.id === chosen) ?? files[0];
   const status = error && !data ? (
     <LoadFailed onRetry={() => void refetch()} />
@@ -108,7 +108,7 @@ export function FileInfoDialog({ titleKey, quality, onClose }: { titleKey: strin
     <Modal
       open
       onOpenChange={(open) => !open && onClose()}
-      title={`${t('Downloaded file')} ${quality.resolution}p`}
+      title={`${t('Downloaded file')} ${subject}`}
       hideTitle
       width="lg"
       tabs={[

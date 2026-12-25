@@ -249,6 +249,11 @@ test('a title that has no file has Search, and a title that has a file has Upgra
     ];
     await route.fulfill({ response, json: body });
   });
+  // A movie has one badge for each of its files.
+  await page.route(/\/library\/movie:2\/files$/, async (route) => {
+    const file = (quality: string, resolution: number, sizeBytes: number) => ({ id: quality, path: `${quality}.mkv`, sizeBytes, mtimeMs: 0, missing: false, episodes: [], resolution, quality, torrent: null, subtitles: null });
+    await route.fulfill({ json: { files: [file('BluRay 2160p', 2160, 40 * 1024 ** 3), file('WEB-DL 1080p', 1080, 6 * 1024 ** 3)] } });
+  });
   await page.goto(`${URL_BASE}/catalog/movie/2`);
   await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Search', exact: true })).toHaveCount(0);

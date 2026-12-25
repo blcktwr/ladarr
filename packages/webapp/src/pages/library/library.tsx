@@ -1,7 +1,8 @@
-import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, PersonCredits, PlanRequest, RatingsResponse, RottenTomatoesRatings, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, SettingsResponse, SubtitlesResponse, TitleDetail, TitlePreview, TitleSubtitles, TorrentUploadPreview } from '@ladarr/shared/types';
+import { normalizeNumbering, releasePoint } from '@ladarr/shared/numbering';
+import type { CastMember, DownloadedQuality, EpisodeRow, EpisodeSummary, FileRow, PersonCredits, PlanRequest, RatingsResponse, RottenTomatoesRatings, SearchPlan, SearchResult, SeasonRow, SeasonSummary, SeriesEpisodes, SettingsResponse, SubtitlesResponse, TitleDetail, TitlePreview, TitleSubtitles, TorrentUploadPreview } from '@ladarr/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowLeft, Ban, BellOff, BellRing, ChevronDown, ChevronUp, Download, Magnet, Plus, Trash2, Volume2 } from 'lucide-react';
+import { ArrowLeft, Ban, BellOff, BellRing, ChevronDown, ChevronUp, Download, Info, Magnet, Plus, Trash2, Volume2 } from 'lucide-react';
 import { Link as RouterLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { api, ApiError, upload } from '../../lib/api.ts';
 import { ResultItem } from '../search/result-item.tsx';
@@ -26,7 +27,7 @@ import tomatometerCertified from '../../assets/tomatometer-certified.svg';
 import tomatometerEmpty from '../../assets/tomatometer-empty.svg';
 import tomatometerNegative from '../../assets/tomatometer-negative.svg';
 import tomatometerPositive from '../../assets/tomatometer-positive.svg';
-import { PlanDialog } from './library-bulk.tsx';
+import { episodeLabel, PlanDialog } from './library-bulk.tsx';
 import { FileInfoDialog } from './library-files.tsx';
 import { UntitledFolders } from './library-folders.tsx';
 import { AttachDownloadDialog } from './title-files.tsx';
@@ -64,7 +65,7 @@ function EpisodeStatus({ episode }: { episode: EpisodeItem }) {
 }
 
 // The table of the episodes of a season. A series in the library shows the status of each episode. A series that is not in it shows the facts only.
-function EpisodeTable({ rows, loading = false, library = false }: { rows?: EpisodeItem[]; loading?: boolean; library?: boolean }) {
+function EpisodeTable({ rows, loading = false, library = false, detail }: { rows?: EpisodeItem[]; loading?: boolean; library?: boolean; detail?: (row: EpisodeItem) => ReactNode }) {
   const airDate = (date: string) => {
     const [year, month, day] = date.split('-');
     return `${day}/${month}/${year}`;
@@ -85,22 +86,65 @@ function EpisodeTable({ rows, loading = false, library = false }: { rows?: Episo
           row.number === index + 1 ? row.number : `${row.number}\u00a0(${index + 1})`,
           row.name,
           row.airDate ? airDate(row.airDate) : t('Unknown'),
-          ...(library ? [<EpisodeStatus key="status" episode={row} />] : []),
+          ...(library ? [<div key="status" className="flex items-center gap-2"><EpisodeStatus episode={row} />{detail?.(row)}</div>] : []),
         ],
       }))}
     />
   );
 }
 
+// What a dialog of downloaded files shows: its files, and the name that tells them from the others.
+type Downloaded = { subject: string; fileIds: string[] };
+
+// A button that opens the dialog of the files of a season or of an episode.
+function DetailButton({ downloaded, onDetail }: { downloaded: Downloaded; onDetail: (downloaded: Downloaded) => void }) {
+  return (
+    <Button iconOnly variant="plain" aria-label={t('Show details of {name}', { name: downloaded.subject })} onClick={() => onDetail(downloaded)}>
+      <Info />
+    </Button>
+  );
+}
+
+// The one torrent that gave all these files, or null.
+const torrentOf = (files: FileRow[]) => (files.every((file) => file.torrent?.hash === files[0]!.torrent?.hash) ? (files[0]?.torrent?.hash ?? null) : null);
+
+// The files of each season, by episode number. A season is a pack when one torrent gave a file to each of its episodes.
+// The series is a pack when one torrent gave every file, and each season that aired is a pack. Specials do not count.
+function packsOf(title: TitleDetail, files: FileRow[]) {
+  const numbering = normalizeNumbering(title.numbering);
+  const seasons = new Map<number, Map<number, FileRow[]>>();
+  for (const file of files) {
+    for (const ref of file.episodes) {
+      const { season, number } = releasePoint(numbering, ref) ?? ref;
+      const episodes = seasons.get(season) ?? new Map<number, FileRow[]>();
+      episodes.set(number, [...(episodes.get(number) ?? []), file]);
+      seasons.set(season, episodes);
+    }
+  }
+  const packed = new Set(title.seasons.filter(({ seasonNumber, counts }) => {
+    const episodes = seasons.get(seasonNumber);
+    return episodes !== undefined && episodes.size === counts.total && torrentOf([...episodes.values()].flat()) !== null;
+  }).map((season) => season.seasonNumber));
+  const today = new Date().toISOString().slice(0, 10);
+  // A season that the mapping made has no air date, so its eligible episodes tell that it aired.
+  const aired = ({ counts, airDate }: SeasonRow) => counts.total > 0 && (counts.eligible > 0 || (airDate !== null && airDate <= today));
+  const series = packed.size > 0 && torrentOf(files) !== null && title.seasons.every((season) => season.seasonNumber === 0 || packed.has(season.seasonNumber) || !aired(season));
+  return { series, seasons, packed };
+}
+
 // The table of the episodes of a season of a series in the library.
-function LibrarySeason({ titleKey, season }: { titleKey: string; season: number }) {
+function LibrarySeason({ titleKey, season, files, onDetail }: { titleKey: string; season: number; files?: Map<number, FileRow[]>; onDetail: (downloaded: Downloaded) => void }) {
   const { data, error, refetch: reload } = useQuery<{ episodes: EpisodeRow[] }>({ queryKey: [`/library/${titleKey}/episodes?season=${season}`] });
   useLive('library.changed', () => void reload());
   useLive('queue.changed', () => void reload());
 
   if (error && !data) return <LoadFailed onRetry={reload} />;
   if (data && data.episodes.length === 0) return <EmptyState>{t('No episodes.')}</EmptyState>;
-  return <EpisodeTable rows={data?.episodes} loading={!data} library />;
+  const detail = (row: EpisodeItem) => {
+    const own = files?.get(row.number);
+    return own && <DetailButton downloaded={{ subject: episodeLabel([row]), fileIds: own.map((file) => file.id) }} onDetail={onDetail} />;
+  };
+  return <EpisodeTable rows={data?.episodes} loading={!data} library detail={detail} />;
 }
 
 // A season of the series in its own container. A click on the container opens and closes the table of episodes. The
@@ -157,7 +201,7 @@ const seasonSelected = (season: SeasonRow) => season.counts.eligible + season.co
 // Each season is a container that opens and closes. All of them start closed. The button on a container opens the
 // table of its episodes. A season that is not selected has a + that selects it, and a selected season has a trash that
 // removes it.
-function Seasons({ title, onAddSeason, onRemoveSeason }: { title: TitleDetail; onAddSeason: (season: SeasonRow) => void; onRemoveSeason: (season: SeasonRow) => void }) {
+function Seasons({ title, packs, onDetail, onAddSeason, onRemoveSeason }: { title: TitleDetail; packs: ReturnType<typeof packsOf>; onDetail: (downloaded: Downloaded) => void; onAddSeason: (season: SeasonRow) => void; onRemoveSeason: (season: SeasonRow) => void }) {
   const [open, setOpen] = useState<Set<number> | null>(null);
   if (title.episodesLoadedAt === null) {
     return (
@@ -187,6 +231,9 @@ function Seasons({ title, onAddSeason, onRemoveSeason }: { title: TitleDetail; o
     // The manual mapping made the season when it gave every episode that the season holds.
     const moved = title.numbering.ranges.reduce((total, range) =>
       total + (range.releaseSeason === season.seasonNumber && range.season !== range.releaseSeason ? range.to - range.from + 1 : 0), 0);
+    // The badge of the header covers a series that is a pack. A season pack has one button, and else each episode has its own.
+    const files = packs.series ? undefined : packs.seasons.get(season.seasonNumber);
+    const pack = files && packs.packed.has(season.seasonNumber);
     return (
       <SeasonPane
         key={season.seasonNumber}
@@ -195,18 +242,21 @@ function Seasons({ title, onAddSeason, onRemoveSeason }: { title: TitleDetail; o
         expanded={expanded}
         onToggle={() => toggle(season.seasonNumber)}
         add={
-          seasonSelected(season) ? (
-            <Button iconOnly variant="danger" aria-label={t('Delete {season}', { season: seasonName(season.seasonNumber) })} onClick={() => onRemoveSeason(season)}>
-              <Trash2 />
-            </Button>
-          ) : (
-            <Button iconOnly variant="ghost" aria-label={t('Add {season}', { season: seasonName(season.seasonNumber) })} onClick={() => onAddSeason(season)}>
-              <Plus />
-            </Button>
-          )
+          <>
+            {pack && <DetailButton downloaded={{ subject: seasonName(season.seasonNumber), fileIds: [...new Set([...files.values()].flat().map((file) => file.id))] }} onDetail={onDetail} />}
+            {seasonSelected(season) ? (
+              <Button iconOnly variant="danger" aria-label={t('Delete {season}', { season: seasonName(season.seasonNumber) })} onClick={() => onRemoveSeason(season)}>
+                <Trash2 />
+              </Button>
+            ) : (
+              <Button iconOnly variant="ghost" aria-label={t('Add {season}', { season: seasonName(season.seasonNumber) })} onClick={() => onAddSeason(season)}>
+                <Plus />
+              </Button>
+            )}
+          </>
         }
       >
-        {expanded && <LibrarySeason titleKey={title.key} season={season.seasonNumber} />}
+        {expanded && <LibrarySeason titleKey={title.key} season={season.seasonNumber} files={pack ? undefined : files} onDetail={onDetail} />}
       </SeasonPane>
     );
   });
@@ -271,6 +321,9 @@ function PreviewSeasons({ tmdbId, onAddSeason, pending }: { tmdbId: number; onAd
     );
   });
 }
+
+// A badge of the header: the files of one version of a movie, or of one quality of a series.
+type Download = DownloadedQuality & { key: string; fileIds: string[] };
 
 // The facts that the header of a title shows. A title in the library and a title that is not in it both have them.
 type Header = { title: string; year: number | null; overview: string; posterPath: string | null; backdropPath: string | null; rating: number | null; runtime: number | null; genres: string[]; certification: string | null; originalLanguage: string; imdbId: string | null; tvdbId: number | null; date: string | null };
@@ -383,7 +436,7 @@ const heroRow = 'flex flex-wrap items-end gap-6 max-sm:grid max-sm:grid-cols-[au
 
 // The hero of a title has one shape for a movie and for a series. The parts below it are the ones that differ.
 // The children are the extra facts of a person. A photo of a person is not a poster, so it has its own size.
-function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, subtitles, qualities, onQuality, type, state, stateLabel, actions, controls, children }: { header: Header; posterSize?: 'w342' | 'h632'; mediaType?: string; tmdbId?: number; subtitles?: TitleSubtitles | null; qualities?: DownloadedQuality[]; onQuality?: (quality: DownloadedQuality) => void; type?: string; state?: ThumbnailState; stateLabel?: string; actions?: ReactNode; controls?: ReactNode; children?: ReactNode }) {
+function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, subtitles, downloads, onDownload, type, state, stateLabel, actions, controls, children }: { header: Header; posterSize?: 'w342' | 'h632'; mediaType?: string; tmdbId?: number; subtitles?: TitleSubtitles | null; downloads?: Download[]; onDownload?: (downloaded: Downloaded) => void; type?: string; state?: ThumbnailState; stateLabel?: string; actions?: ReactNode; controls?: ReactNode; children?: ReactNode }) {
   const facts = factsOf(header, mediaType);
   return (
     <Backdrop image={posterUrl(header.backdropPath, 'w1280') ?? ''} className="mb-8">
@@ -420,12 +473,12 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, subtitles
             )}
             {/* On a phone the actions fill the row under the scores. On a larger screen they are in the top row. */}
             {actions && <div className="flex gap-3 sm:hidden [&>*]:grow">{actions}</div>}
-            {qualities && qualities.length > 0 && (
+            {downloads && downloads.length > 0 && (
               <div className="mt-4 flex flex-wrap items-center gap-2">
-                {qualities.map((quality) => (
-                  <Badge key={quality.label} onClick={onQuality ? () => onQuality(quality) : undefined} label={onQuality ? t('Show details of {quality}', { quality: quality.label }) : undefined}>
+                {downloads.map((download) => (
+                  <Badge key={download.key} onClick={onDownload ? () => onDownload({ subject: `${download.resolution}p`, fileIds: download.fileIds }) : undefined} label={onDownload ? t('Show details of {quality}', { quality: download.label }) : undefined}>
                     <Download aria-hidden="true" />
-                    {`${quality.label} (${formatBytes(quality.sizeBytes)})`}
+                    {`${download.label} (${formatBytes(download.sizeBytes)})`}
                   </Badge>
                 ))}
               </div>
@@ -504,7 +557,7 @@ type TorrentSelection = { titleKey: string; method: TorrentMethod; file?: File; 
 function TitleView({ header, title, reload }: { header: TitleDetail | TitlePreview; title?: TitleDetail; reload: () => Promise<unknown> }) {
   const [message, setMessage] = useState('');
   const [plan, setPlan] = useState<{ request: PlanRequest; subject: string | null } | null>(null);
-  const [info, setInfo] = useState<DownloadedQuality | null>(null);
+  const [info, setInfo] = useState<Downloaded | null>(null);
   const [adding, setAdding] = useState<{ season: number | null } | null>(null);
   const [attaching, setAttaching] = useState(false);
   const [choosing, setChoosing] = useState(false);
@@ -662,6 +715,14 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
 
   const series = header.mediaType === 'tv';
   const titleKey = title?.key ?? `${header.mediaType}:${header.tmdbId}`;
+  const fileList = useQuery<{ files: FileRow[] }>({ queryKey: [`/library/${titleKey}/files`], enabled: title !== undefined });
+  useLive('library.changed', () => { if (title) void fileList.refetch(); });
+  const files = (fileList.data?.files ?? []).filter((file) => !file.missing);
+  const packs = title && series ? packsOf(title, files) : undefined;
+  // A movie has one badge for each version. A series has a badge for each quality only when it is a pack.
+  const downloads: Download[] = !title ? [] : !packs
+    ? files.flatMap((file) => (file.quality === null ? [] : [{ key: file.id, label: file.quality, resolution: file.resolution!, sizeBytes: file.sizeBytes, fileIds: [file.id] }])).sort((a, b) => b.resolution - a.resolution)
+    : !packs.series ? [] : title.downloadedQualities.map((quality) => ({ ...quality, key: quality.label, fileIds: files.filter((file) => file.quality === quality.label).map((file) => file.id) }));
   // The bookmark of the poster names the type of the title and its state, as the poster of the catalog does.
   const state = posterState(title ?? header);
   // The seasons of a series that is not in the library decide whether the Add needs the modal.
@@ -695,8 +756,8 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
         state={state?.state}
         stateLabel={state?.label}
         subtitles={title?.subtitles}
-        qualities={title?.downloadedQualities}
-        onQuality={title ? setInfo : undefined}
+        downloads={downloads}
+        onDownload={title ? setInfo : undefined}
         actions={
           pendingAdd && addLoading && (pendingAdd.kind === 'movie' || pendingAdd.season === null || oneSeason !== null) ? (
             <Button pending>{t('Add')}</Button>
@@ -747,12 +808,12 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
         />
       )}
       <PlanDialog request={plan?.request ?? null} subject={plan?.subject} onClose={() => setPlan(null)} onDone={() => void reload()} />
-      {title && info !== null && <FileInfoDialog titleKey={title.key} quality={info} onClose={() => setInfo(null)} />}
+      {title && info !== null && <FileInfoDialog titleKey={title.key} {...info} onClose={() => setInfo(null)} />}
       <AttachDownloadDialog titleKey={titleKey} label={header.title} canAttachFolder={!!title} isOpen={attaching} onClose={() => setAttaching(false)} onAttached={() => { if (!title) void reload(); }} />
       {series && (
         <>
           <div className={`${pageWidth} grid gap-6`}>
-            {title && !addLoading ? <Seasons title={title} onAddSeason={(season) => void run(() => addSeason(title.key, season))} onRemoveSeason={({ seasonNumber: season, numberingRevision }) => setPlan({ request: { action: 'remove', keys: [title.key], season, numberingRevision }, subject: seasonName(season) })} /> : <PreviewSeasons tmdbId={header.tmdbId} onAddSeason={startAdd} pending={addLoading && pendingAdd?.kind === 'series' ? pendingAdd : null} />}
+            {title && !addLoading ? <Seasons title={title} packs={packs!} onDetail={setInfo} onAddSeason={(season) => void run(() => addSeason(title.key, season))} onRemoveSeason={({ seasonNumber: season, numberingRevision }) => setPlan({ request: { action: 'remove', keys: [title.key], season, numberingRevision }, subject: seasonName(season) })} /> : <PreviewSeasons tmdbId={header.tmdbId} onAddSeason={startAdd} pending={addLoading && pendingAdd?.kind === 'series' ? pendingAdd : null} />}
           </div>
         </>
       )}

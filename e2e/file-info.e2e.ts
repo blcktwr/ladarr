@@ -31,7 +31,8 @@ for (const mediaType of ['movie', 'tv'] as const) {
         const { size, mtimeMs } = statSync(abs);
         data.files[path] = {
           id: path, titleKey: key, path, sizeBytes: size, mtimeMs, addedAt: Date.now(), missing: false,
-          episodes: series ? [{ season: 1, number }] : [], download: number === 1 ? source : null,
+          // A series has header badges only when it is whole in one torrent, so its other files come from that torrent too.
+          episodes: series ? [{ season: 1, number }] : [], download: number === 1 ? source : series ? { ...source, file: 'release/other.mkv' } : null,
         };
         if (series) title.episodes.find((e) => e.season === 1 && e.number === number)!.fileId = path;
         else if (number === 1) title.fileId = path;
@@ -78,8 +79,7 @@ for (const mediaType of ['movie', 'tv'] as const) {
         await expect(page.getByRole('option', { name: 'S01E01', exact: true })).toBeVisible();
         await page.getByRole('option', { name: 'S01E02', exact: true }).click();
         await torrent.click();
-        await expect(panel).not.toContainText(source.hash);
-        await expect(panel).toContainText(/no .*torrent|torrent.*not |no .*download/i);
+        await expect(panel.getByText('release/other.mkv', { exact: true })).toBeVisible();
       }
 
       // The tab Subtitles has the file picker for a series, and a table of the languages for the file that the search read.
@@ -115,8 +115,12 @@ for (const mediaType of ['movie', 'tv'] as const) {
       await expect(dialog.getByRole('tabpanel', { name: 'File' })).toContainText('matroska,webm');
       await expect(picker).toHaveCount(0);
       await torrent.click();
-      await expect(panel).not.toContainText(source.hash);
-      await expect(panel).toContainText(/no .*torrent|torrent.*not |no .*download/i);
+      if (series) {
+        await expect(panel.getByText('release/other.mkv', { exact: true })).toBeVisible();
+      } else {
+        await expect(panel).not.toContainText(source.hash);
+        await expect(panel).toContainText(/no .*torrent|torrent.*not |no .*download/i);
+      }
       await subtitles.click();
       await expect(empty).toBeVisible();
       await expect(table).toHaveCount(0);
@@ -147,7 +151,9 @@ test.describe('phone', () => {
         const abs = join(stack.folders.tv, path);
         writeFileSync(abs, 'video');
         const { size, mtimeMs } = statSync(abs);
-        data.files[path] = { id: path, titleKey: 'tv:1', path, sizeBytes: size, mtimeMs, addedAt: Date.now(), missing: false, episodes: [{ season: 1, number }], download: null };
+        // A series has header badges only when it is whole in one torrent.
+        const download = { name: 'Original.Release', file: path, hash: 'a'.repeat(40), clientId: 'retired', external: false };
+        data.files[path] = { id: path, titleKey: 'tv:1', path, sizeBytes: size, mtimeMs, addedAt: Date.now(), missing: false, episodes: [{ season: 1, number }], download };
         data.titles['tv:1']!.episodes.find((e) => e.season === 1 && e.number === number)!.fileId = path;
       }
       writeFileSync(database, JSON.stringify(data));
