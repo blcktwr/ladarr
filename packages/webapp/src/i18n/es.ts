@@ -313,6 +313,7 @@ export const es: Record<string, string> = {
   'Import again': 'Importar de nuevo',
   'In catalog': 'En el catálogo',
   'Import from Sonarr or Radarr': 'Importar desde Sonarr o Radarr',
+  'Import from Sonarr / Radarr': 'Importar desde Sonarr / Radarr',
   'Import {count} titles': 'Importar {count} títulos',
   'Importing {done}/{total}': 'Importando {done}/{total}',
   'Inbound': 'Entrantes',
@@ -659,13 +660,6 @@ export const es: Record<string, string> = {
 
   // Import a folder and rename
   'More actions': 'Más acciones',
-  'Add manually': 'Añadir manualmente',
-  'Read the folder': 'Leer la carpeta',
-  'Search a title': 'Buscar un título',
-  'Looking for {name}': 'Buscando {name}',
-  'TMDB has no title with this name. Search for it.': 'TMDB no tiene ningún título con este nombre. Búscalo.',
-  'Files go to {path}': 'Los archivos van a {path}',
-  'Open the title': 'Abrir el título',
   'The title is not valid.': 'El título no es válido.',
   'The server restarted. The library shows the result.': 'El servidor se reinició. La biblioteca muestra el resultado.',
   '{done} of {total} file done': '{done} de {total} archivo listo',

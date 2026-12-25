@@ -1,7 +1,7 @@
 import type { DiscoveryFilters, DiscoveryPage, PlanRequest, WatchProvider } from '@ladarr/shared/types';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, ArrowUpDown, SlidersHorizontal } from 'lucide-react';
-import { ActionMenu, Avatar, Button, Dropdown, EmptyState, Field, Gallery, Group, Panel, SearchField, Slider, Spinner, SubMenu, Text, Tile } from 'nebula';
+import { Avatar, Button, Dropdown, EmptyState, Field, Gallery, Group, Panel, SearchField, Slider, Spinner, SubMenu, Text, Tile } from 'nebula';
 import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router';
 import { Alert } from '../../components/alert.tsx';
@@ -11,7 +11,6 @@ import { discoverySearch, posterUrl } from '../../lib/format.ts';
 import { t } from '../../i18n/index.ts';
 import { ResultItem } from '../search/result-item.tsx';
 import { useLive } from '../../lib/live.ts';
-import { AddManuallyDialog, ImportBackupDialog } from '../library/catalog-import.tsx';
 import { BulkActions, PlanDialog, useSelection } from '../library/library-bulk.tsx';
 
 // The page has the margins of the app, as the catalog does.
@@ -235,8 +234,6 @@ export function Discovery() {
   const query = `/discovery?${request}`;
   const selection = useSelection();
   const [removal, setRemoval] = useState<PlanRequest | null>(null);
-  const [importing, setImporting] = useState(false);
-  const [addingManually, setAddingManually] = useState(false);
   useEffect(() => selection.clear(), [query]);
   const { data, error, isFetchingNextPage, fetchNextPage, hasNextPage, refetch } = useInfiniteQuery({
     queryKey: [query],
@@ -327,12 +324,9 @@ export function Discovery() {
             >
               <FilterPanel filters={filters} lists={lists.data} providers={providers.data} onChange={setFilters} />
             </Panel>
-            <ActionMenu label={t('More actions')} items={[{ label: t('Import'), onClick: () => setImporting(true) }, { label: t('Add manually'), onClick: () => setAddingManually(true) }]} />
           </div>
         </div>
       </div>
-      <ImportBackupDialog open={importing} onClose={() => setImporting(false)} />
-      <AddManuallyDialog open={addingManually} onClose={() => setAddingManually(false)} />
       <PlanDialog request={removal} onClose={() => setRemoval(null)} onDone={() => selection.clear()} />
       {pages[0]?.needsMatch && <Alert tone="warning">{t('This ID does not match exactly one series. Select the right one.')}</Alert>}
       {error && !hasResults ? (

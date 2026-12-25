@@ -22,7 +22,7 @@ function Failure({ message }: { message: string }) {
 }
 
 // The state of a run that the server started: the steps of the journal, the bytes of a copy, and the files that stopped.
-export function RunProgress({ id }: { id: string }) {
+function RunProgress({ id }: { id: string }) {
   // The server forgets a run when it restarts. The library shows the result.
   const isLost = (err: unknown) => err instanceof ApiError && err.status === 404;
   const { data: view, error } = useQuery<RunView>({
@@ -220,7 +220,7 @@ export function AttachDownloadDialog({ titleKey, label, canAttachFolder, isOpen,
   );
 }
 
-export function PlanView({ plan, label }: { plan: FolderPlan; label: string }) {
+function PlanView({ plan, label }: { plan: FolderPlan; label: string }) {
   return (
     <>
       <Actions>

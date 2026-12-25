@@ -8,6 +8,7 @@ import { Alert } from '../../components/alert.tsx';
 import { LoadFailed } from '../../components/load-failed.tsx';
 import { formatBytes, describeError } from '../../lib/format.ts';
 import { getLanguage, t } from '../../i18n/index.ts';
+import { Migration } from './migration.tsx';
 import { RestoreFile } from './restore.tsx';
 
 export function SystemVersion({ children }: { children: ReactNode }) {
@@ -231,6 +232,7 @@ export function Backups() {
   const { data, error, isFetching: loading, refetch: reload } = useQuery<BackupsResponse>({ queryKey: ['/backups'] });
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   async function run(action: () => Promise<unknown>) {
     setMessage('');
@@ -246,6 +248,14 @@ export function Backups() {
     <div className="grid w-full justify-items-start gap-5">
       <div className="justify-self-end">
         <Actions>
+          <Modal
+            trigger={<Button variant="ghost">{t('Import from Sonarr / Radarr')}</Button>}
+            open={importOpen}
+            onOpenChange={setImportOpen}
+            title={t('Import from Sonarr or Radarr')}
+          >
+            <Migration embedded onClose={() => setImportOpen(false)} />
+          </Modal>
           <RestoreFile />
           <Button
             pending={pending}

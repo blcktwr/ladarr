@@ -540,3 +540,23 @@ test('Attach download on the page of a series imports the files of the folder', 
   expect(existsSync(library)).toBe(true);
   expect(statSync(library).ino).toBe(statSync(source).ino);
 });
+
+test('the Backups tab imports from Sonarr or Radarr in a dialog', async ({ page }) => {
+  await page.goto(`${URL_BASE}/settings`);
+  await page.getByRole('tab', { name: 'Backups' }).click();
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const migrate = button('Import from Sonarr / Radarr');
+  await expect(migrate).toBeVisible();
+  // The button is in the row of the other two.
+  const middle = async (name: string) => {
+    const box = (await button(name).boundingBox())!;
+    return box.y + box.height / 2;
+  };
+  const row = await middle('Import from Sonarr / Radarr');
+  for (const name of ['Import backup', 'Back up now']) expect(Math.abs((await middle(name)) - row), name).toBeLessThanOrEqual(2);
+
+  await migrate.click();
+  const dialog = page.getByRole('dialog', { name: 'Import from Sonarr or Radarr' });
+  await expect(dialog.getByLabel('Backup file')).toBeAttached();
+  await expect(dialog.getByRole('button', { name: 'Continue', exact: true })).toBeDisabled();
+});

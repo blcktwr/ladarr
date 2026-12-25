@@ -245,7 +245,7 @@ test('a service that no title of My catalog has shows that no titles match', asy
   await expect(main(page).getByRole('tablist', { name: 'Type', exact: true })).toBeVisible();
 });
 
-test('My catalog has the actions of the selected titles, and both sources have Import and Add manually', async ({ page }) => {
+test('My catalog has the actions of the selected titles, and neither source has a More actions button', async ({ page }) => {
   const more = main(page).getByRole('button', { name: 'More actions', exact: true });
   const search = main(page).getByRole('button', { name: 'Search', exact: true });
   const remove = main(page).getByRole('button', { name: 'Delete', exact: true });
@@ -270,17 +270,7 @@ test('My catalog has the actions of the selected titles, and both sources have I
   await expect(alert).toBeVisible();
   await alert.getByRole('button', { name: 'Cancel' }).click();
   await expect(alert).toHaveCount(0);
-
-  await more.click();
-  await page.getByRole('menuitem', { name: 'Import', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Import from Sonarr or Radarr' })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await more.click();
-  await page.getByRole('menuitem', { name: 'Add manually', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Add manually' })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(more).toHaveCount(0);
 
   // A search in Discovery lets the person select a result, and the actions of the selection are not there.
   await page.goto(`${URL_BASE}/discovery?q=Name`);
@@ -288,9 +278,7 @@ test('My catalog has the actions of the selected titles, and both sources have I
   await expect(main(page).getByRole('checkbox', { name: 'Movie Name', exact: true })).toBeChecked();
   await expect(search).toHaveCount(0);
   await expect(remove).toHaveCount(0);
-  await more.click();
-  await page.getByRole('menuitem', { name: 'Import', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Import from Sonarr or Radarr' })).toBeVisible();
+  await expect(more).toHaveCount(0);
 });
 
 test('a poster of the library has no Add button', async ({ page }) => {
