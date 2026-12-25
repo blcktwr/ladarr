@@ -223,7 +223,7 @@ export function SubtitleSync() {
   return (
     <Section title={t('Synchronization')} description={t('The sync tool moves the lines of each downloaded subtitle to match the speech in the video.')}>
       {message && <Alert tone="danger">{message}</Alert>}
-      <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-5 w-96 max-w-full">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 w-full max-w-3xl">
         <Dropdown
           width="full"
           label={t('Sync tool')}
@@ -236,34 +236,36 @@ export function SubtitleSync() {
           ]}
           onValueChange={(value) => value && void save({ sync: value as SubtitleSettings['sync'] })}
         />
-        {sync === 'alass' && (
-          <>
-            <NumberSetting key="alass" label={t('Split penalty')} description={t('A higher value gives fewer splits in the timing. At 1000, all lines move by the same time.')} value={alass.splitPenalty} valid={(next) => next >= 0 && next <= 1000} error={t('Enter a number from 0 to 1000.')} onSave={(splitPenalty) => void save({ alass: { splitPenalty } }, false)} />
-            <Checkbox label={t('Shift only, no splits')} description={t('Move all lines by the same time. This is faster than a sync with splits.')} checked={alass.noSplit} disabled={pending} onCheckedChange={(noSplit) => void save({ alass: { noSplit } })} />
-            <Checkbox label={t('Fix the frame rate')} description={t('Correct the timing when the subtitle and the video have different frame rates.')} checked={alass.fixFramerate} disabled={pending} onCheckedChange={(fixFramerate) => void save({ alass: { fixFramerate } })} />
-          </>
-        )}
-        {sync === 'ffsubsync' && (
-          <>
-            <NumberSetting key="ffsubsync" label={t('Maximum offset')} description={t('The longest time that the tool can move a line.')} suffix={t('sec')} value={ffsubsync.maxOffsetSeconds} valid={(next) => next > 0} error={t('Enter a number greater than 0.')} onSave={(maxOffsetSeconds) => void save({ ffsubsync: { maxOffsetSeconds } }, false)} />
-            <Checkbox label={t('Fix the frame rate')} description={t('Correct the timing when the subtitle and the video have different frame rates.')} checked={ffsubsync.fixFramerate} disabled={pending} onCheckedChange={(fixFramerate) => void save({ ffsubsync: { fixFramerate } })} />
-            <Checkbox label={t('Golden-section search')} description={t('Use a golden-section search to find the frame rate ratio between the video and the subtitle.')} checked={ffsubsync.gss} disabled={pending} onCheckedChange={(gss) => void save({ ffsubsync: { gss } })} />
-          </>
-        )}
-        {sync === 'lapse' && (
-          <>
-            <NumberSetting key="confidence" label={t('Minimum confidence')} description={t('A result with a lower confidence does not change the timing. The confidence is in sigma.')} value={lapse.confidence} valid={(next) => next > 0} error={t('Enter a number greater than 0.')} onSave={(confidence) => void save({ lapse: { confidence } }, false)} />
-            <NumberSetting key="shift" label={t('Minimum shift')} description={t('If no line moves by this time or more, the subtitle does not change.')} suffix="ms" value={lapse.minShiftMs} valid={(next) => next >= 0} error={t('Enter a number of 0 or more.')} onSave={(minShiftMs) => void save({ lapse: { minShiftMs } }, false)} />
-            <Checkbox label={t('Snap to scene cuts')} description={t('Move the start and end of a line to a scene cut that is 120 ms away or less.')} checked={lapse.snap} disabled={pending} onCheckedChange={(snap) => void save({ lapse: { snap } })} />
-          </>
-        )}
-        <Checkbox
-          label={t('Encode subtitles to UTF-8')}
-          description={t('Save each subtitle as UTF-8, not in its original encoding.')}
-          checked={utf8}
-          disabled={pending}
-          onCheckedChange={(next) => void save({ utf8: next })}
-        />
+        {sync === 'alass' && <NumberSetting key="alass" label={t('Split penalty')} description={t('A higher value gives fewer splits in the timing. At 1000, all lines move by the same time.')} value={alass.splitPenalty} valid={(next) => next >= 0 && next <= 1000} error={t('Enter a number from 0 to 1000.')} onSave={(splitPenalty) => void save({ alass: { splitPenalty } }, false)} />}
+        {sync === 'ffsubsync' && <NumberSetting key="ffsubsync" label={t('Maximum offset')} description={t('The longest time that the tool can move a line.')} suffix={t('sec')} value={ffsubsync.maxOffsetSeconds} valid={(next) => next > 0} error={t('Enter a number greater than 0.')} onSave={(maxOffsetSeconds) => void save({ ffsubsync: { maxOffsetSeconds } }, false)} />}
+        <div className="sm:col-start-1 grid grid-cols-[minmax(0,1fr)] content-start justify-items-start gap-5">
+          {sync === 'alass' && (
+            <>
+              <Checkbox label={t('Shift only, no splits')} description={t('Move all lines by the same time. This is faster than a sync with splits.')} checked={alass.noSplit} disabled={pending} onCheckedChange={(noSplit) => void save({ alass: { noSplit } })} />
+              <Checkbox label={t('Fix the frame rate')} description={t('Correct the timing when the subtitle and the video have different frame rates.')} checked={alass.fixFramerate} disabled={pending} onCheckedChange={(fixFramerate) => void save({ alass: { fixFramerate } })} />
+            </>
+          )}
+          {sync === 'ffsubsync' && (
+            <>
+              <Checkbox label={t('Fix the frame rate')} description={t('Correct the timing when the subtitle and the video have different frame rates.')} checked={ffsubsync.fixFramerate} disabled={pending} onCheckedChange={(fixFramerate) => void save({ ffsubsync: { fixFramerate } })} />
+              <Checkbox label={t('Golden-section search')} description={t('Use a golden-section search to find the frame rate ratio between the video and the subtitle.')} checked={ffsubsync.gss} disabled={pending} onCheckedChange={(gss) => void save({ ffsubsync: { gss } })} />
+            </>
+          )}
+          {sync === 'lapse' && (
+            <>
+              <NumberSetting key="confidence" label={t('Minimum confidence')} description={t('A result with a lower confidence does not change the timing. The confidence is in sigma.')} value={lapse.confidence} valid={(next) => next > 0} error={t('Enter a number greater than 0.')} onSave={(confidence) => void save({ lapse: { confidence } }, false)} />
+              <NumberSetting key="shift" label={t('Minimum shift')} description={t('If no line moves by this time or more, the subtitle does not change.')} suffix="ms" value={lapse.minShiftMs} valid={(next) => next >= 0} error={t('Enter a number of 0 or more.')} onSave={(minShiftMs) => void save({ lapse: { minShiftMs } }, false)} />
+              <Checkbox label={t('Snap to scene cuts')} description={t('Move the start and end of a line to a scene cut that is 120 ms away or less.')} checked={lapse.snap} disabled={pending} onCheckedChange={(snap) => void save({ lapse: { snap } })} />
+            </>
+          )}
+          <Checkbox
+            label={t('Encode subtitles to UTF-8')}
+            description={t('Save each subtitle as UTF-8, not in its original encoding.')}
+            checked={utf8}
+            disabled={pending}
+            onCheckedChange={(next) => void save({ utf8: next })}
+          />
+        </div>
       </div>
     </Section>
   );
