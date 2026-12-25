@@ -264,7 +264,6 @@ export function Discovery() {
     return true;
   });
   const hasResults = shown.length > 0 || people.length > 0;
-  // With no title in the library and no filter, the type menu has nothing to act on.
   const filtered = Boolean(term || selectedType || filters.from || filters.to || filters.genre || params.get('ratingMin') || params.get('ratingMax') || filters.region || filters.providers.length);
   const libraryEmpty = library && Boolean(data) && !hasResults && !filtered;
   // The end of the page takes the next page before it reaches the screen.
@@ -294,18 +293,16 @@ export function Discovery() {
         />
         <div className="flex flex-wrap items-center gap-4 max-sm:w-full max-sm:gap-2">
           {library && <BulkActions selection={selection} onRemove={setRemoval} />}
-          {!libraryEmpty && (
-            <SubMenu
-              aria-label={t('Type')}
-              value={type}
-              onValueChange={(key) => update({ type: key === 'all' ? '' : key })}
-              items={[
-                { value: 'all', label: t('All') },
-                { value: 'movie', label: t('Movies') },
-                { value: 'tv', label: t('Series') },
-              ]}
-            />
-          )}
+          <SubMenu
+            aria-label={t('Type')}
+            value={type}
+            onValueChange={(key) => update({ type: key === 'all' ? '' : key })}
+            items={[
+              { value: 'all', label: t('All') },
+              { value: 'movie', label: t('Movies') },
+              { value: 'tv', label: t('Series') },
+            ]}
+          />
           <div className="flex items-center gap-4 max-sm:gap-2 max-sm:ml-auto">
             <Group>
               <Dropdown label={t('Sort by')} hideLabel reserve={false} icon={<ArrowUpDown />} value={sortField} options={sortFields} onValueChange={(field) => setSort(`${field}.${direction}`)} />
