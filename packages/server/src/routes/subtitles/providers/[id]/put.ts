@@ -14,7 +14,7 @@ export function subtitleProviderUpdate(): RequestHandler<{ id: string }> {
     for (const [key, value] of Object.entries(req.body)) {
       const field = provider.fields.find((item) => item.key === key);
       if (!field || typeof value !== (field.type === 'switch' ? 'boolean' : 'string')) return void res.status(400).json({ error: 'invalid_provider', field: key });
-      // The page never has a saved secret, so an empty one keeps it.
+      // An empty secret keeps the saved one.
       if (!field.secret || value !== '') values[key] = value as string | boolean;
     }
     db.data.subtitleProviders[provider.id] = values;

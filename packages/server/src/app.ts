@@ -151,6 +151,7 @@ import { languageProfileDelete } from './routes/subtitles/profiles/[id]/delete.t
 import { languageProfileUpdate } from './routes/subtitles/profiles/[id]/put.ts';
 import { languageProfileCreate } from './routes/subtitles/profiles/post.ts';
 import { subtitleProviderDelete } from './routes/subtitles/providers/[id]/delete.ts';
+import { subtitleProviderSecretsGet } from './routes/subtitles/providers/[id]/secrets/get.ts';
 import { subtitleProviderUpdate } from './routes/subtitles/providers/[id]/put.ts';
 import { qualityGet } from './routes/quality/get.ts';
 import { qualityOrderPut } from './routes/quality/order/put.ts';
@@ -250,6 +251,7 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
   api.post('/subtitles/profiles', languageProfileCreate());
   api.put('/subtitles/profiles/:id', languageProfileUpdate());
   api.delete('/subtitles/profiles/:id', languageProfileDelete());
+  api.get('/subtitles/providers/:id/secrets', subtitleProviderSecretsGet());
   api.put('/subtitles/providers/:id', subtitleProviderUpdate());
   api.delete('/subtitles/providers/:id', subtitleProviderDelete());
   const importStatus = services?.importStatus ?? createImportStatus(events);

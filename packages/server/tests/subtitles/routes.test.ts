@@ -156,6 +156,47 @@ describe('providers', () => {
     expect(await put('/subtitles/providers/opensubtitlescom', body)).toMatchObject({ status: 400, body: { error: 'invalid_provider', field } });
     expect(app.db.data.subtitleProviders).toEqual({});
   });
+
+  const secrets = (id: string) => app.get(`/subtitles/providers/${id}/secrets`);
+
+  it('answers the saved secrets of a provider, and no other field', async () => {
+    await put('/subtitles/providers/opensubtitlescom', login);
+    expect(await secrets('opensubtitlescom')).toMatchObject({ status: 200 });
+    expect((await secrets('opensubtitlescom')).body).toEqual({ api_key: login.api_key, password: login.password });
+    hidden(await subtitles());
+  });
+
+  it('leaves out a secret that has no value', async () => {
+    await put('/subtitles/providers/opensubtitlescom', { api_key: login.api_key, password: '', username: 'me' });
+    expect((await secrets('opensubtitlescom')).body).toEqual({ api_key: login.api_key });
+    app.db.data.subtitleProviders.opensubtitlescom = { api_key: '', password: login.password };
+    expect((await secrets('opensubtitlescom')).body).toEqual({ password: login.password });
+  });
+
+  it.each([
+    ['opensubtitlescom', { username: 'me' }],
+    ['yifysubtitles', {}],
+  ])('answers no secret for %s when none is saved', async (id, body) => {
+    await put(`/subtitles/providers/${id}`, body);
+    expect(await secrets(id)).toMatchObject({ status: 200 });
+    expect((await secrets(id)).body).toEqual({});
+  });
+
+  it.each(['nothing', 'constructor', 'opensubtitlescom'])('has no secrets for %s, which is not added', async (id) => {
+    expect(await secrets(id)).toMatchObject({ status: 404, body: { error: 'not_found' } });
+  });
+
+  it('gives the secrets to the owner or the API key only', async () => {
+    await put('/subtitles/providers/opensubtitlescom', login);
+    const url = `${app.base}/subtitles/providers/opensubtitlescom/secrets`;
+    const refused = await fetch(url);
+    expect(refused.status).toBe(401);
+    expect(await refused.text()).not.toContain('secret-');
+    const { apiKey } = (await app.get('/auth/api-key')).body;
+    const allowed = await fetch(url, { headers: { 'x-api-key': apiKey } });
+    expect(allowed.status).toBe(200);
+    expect(await allowed.json()).toEqual({ api_key: login.api_key, password: login.password });
+  });
 });
 
 describe('subtitle settings', () => {

@@ -16,7 +16,7 @@ export function parseLanguageProfile(body: unknown): Omit<LanguageProfile, 'id'>
   return { name: name.trim(), languages: codes };
 }
 
-// The saved values of a provider. A secret never leaves the server.
+// The saved values of a provider, with no secret.
 export function providerView(id: string): ProviderView {
   const fields = providers.find((provider) => provider.id === id)?.fields ?? [];
   const secret = (key: string) => fields.some((field) => field.key === key && field.secret);

@@ -1,7 +1,7 @@
 import type { LanguageName, LanguageProfile, ProviderKind, ProviderView, SettingsResponse, SubtitleSettings, SubtitlesResponse } from '@ladarr/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActionMenu, Badge, Button, Checkbox, Confirm, Dropdown, EmptyState, Field, Form, Modal, SearchableDropdown, Section, Spinner, Switch, Table, TagInput } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { LoadFailed } from '../../components/load-failed.tsx';
@@ -288,6 +288,11 @@ function ProviderForm({ kinds, provider, added, onDone }: { kinds: ProviderKind[
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
   const kind = kinds.find((item) => item.id === id);
+  const saved = useQuery<Record<string, string>>({ queryKey: [`/subtitles/providers/${provider?.id}/secrets`], enabled: Boolean(provider), gcTime: 0 });
+  // A value that the person typed before the answer stays.
+  useEffect(() => {
+    if (saved.data) setValues((current) => ({ ...saved.data, ...current }));
+  }, [saved.data]);
 
   async function save() {
     if (!kind) return;
@@ -340,6 +345,7 @@ function ProviderForm({ kinds, provider, added, onDone }: { kinds: ProviderKind[
             width="full"
             label={t(FIELD_LABELS[field.key] ?? field.key)}
             type={field.secret ? 'password' : 'text'}
+            revealLabel={field.secret ? `${t('Show')}: ${t(FIELD_LABELS[field.key] ?? field.key)}` : undefined}
             value={String(values[field.key] ?? '')}
             onValueChange={(next) => setValues({ ...values, [field.key]: next })}
           />
