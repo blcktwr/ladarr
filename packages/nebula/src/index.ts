@@ -7,6 +7,7 @@ export { Avatar } from './components/Avatar.tsx';
 export { Backdrop } from './components/Backdrop.tsx';
 export { Background } from './components/Background.tsx';
 export { Badge } from './components/Badge.tsx';
+export { Branches } from './components/Branches.tsx';
 export { Button } from './components/Button.tsx';
 export { Checkbox } from './components/Checkbox.tsx';
 export { Confirm } from './components/Confirm.tsx';

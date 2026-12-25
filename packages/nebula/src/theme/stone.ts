@@ -74,6 +74,9 @@ export const on = 'bg-(image:--key) shadow-(--key-edge) text-ink pressed:bg-none
 // A line between two parts of a pane: a groove carved in the stone, deeper than the groove between the rows of a table.
 export const divider = 'box-border h-0.5 shrink-0 bg-(image:--divider) bg-[length:100%_1px,100%_1px] bg-[position:0_0,0_100%] bg-no-repeat';
 
+// A thin line that joins a control to a setting that depends on it.
+export const branch = 'before:bg-fog/50 after:bg-fog/50';
+
 export const tabRail = 'bg-(image:--grain) bg-field';
 export const tabEdge = 'before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] before:border-x before:border-t before:border-(--divider-dark) after:pointer-events-none after:absolute after:inset-x-px after:top-px after:bottom-0 after:rounded-t-[calc(var(--radius-md)-1px)] after:border-x after:border-t after:border-(--divider-light)';
 

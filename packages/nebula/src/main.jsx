@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
-import { ActionMenu, Activity, alert, Alerts, Backdrop, Background, Badge, Button, Checkbox, Confirm, Details, Divider, Dropdown, EmptyState, Field, Form, Gallery, Group, Hint, List, Loading, Modal, Navbar, Pagination, Pane, Panel, Progress, Row, Score, SearchField, Section, SideMenu, Slider, Spinner, SubMenu, Switch, Table, TagInput, Text, Thumbnail } from './index.ts';
+import { ActionMenu, Activity, alert, Alerts, Backdrop, Background, Badge, Branches, Button, Checkbox, Confirm, Details, Divider, Dropdown, EmptyState, Field, Form, Gallery, Group, Hint, List, Loading, Modal, Navbar, Pagination, Pane, Panel, Progress, Row, Score, SearchField, Section, SideMenu, Slider, Spinner, SubMenu, Switch, Table, TagInput, Text, Thumbnail } from './index.ts';
 import { BlockedIcon, DownloadIcon, ImportingIcon, PausedIcon, SearchingIcon, ValidatingIcon, WaitingIcon } from './index.ts';
 import { ArrowDown, Menu as MenuIcon, Play, Plus, SlidersHorizontal } from 'lucide-react';
 
@@ -349,6 +349,17 @@ const Sheet = () => {
                 <Text>Body</Text><Text loading />
                 <Text variant="small">Small</Text><Text variant="small" loading />
               </div>
+            </Pane>
+          </section>
+          <section className={wide}>
+            <h1 className={h1}>Branches</h1>
+            <Pane>
+              <Branches source={<Dropdown width="full" label="Label" options={options} defaultValue="Option 1" />}>
+                <Field width="full" label="Label" />
+                <Checkbox label="Label" description="Description" />
+                <Checkbox label="Label" />
+              </Branches>
+              <Branches source={<Dropdown width="full" label="Label" options={options} defaultValue="Option 1" />} />
             </Pane>
           </section>
           <section className={card}>
