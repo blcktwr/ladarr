@@ -14,10 +14,15 @@ import { languageName } from '../../lib/languages.ts';
 const useSubtitles = () => useQuery<SubtitlesResponse>({ queryKey: ['/subtitles'] });
 
 // The form of a language profile, in a modal.
-function ProfileForm({ profile, onDone }: { profile?: LanguageProfile; onDone: () => void }) {
+function ProfileForm({ profile, defaults, onDone }: { profile?: LanguageProfile; defaults?: SubtitleSettings['defaultProfiles']; onDone: () => void }) {
   const languages = useQuery<LanguageName[]>({ queryKey: ['/settings/languages'] });
   const [name, setName] = useState(profile?.name ?? '');
   const [codes, setCodes] = useState(profile?.languages ?? []);
+  // A new profile gets its id from the first save. A second save, after an error, must not add another profile.
+  const [id, setId] = useState(profile?.id);
+  const [was] = useState({ movie: Boolean(profile && defaults?.movie === profile.id), tv: Boolean(profile && defaults?.tv === profile.id) });
+  const [movie, setMovie] = useState(was.movie);
+  const [tv, setTv] = useState(was.tv);
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
   // TMDB lists some codes that are not a language of ISO 639-1. A subtitle cannot have them.
@@ -34,7 +39,14 @@ function ProfileForm({ profile, onDone }: { profile?: LanguageProfile; onDone: (
     setPending(true);
     setMessage('');
     try {
-      await api(profile ? `/subtitles/profiles/${profile.id}` : '/subtitles/profiles', { method: profile ? 'PUT' : 'POST', body: { name, languages: codes } });
+      const saved = await api<{ profile: LanguageProfile }>(id ? `/subtitles/profiles/${id}` : '/subtitles/profiles', { method: id ? 'PUT' : 'POST', body: { name, languages: codes } });
+      setId(saved.profile.id);
+      // Only a box that changed goes to the settings, so the default of another profile stays.
+      const changed = {
+        ...(movie !== was.movie && { movie: movie ? saved.profile.id : null }),
+        ...(tv !== was.tv && { tv: tv ? saved.profile.id : null }),
+      };
+      if (Object.keys(changed).length) await api('/settings', { method: 'PATCH', body: { subtitles: { defaultProfiles: changed } } });
       onDone();
     } catch (err) {
       setMessage(describeError(err));
@@ -57,6 +69,8 @@ function ProfileForm({ profile, onDone }: { profile?: LanguageProfile; onDone: (
       ) : (
         <TagInput width="full" label={t('Languages')} emptyText={t('No options.')} allowCustom={false} value={codes} onValueChange={setCodes} options={options} />
       )}
+      <Checkbox label={t('Default for movies')} checked={movie} onCheckedChange={setMovie} />
+      <Checkbox label={t('Default for series')} checked={tv} onCheckedChange={setTv} />
       <ModalActions>
         <Button type="submit" pending={pending}>
           {profile ? t('Save') : t('Add')}
@@ -79,6 +93,7 @@ export function LanguageProfiles() {
     setOpen(false);
     setEditing(null);
     void reload();
+    void settings.refetch();
   };
 
   async function run(action: () => Promise<unknown>) {
@@ -90,8 +105,6 @@ export function LanguageProfiles() {
       setMessage(describeError(err));
     }
   }
-
-  const makeDefault = (type: 'movie' | 'tv', id: string) => run(() => api('/settings', { method: 'PATCH', body: { subtitles: { defaultProfiles: { [type]: id } } } }));
 
   if (error && !data)
     return (
@@ -112,7 +125,7 @@ export function LanguageProfiles() {
         </Button>
       }
     >
-      <ProfileForm onDone={done} />
+      <ProfileForm defaults={defaults} onDone={done} />
     </Modal>
   );
 
@@ -142,8 +155,6 @@ export function LanguageProfiles() {
                 label={t('Actions for {name}', { name: profile.name })}
                 items={[
                   { label: t('Edit'), onClick: () => setEditing(profile) },
-                  { label: t('Default for movies'), onClick: () => void makeDefault('movie', profile.id) },
-                  { label: t('Default for series'), onClick: () => void makeDefault('tv', profile.id) },
                   { label: t('Delete'), danger: true, onClick: () => setRemoving(profile) },
                 ]}
               />,
@@ -153,7 +164,7 @@ export function LanguageProfiles() {
       )}
       {editing && (
         <Modal open onOpenChange={(next) => !next && setEditing(null)} title={t('Edit profile')}>
-          <ProfileForm key={editing.id} profile={editing} onDone={done} />
+          <ProfileForm key={editing.id} profile={editing} defaults={defaults} onDone={done} />
         </Modal>
       )}
       <Confirm

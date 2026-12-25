@@ -51,13 +51,49 @@ test('a language profile gets the subtitle of a new download, and the title page
   }
   // The list stays open after a selection. While it is open, a role query does not find the rest of the dialog.
   await page.keyboard.press('Escape');
+  await profile.getByRole('checkbox', { name: 'Default for movies' }).check();
   await profile.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(profile).toBeHidden();
   const profiles = page.getByRole('table', { name: 'Language profiles' });
-  await profiles.getByRole('button', { name: 'Actions for Spanish and English' }).click();
-  await page.getByRole('menuitem', { name: 'Default for movies' }).click();
   await expect(profiles.getByText('Movies default')).toBeVisible();
+  await expect(profiles.getByText('Series default')).toHaveCount(0);
   await expect(noProfile).toHaveCount(0);
+
+  // The edit modal shows the current defaults. A checked box sets the default, and an unchecked box clears it.
+  const edit = page.getByRole('dialog', { name: 'Edit profile' });
+  const movies = edit.getByRole('checkbox', { name: 'Default for movies' });
+  const series = edit.getByRole('checkbox', { name: 'Default for series' });
+  const openEdit = async (name: string) => {
+    await profiles.getByRole('button', { name: `Actions for ${name}` }).click();
+    await expect(page.getByRole('menuitem')).toHaveText(['Edit', 'Delete']);
+    await page.getByRole('menuitem', { name: 'Edit' }).click();
+  };
+  const save = async () => {
+    await edit.getByRole('button', { name: 'Save' }).click();
+    await expect(edit).toBeHidden();
+  };
+  const movieId = (await saved()).defaultProfiles.movie;
+  for (const [movie, tv] of [[false, true], [true, false]] as const) {
+    await openEdit('Spanish and English');
+    await expect(movies).toBeChecked({ checked: !movie });
+    await expect(series).toBeChecked({ checked: !tv });
+    await movies.setChecked(movie);
+    await series.setChecked(tv);
+    await save();
+    await expect(profiles.getByText('Movies default')).toHaveCount(Number(movie));
+    await expect(profiles.getByText('Series default')).toHaveCount(Number(tv));
+    expect((await saved()).defaultProfiles).toEqual({ movie: movie ? movieId : null, tv: tv ? movieId : null });
+  }
+
+  // A box that the person did not change does not touch the default of another profile.
+  const other = (await stack.call('POST', '/subtitles/profiles', { name: 'French', languages: ['fr'] })).body.profile.id;
+  await page.reload();
+  await openEdit('French');
+  await expect(movies).not.toBeChecked();
+  await expect(series).not.toBeChecked();
+  await save();
+  expect((await saved()).defaultProfiles).toEqual({ movie: movieId, tv: null });
+  await stack.call('DELETE', `/subtitles/profiles/${other}`);
 
   // Each sync tool shows its own parameters. A switch saves at once, and a number saves on Enter or when it loses focus.
   const choose = async (name: string) => {
