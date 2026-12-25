@@ -1,13 +1,18 @@
 import { mkdtempSync, realpathSync, rmSync, statSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BackupError, createBackup, isBackupName, listBackups, pruneBackups, readBackup } from '../../src/system/backup.ts';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { BackupError, createBackup, isBackupName, listBackups, readBackup } from '../../src/system/backup.ts';
 import { backupAutoHandler } from '../../src/jobs/backup-auto.ts';
 import { open, SCHEMA_VERSION } from '../../src/core/db.ts';
+import { createRestorer } from '../../src/system/restore.ts';
 import { startTestApp } from '../helpers/test-app.ts';
 import type { QueueEntry } from '../../src/types.ts';
+
+// The real functions, as spies: one test makes the disk return damaged bytes.
+vi.mock('node:fs/promises', { spy: true });
 
 let dir: string;
 beforeAll(() => {
@@ -150,18 +155,50 @@ describe('reading a bad backup', () => {
 });
 
 describe('retention and the daily job', () => {
-  it('keeps only the newest backups, whatever their kind', async () => {
+  const names = async (target: string) => (await listBackups(target)).map((backup) => backup.name);
+  // Makes 10 backups of all kinds, 2 to 11 days old. The names come newest first, so the last one is the oldest.
+  async function fill(target: string) {
+    const kinds = ['auto', 'manual', 'safety'] as const;
+    for (let i = 0; i < 10; i++) await createBackup(target, kinds[i % 3]!, new Date(Date.now() - (i + 2) * DAY));
+    return names(target);
+  }
+
+  it('keeps 10 backups after a manual one, and deletes the oldest', async () => {
     const target = fresh();
+    const app = await startTestApp({ backupDir: target });
+    const before = await fill(target);
+    const made = await app.post('/backups');
+    app.close();
+    expect(made.status).toBe(201);
+    expect(await names(target)).toEqual([made.body.backup.name, ...before.slice(0, 9)]);
+  });
+
+  it('applies the same limit to an automatic backup', async () => {
+    await dbWithTitle();
+    const target = fresh();
+    const before = await fill(target);
+    await backupAutoHandler(target).run({} as never, { signal: new AbortController().signal });
+    expect(await names(target)).toEqual([expect.stringMatching(/^ladarr-auto-/), ...before.slice(0, 9)]);
+  });
+
+  it('restores the oldest of 10 backups, and applies the same limit to the safety backup', async () => {
     const db = await dbWithTitle();
-    const now = Date.now();
-    for (let i = 0; i < 10; i++) await createBackup(target, 'auto', new Date(now - i * DAY));
-    await createBackup(target, 'manual', new Date(now - 30 * DAY));
-    await pruneBackups(target);
-    const left = await listBackups(target);
-    expect(left).toHaveLength(7);
-    expect(left.filter((b) => b.kind === 'manual')).toHaveLength(0);
-    // The seven that stay are the newest.
-    expect(Math.min(...left.map((b) => b.createdAt))).toBeGreaterThan(now - 7 * DAY);
+    const target = fresh();
+    const before = await fill(target);
+    db.data.apiKey = 'changed after the backups';
+    const worker = { pause: async () => true, resume: () => {}, enqueue: () => {} };
+    const { safetyBackup } = await createRestorer({ dir: target, worker }).restore(before[9]!);
+    expect(db.data.apiKey).toBe('key');
+    expect(await names(target)).toEqual([safetyBackup, ...before.slice(0, 9)]);
+  });
+
+  it('deletes no old backup when the new one fails its check', async () => {
+    await dbWithTitle();
+    const target = fresh();
+    const before = await fill(target);
+    vi.mocked(readFile).mockResolvedValueOnce(Buffer.from('damaged'));
+    await expect(createBackup(target, 'manual')).rejects.toThrow(BackupError);
+    expect(await names(target)).toEqual(before);
   });
 
   it('makes a backup when none exists, and not again within a day', async () => {

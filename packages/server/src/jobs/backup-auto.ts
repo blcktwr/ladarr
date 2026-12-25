@@ -1,6 +1,6 @@
 import { db } from '../core/db.ts';
 import { log } from '../core/log.ts';
-import { createBackup, listBackups, pruneBackups } from '../system/backup.ts';
+import { createBackup, listBackups } from '../system/backup.ts';
 import type { Handler } from '../types.ts';
 
 const AUTO_EVERY_MS = 24 * 60 * 60_000;
@@ -15,7 +15,6 @@ export function backupAutoHandler(dir: string): Handler {
       const last = (await listBackups(dir)).find((backup) => backup.kind === 'auto');
       if (last && Date.now() - last.createdAt < AUTO_EVERY_MS) return;
       const made = await createBackup(dir, 'auto');
-      await pruneBackups(dir);
       log.info('backup made', { name: made.name, bytes: made.bytes });
     },
   };

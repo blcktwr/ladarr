@@ -21,7 +21,7 @@ export class BackupError extends Error {
 const NAME = /^ladarr-(auto|manual|safety)-(\d{8})T(\d{9})Z\.zip$/;
 export const isBackupName = (name: string) => NAME.test(name);
 
-const KEEP = 7;
+const KEEP = 10;
 // A backup is a copy of the database. This limit stops an archive that expands without end.
 const MAX_UNPACKED_BYTES = 1024 ** 3;
 
@@ -122,10 +122,11 @@ export async function createBackup(dir: string, kind: BackupKind, now = new Date
     await rm(file, { force: true });
     throw err;
   }
+  await pruneBackups(dir);
   return { name, kind, createdAt: now.getTime(), bytes: archive.length };
 }
 
 // Keeps the newest backups. The oldest goes when a new one passes the limit, whatever its kind.
-export async function pruneBackups(dir: string, keep = KEEP) {
+async function pruneBackups(dir: string, keep = KEEP) {
   for (const old of (await listBackups(dir)).slice(keep)) await rm(join(dir, old.name), { force: true });
 }
