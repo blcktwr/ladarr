@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { Branches } from '../index.ts';
 
 const SOURCE = <button type="button">Source</button>;
+const BELOW = <input type="checkbox" aria-label="Below" />;
 
 const items = () => screen.getAllByRole('listitem').map((item) => item.textContent);
 
@@ -93,6 +94,50 @@ describe('Branches', () => {
 
     expect(screen.getByRole('button', { name: 'Source' })).toBeTruthy();
     expect(container.querySelector('ul, li')).toBeNull();
+  });
+
+  it('shows below outside the list and after it', () => {
+    render(
+      <Branches source={SOURCE} below={BELOW}>
+        <p>First</p>
+      </Branches>,
+    );
+
+    const below = screen.getByRole('checkbox', { name: 'Below' });
+    expect(below.closest('ul, li')).toBeNull();
+    expect(screen.getByRole('list').compareDocumentPosition(below)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(items()).toEqual(['First']);
+  });
+
+  it('shows below and no list when there is no child', () => {
+    const { container } = render(
+      <Branches source={SOURCE} below={BELOW}>
+        {false}
+      </Branches>,
+    );
+
+    expect(screen.getByRole('checkbox', { name: 'Below' })).toBeTruthy();
+    expect(container.querySelector('ul, li')).toBeNull();
+  });
+
+  it('keeps below mounted when the children go from none to some', () => {
+    const { rerender } = render(
+      <Branches source={SOURCE} below={BELOW}>
+        {false}
+      </Branches>,
+    );
+    const below = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Below' });
+    fireEvent.click(below);
+
+    rerender(
+      <Branches source={SOURCE} below={BELOW}>
+        <p>First</p>
+      </Branches>,
+    );
+
+    expect(items()).toEqual(['First']);
+    expect(screen.getByRole('checkbox', { name: 'Below' })).toBe(below);
+    expect(below.checked).toBe(true);
   });
 
   it.each([

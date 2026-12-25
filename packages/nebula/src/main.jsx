@@ -354,7 +354,7 @@ const Sheet = () => {
           <section className={wide}>
             <h1 className={h1}>Branches</h1>
             <Pane>
-              <Branches source={<Dropdown width="full" label="Label" options={options} defaultValue="Option 1" />}>
+              <Branches source={<Dropdown width="full" label="Label" options={options} defaultValue="Option 1" />} below={<Checkbox label="Label" />}>
                 <Field width="full" label="Label" />
                 <Checkbox label="Label" description="Description" />
                 <Checkbox label="Label" />
