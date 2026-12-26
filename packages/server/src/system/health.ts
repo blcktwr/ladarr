@@ -17,7 +17,7 @@ const rootText: Record<Exclude<RootProblem, 'low_space'>, { message: string; act
   mount_changed: { message: 'Another disk is mounted at {path} now, or the mount is gone.', action: 'If the disk is right, accept it. If not, mount the right disk.' },
 };
 
-export async function collectProblems({ tmdb, heartbeat, backupDir, clientCheck, ffprobe, syncInstalled }: Sources): Promise<Problem[]> {
+export async function collectProblems({ tmdb, heartbeat, backupDir, clientCheck, ffprobe, syncInstalled, toolsOutdated }: Sources): Promise<Problem[]> {
   const problems: Problem[] = [];
 
   if (!tmdb) problems.push({ id: 'metadata_missing', message: 'No metadata provider is connected.', action: 'Build the image with a TMDB key.' });
@@ -86,6 +86,9 @@ export async function collectProblems({ tmdb, heartbeat, backupDir, clientCheck,
     if (!newest || Date.now() - newest.createdAt > BACKUP_MAX_AGE_MS) {
       problems.push({ id: 'backup_stale', message: 'There is no recent backup.', action: 'Start a backup in Settings.' });
     }
+  }
+  if (toolsOutdated?.()) {
+    problems.push({ id: 'update_command', message: 'This update is not complete.', action: 'Run "update" in the terminal of the container.' });
   }
   return problems.sort((a, b) => a.id.localeCompare(b.id));
 }

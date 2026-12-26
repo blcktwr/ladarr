@@ -4,8 +4,9 @@ import { configure, startStack, URL_BASE, type Stack } from './stack.ts';
 
 test.setTimeout(120_000);
 
-const UPDATE = { available: true, latest: '9.9.9', url: 'https://example.com', notes: 'Fixed the queue.' };
+const UPDATE = { available: true, latest: '9.9.9', url: 'https://example.com', notes: 'Fixed the queue.', needsCommand: false };
 const FAILURE = 'The request did not complete.';
+const COMMAND = 'After you install this version, run "update" in the terminal of the container.';
 const INSTALLED = /Version 9\.9\.9 installed, the server will restart in \ds\.\.\./;
 
 let stack: Stack;
@@ -19,20 +20,20 @@ test.beforeAll(async () => {
 test.afterAll(() => stack.stop());
 test.beforeEach(({ context }) => context.addCookies([{ ...cookie, url: URL_BASE }]));
 
-const checkButton = (page: Page) => page.getByRole('button', { name: 'Check updates', exact: true });
+const checkButton = (page: Page, name = 'Check updates') => page.getByRole('button', { name, exact: true });
 const updateDialog = (page: Page) => page.getByRole('dialog', { name: 'New version 9.9.9', exact: true });
 // An open dialog hides the page from role queries, so the section is found with includeHidden.
 const systemSection = (page: Page) => page.getByRole('region', { name: 'System', exact: true, includeHidden: true });
 
 // The update is checked and installed without a real server. install gives the status of each POST.
-async function checkUpdates(page: Page, { check = UPDATE, checkStatus = 200, install = async () => 202 } = {}) {
+async function checkUpdates(page: Page, { check = UPDATE, checkStatus = 200, install = async () => 202, button = 'Check updates' } = {}) {
   await page.route('**/api/system/update', async (route) => {
     const post = route.request().method() === 'POST';
     const status = post ? await install() : checkStatus;
     await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(post ? { version: '9.9.9' } : check) });
   });
   await page.goto(`${URL_BASE}/settings`);
-  await checkButton(page).click();
+  await checkButton(page, button).click();
 }
 
 async function expectNoUpdateInSection(page: Page) {
@@ -54,6 +55,7 @@ test('shows an available update in a dialog, not in the System section', async (
   const dialog = updateDialog(page);
   await expect(dialog.getByText(UPDATE.notes)).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Install update', exact: true })).toBeVisible();
+  await expect(page.getByText(COMMAND)).toHaveCount(0);
 
   const { version } = (await stack.call('GET', '/system/version')).body;
   await expect(systemSection(page).getByText(version, { exact: true })).toBeVisible();
@@ -124,6 +126,22 @@ test('keeps the dialog open through an install, counts down six seconds, then re
   await expect(page.getByText(/restart in/)).toHaveCount(0);
 });
 
+test('says before an install, and only then, that the release also needs the update command', async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await checkUpdates(page, { check: { ...UPDATE, needsCommand: true }, install: () => held.then(() => 202) });
+  const dialog = updateDialog(page);
+  await expect(dialog.getByText(COMMAND, { exact: true })).toBeVisible();
+
+  await dialog.getByRole('button', { name: 'Install update', exact: true }).click();
+  await expect(dialog.getByRole('status', { name: 'Installing update' })).toBeVisible();
+  await expect(page.getByText(COMMAND)).toHaveCount(0);
+
+  release();
+  await expect(dialog.getByText(INSTALLED)).toBeVisible();
+  await expect(page.getByText(COMMAND)).toHaveCount(0);
+});
+
 test('shows a failed install in the dialog and installs on the next try', async ({ page }) => {
   const statuses = [500, 202];
   await checkUpdates(page, { install: async () => statuses.shift()! });
@@ -184,6 +202,17 @@ test('has the Spanish label of the automatic updates', async ({ page }) => {
     await page.goto(`${URL_BASE}/settings`);
     const system = page.getByRole('region', { name: 'Sistema', exact: true });
     await expect(system.getByRole('checkbox', { name: 'Instalar actualizaciones automáticamente', exact: true })).toBeVisible();
+  } finally {
+    await stack.call('PATCH', '/settings', { language: 'en' });
+  }
+});
+
+test('has the Spanish text of the update command that a release needs', async ({ page }) => {
+  expect((await stack.call('PATCH', '/settings', { language: 'es' })).status).toBe(200);
+  try {
+    await checkUpdates(page, { check: { ...UPDATE, needsCommand: true }, button: 'Buscar actualizaciones' });
+    const text = 'Después de instalar esta versión, ejecuta "update" en la terminal del contenedor.';
+    await expect(page.getByRole('dialog').getByText(text, { exact: true })).toBeVisible();
   } finally {
     await stack.call('PATCH', '/settings', { language: 'en' });
   }

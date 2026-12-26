@@ -10,5 +10,6 @@ export async function collectAlerts(sources: Parameters<typeof collectProblems>[
     title: problem.message,
     message: problem.action,
     ...(problem.params ? { params: problem.params } : {}),
+    ...(problem.id === 'update_command' ? { tone: 'danger' as const } : {}),
   }));
 }

@@ -340,7 +340,7 @@ export type SetupChecks = {
 
 // A notice for the person: a problem of the setup. `title` and `message` are keys of the web i18n. `params` fills their
 // variables.
-export type AlertView = { id: string; title: string; message: string; params?: Record<string, string | number> };
+export type AlertView = { id: string; title: string; message: string; params?: Record<string, string | number>; tone?: 'danger' };
 
 // A problem of the setup. `fix` names an action that a button can do. The text of `action` says the same in words.
 // `message` and `action` are keys of the web i18n. `params` fills their variables.
@@ -352,7 +352,7 @@ export type SystemStatus = { problems: Problem[] };
 export type VersionInfo = { version: string };
 // The latest release of the repository, and whether it is newer than the installed version. notes is the text of the
 // release, which holds the changelog.
-export type UpdateCheck = { available: boolean; latest: string; url: string; notes: string | null };
+export type UpdateCheck = { available: boolean; latest: string; url: string; notes: string | null; needsCommand: boolean };
 
 export type RootCheck = { problems: RootProblem[]; freeBytes: number | null };
 export type RootRow = { id: string; path: string; mediaType: MediaType; check: RootCheck };

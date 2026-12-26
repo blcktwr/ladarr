@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import express from 'express';
 import { requireAuth } from './core/auth.ts';
@@ -96,6 +96,7 @@ import { mappingPreview } from './routes/mapping/preview/post.ts';
 import { mappingProposal } from './routes/mapping/proposal/post.ts';
 import { ffprobeAvailable } from './library/probe.ts';
 import { syncInstalled } from './subtitles/sync.ts';
+import { toolsOutdated } from './system/version.ts';
 import { createAttachCache } from './helpers/queue-attach.ts';
 import { queueEntryAttachPost } from './routes/queue/entries/[id]/attach/post.ts';
 import { queueEntryClientGet } from './routes/queue/entries/[id]/client/get.ts';
@@ -350,7 +351,9 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
     api.put('/clients/:id', clientsUpdate({ onChange: () => setupChanged('clients') }));
     api.delete('/clients/:id', clientsDelete({ onChange: () => setupChanged('clients') }));
   }
-  const healthSources = { tmdb, heartbeat, backupDir, clientCheck, ffprobe: services ? ffprobeAvailable : undefined, syncInstalled: services ? syncInstalled : undefined };
+  // Only the image runs Alpine. A run from the source on another system has no tools to compare.
+  const image = services && existsSync('/etc/alpine-release');
+  const healthSources = { toolsOutdated: image ? toolsOutdated : undefined, tmdb, heartbeat, backupDir, clientCheck, ffprobe: services ? ffprobeAvailable : undefined, syncInstalled: services ? syncInstalled : undefined };
   api.get('/system/status', systemStatus(healthSources));
   api.get('/system/version', systemVersion());
   if (restorer && reset) api.post('/system/reset', sessionOnly, jsonOnly, systemReset(restorer, reset));

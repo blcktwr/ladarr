@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createBackup } from '../../src/system/backup.ts';
+import { collectProblems } from '../../src/system/health.ts';
+import type { Sources } from '../../src/types.ts';
 import { startTestApp } from '../helpers/test-app.ts';
 
 let app: Awaited<ReturnType<typeof startTestApp>>;
@@ -99,5 +101,15 @@ describe('backup problem', () => {
     } finally {
       old.close();
     }
+  });
+});
+
+describe('update that is not complete', () => {
+  const found = async (sources: Sources) => (await collectProblems(sources)).find((problem) => problem.id === 'update_command');
+
+  it('is a problem with an action, only when the source says that the tools are outdated', async () => {
+    expect(await found({})).toBeUndefined();
+    expect(await found({ toolsOutdated: () => false })).toBeUndefined();
+    expect(await found({ toolsOutdated: () => true })).toEqual({ id: 'update_command', message: 'This update is not complete.', action: 'Run "update" in the terminal of the container.' });
   });
 });

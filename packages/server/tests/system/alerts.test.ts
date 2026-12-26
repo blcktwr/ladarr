@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { collectAlerts } from '../../src/system/alerts.ts';
 import { startTestApp } from '../helpers/test-app.ts';
 
 let app: Awaited<ReturnType<typeof startTestApp>>;
@@ -20,6 +21,13 @@ const problems = [
 describe('alerts', () => {
   it('turns each problem into an alert, in the order of the problems', async () => {
     expect(await alerts()).toEqual(problems);
+  });
+
+  it('gives only the alert of an update that is not complete the tone danger', async () => {
+    expect(await collectAlerts({ toolsOutdated: () => true })).toEqual([
+      ...problems,
+      { id: 'problem:update_command', title: 'This update is not complete.', message: 'Run "update" in the terminal of the container.', tone: 'danger' },
+    ]);
   });
 
   it('leaves out a stopped target', async () => {

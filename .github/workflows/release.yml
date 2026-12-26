@@ -87,12 +87,14 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" \
               "ladarr-${{ steps.version.outputs.version }}.tar.gz" \
               "ladarr-${{ steps.version.outputs.version }}.tar.gz.sha256" \
+              packages/server/bin/tools.sh \
               --clobber
             gh release edit "$GITHUB_REF_NAME" -F release-notes.md
           else
             gh release create "$GITHUB_REF_NAME" \
               "ladarr-${{ steps.version.outputs.version }}.tar.gz" \
               "ladarr-${{ steps.version.outputs.version }}.tar.gz.sha256" \
+              packages/server/bin/tools.sh \
               --title "v$GITHUB_REF_NAME" \
               -F release-notes.md
           fi

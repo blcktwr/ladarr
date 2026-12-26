@@ -142,3 +142,40 @@ test('the notice of an add shows in front of the problems of the app', async ({ 
   await page.waitForTimeout(1000);
   await expect(notices.getByText('Added to the queue')).toBeVisible();
 });
+
+const UPDATE_ALERTS = {
+  alerts: [
+    { id: 'problem:update_command', title: 'This update is not complete.', message: 'Run "update" in the terminal of the container.', tone: 'danger' },
+    { id: 'problem:indexers_missing', title: 'No indexer is set.', message: 'Add an indexer in Settings.' },
+  ],
+};
+
+test('shows an alert with the danger tone as a danger alert, and the others as warnings', async ({ page, context }) => {
+  await context.addCookies([{ ...cookie, url: URL_BASE }]);
+  await page.route('**/api/alerts', (route) => route.fulfill({ json: UPDATE_ALERTS }));
+  await page.goto(`${URL_BASE}/activity`);
+  const notices = page.getByRole('region', { name: 'Notifications' });
+  const shown = (text: string) => notices.locator('[role="alertdialog"]').filter({ hasText: text });
+
+  const update = shown('This update is not complete.');
+  await expect(update.getByText('Run "update" in the terminal of the container.', { exact: true })).toBeVisible();
+  // The icon is what tells the tone of an alert.
+  await expect(update.locator('svg.lucide-circle-alert')).toBeVisible();
+  await update.locator('button[aria-label="Close"]').click();
+
+  await expect(shown('No indexer is set.').locator('svg.lucide-triangle-alert')).toBeVisible();
+});
+
+test('has the Spanish text of the alert of an update that is not complete', async ({ page, context }) => {
+  await context.addCookies([{ ...cookie, url: URL_BASE }]);
+  expect((await stack.call('PATCH', '/settings', { language: 'es' })).status).toBe(200);
+  try {
+    await page.route('**/api/alerts', (route) => route.fulfill({ json: UPDATE_ALERTS }));
+    await page.goto(URL_BASE);
+    const notices = page.getByRole('region', { name: 'Notifications' });
+    await expect(notices.getByText('Esta actualización no está completa.', { exact: true })).toBeVisible();
+    await expect(notices.getByText('Ejecuta "update" en la terminal del contenedor.', { exact: true })).toBeVisible();
+  } finally {
+    await stack.call('PATCH', '/settings', { language: 'en' });
+  }
+});

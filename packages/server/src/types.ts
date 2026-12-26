@@ -1346,7 +1346,7 @@ export type Manifest = {
   // The backup holds no media files and no login sessions.
   excludes: string[];
 };
-export type Sources = { tmdb?: Tmdb; heartbeat?: () => number; backupDir?: string; clientCheck?: () => Promise<ClientState>; ffprobe?: () => Promise<boolean>; syncInstalled?: (tool: Exclude<SubtitleSync, 'none'>) => Promise<boolean> };
+export type Sources = { tmdb?: Tmdb; heartbeat?: () => number; backupDir?: string; clientCheck?: () => Promise<ClientState>; ffprobe?: () => Promise<boolean>; syncInstalled?: (tool: Exclude<SubtitleSync, 'none'>) => Promise<boolean>; toolsOutdated?: () => boolean };
 export type Worker = { pause: () => Promise<boolean>; resume: () => void; enqueue: (input: EnqueueInput) => unknown };
 export type Restorer = ReturnType<typeof createRestorer>;
 export type SupervisorOptions = { execPath?: string; stopTimeoutMs?: number };

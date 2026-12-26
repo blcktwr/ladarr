@@ -28,3 +28,7 @@ download https://github.com/Schwponaco-org/lapse/releases/download/v2.6.0/lapse-
 mkdir -p /opt/lapse
 tar -xzf "$tmp/lapse.tar.gz" -C /opt/lapse --strip-components=1
 ln -sf /opt/lapse/lapse /usr/local/bin/lapse
+
+# The server compares this with the tools.sh of its version, and asks for `update` when they differ.
+mkdir -p /opt/ladarr
+sha256sum "$0" | cut -d ' ' -f 1 > /opt/ladarr/tools.sha256

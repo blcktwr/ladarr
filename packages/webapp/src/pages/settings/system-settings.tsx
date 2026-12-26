@@ -141,7 +141,10 @@ export function SystemVersion({ children }: { children: ReactNode }) {
         ) : installed ? (
           <Text variant="body" className="w-full text-center text-success">{t('Version {version} installed, the server will restart in {seconds}s...', { version: installed, seconds })}</Text>
         ) : (
-          result?.notes && <pre className="w-full whitespace-pre-wrap wrap-break-word">{result.notes}</pre>
+          <>
+            {result?.needsCommand && <Text variant="body">{t('After you install this version, run "update" in the terminal of the container.')}</Text>}
+            {result?.notes && <pre className="w-full whitespace-pre-wrap wrap-break-word">{result.notes}</pre>}
+          </>
         )}
         {failed && (
           <div role="alert">

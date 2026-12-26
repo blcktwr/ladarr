@@ -23,6 +23,7 @@ RUN apk add --no-cache ffmpeg tini python3 \
 COPY --from=sync /usr/local/bin/alass /usr/local/bin/alass
 COPY --from=sync /opt/lapse /opt/lapse
 COPY --from=sync /opt/ffsubsync /opt/ffsubsync
+COPY --from=sync /opt/ladarr /opt/ladarr
 RUN ln -s /opt/lapse/lapse /usr/local/bin/lapse && ln -s /opt/ffsubsync/bin/ffs /usr/local/bin/ffs \
  && ln -s /app/packages/server/bin/update /usr/local/bin/update
 WORKDIR /app

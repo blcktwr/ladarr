@@ -1,6 +1,10 @@
-import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
-import { APP_VERSION, checkForUpdate, isNewerVersion } from '../../src/system/version.ts';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import { APP_VERSION, checkForUpdate, isNewerVersion, toolsOutdated } from '../../src/system/version.ts';
 
 const URL_LATEST = 'https://api.github.com/repos/blcktwr/ladarr/releases/latest';
 const HTML_URL = 'https://github.com/blcktwr/ladarr/releases/tag/v9.9.9';
@@ -15,6 +19,17 @@ function fakeGithub(respond: () => Response | Promise<Response>) {
     return respond();
   }) as typeof fetch;
   return { send, calls };
+}
+
+const dir = mkdtempSync(join(tmpdir(), 'ladarr-tools-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const missing = join(dir, 'missing');
+
+// A file with the checksum of the installed tools, as sha256sum writes it.
+function toolsFile(hex: string) {
+  const file = join(dir, hex);
+  writeFileSync(file, `${hex}  tools.sh\n`);
+  return file;
 }
 
 const release = (tag: string, notes?: string) => json({ tag_name: tag, html_url: HTML_URL, ...(notes === undefined ? {} : { body: notes }) });
@@ -41,7 +56,7 @@ describe('check for update', () => {
 
   it('reports a newer release with the tag without the leading v and its url', async () => {
     const { send } = fakeGithub(() => release('v9.9.9'));
-    expect(await checkForUpdate(send)).toEqual({ available: true, latest: '9.9.9', url: HTML_URL, notes: null });
+    expect(await checkForUpdate(send)).toEqual({ available: true, latest: '9.9.9', url: HTML_URL, notes: null, needsCommand: false });
   });
 
   it('reports the notes of the release', async () => {
@@ -84,6 +99,64 @@ describe('check for update', () => {
   it('throws when the body has no html_url', async () => {
     const { send } = fakeGithub(() => json({ tag_name: 'v9.9.9' }));
     await expect(checkForUpdate(send)).rejects.toThrow();
+  });
+});
+
+describe('update command that a release needs', () => {
+  const INSTALLED = 'a'.repeat(64);
+  const OTHER = 'b'.repeat(64);
+
+  const asset = (name: string, digest: string | null) => ({ name, digest, browser_download_url: `https://downloads.test/${name}` });
+  const bundle = asset('ladarr-9.9.9.tar.gz', `sha256:${OTHER}`);
+  const tools = asset('tools.sh', `sha256:${INSTALLED}`);
+
+  async function needsCommand(assets: unknown[] | undefined, file: string) {
+    const { send } = fakeGithub(() => json({ tag_name: 'v9.9.9', html_url: HTML_URL, assets }));
+    return (await checkForUpdate(send, file)).needsCommand;
+  }
+
+  it('is true when the installed tools have another checksum', async () => {
+    // The checksum of the bundle does not count.
+    expect(await needsCommand([bundle, tools], toolsFile(OTHER))).toBe(true);
+  });
+
+  it('is true when the file of the installed tools is missing', async () => {
+    expect(await needsCommand([bundle, tools], missing)).toBe(true);
+  });
+
+  it('is false when the installed tools have the checksum of the release', async () => {
+    expect(await needsCommand([bundle, tools], toolsFile(INSTALLED))).toBe(false);
+  });
+
+  it.each([
+    ['has no tools.sh asset', [bundle]],
+    ['has a tools.sh asset without a digest', [bundle, asset('tools.sh', null)]],
+    ['has no assets', undefined],
+  ])('is false when the release %s', async (_case, assets) => {
+    expect(await needsCommand(assets, missing)).toBe(false);
+  });
+});
+
+describe('installed tools', () => {
+  const sha256 = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+  const script = join(dir, 'tools.sh');
+  writeFileSync(script, '#!/bin/sh\n');
+
+  it('are outdated when the stamp has another checksum than the script', () => {
+    expect(toolsOutdated(toolsFile('c'.repeat(64)), script)).toBe(true);
+  });
+
+  it('are outdated when the stamp is missing', () => {
+    expect(toolsOutdated(missing, script)).toBe(true);
+  });
+
+  it('are not outdated when the stamp has the checksum of the script', () => {
+    expect(toolsOutdated(toolsFile(sha256(script)), script)).toBe(false);
+  });
+
+  it('are compared with the script of the running build by default', () => {
+    const real = fileURLToPath(new URL('../../bin/tools.sh', import.meta.url));
+    expect(toolsOutdated(toolsFile(sha256(real)))).toBe(false);
   });
 });
 
