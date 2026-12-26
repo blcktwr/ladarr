@@ -201,6 +201,33 @@ describe('install update', () => {
     await expect(installUpdate({ appDir, fetchImpl: send, currentVersion: '0.0.1' })).rejects.toMatchObject({ code: 'extract_failed' });
     expectOldApp(appDir);
   });
+  it('refuses a second call while one runs, and takes a new call after the first fails', async () => {
+    const appDir = makeAppDir(fresh());
+    let answer!: (res: Response) => void;
+    const held = new Promise<Response>((resolve) => (answer = resolve));
+    const first = installUpdate({ appDir, fetchImpl: (() => held) as typeof fetch, currentVersion: '0.0.1' }).catch((cause: unknown) => cause);
+    // The release is not newer, so a call that gets through answers no_update.
+    const { send } = fakeFetch(() => json(release()));
+    const next = () => installUpdate({ appDir, fetchImpl: send, currentVersion: VERSION });
+
+    try {
+      await expect(next()).rejects.toMatchObject({ code: 'in_progress' });
+    } finally {
+      answer(new Response('bad gateway', { status: 502 }));
+    }
+    expect(await first).toMatchObject({ code: 'download_failed' });
+    await expect(next()).rejects.toMatchObject({ code: 'no_update' });
+  });
+
+  it('takes a new call after the first succeeds', async () => {
+    const dir = fresh();
+    const appDir = makeAppDir(dir);
+    const { send } = bundleFetch(readFileSync(makeBundle(dir, { 'top.txt': 'new top' })));
+    const install = () => installUpdate({ appDir, fetchImpl: send, currentVersion: '0.0.1' });
+
+    expect(await install()).toEqual({ version: VERSION });
+    expect(await install()).toEqual({ version: VERSION });
+  });
 });
 
 type UpdaterOptions = {
@@ -361,6 +388,23 @@ describe('update route', () => {
 
     expect(await app.post('/system/update')).toMatchObject({ status: 502, body: { error: 'update_failed' } });
     expect(resumeQueue).toHaveBeenCalledTimes(1);
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 when an install runs already, and does not resume the queue', async () => {
+    const restart = vi.fn();
+    const resumeQueue = vi.fn();
+    await start({
+      restart,
+      pauseQueue: async () => {},
+      resumeQueue,
+      installUpdate: async () => {
+        throw new UpdateError('in_progress');
+      },
+    });
+
+    expect(await app.post('/system/update')).toMatchObject({ status: 409, body: { error: 'update_in_progress' } });
+    expect(resumeQueue).not.toHaveBeenCalled();
     expect(restart).not.toHaveBeenCalled();
   });
 

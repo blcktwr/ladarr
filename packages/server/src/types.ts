@@ -24,6 +24,8 @@ export type Services = { queue: Queue; finder: Finder; poller: Poller; clients: 
 export type AppOptions = { services?: Services; urlBase?: string; events?: Events; webDir?: string; devOrigin?: string; heartbeat?: () => number; tmdb?: Tmdb; rottenTomatoes?: RottenTomatoes; configDir?: string; backupDir?: string; enqueue?: (input: EnqueueInput) => ReturnType<typeof enqueueJob>; cancelJob?: (id: string) => void; persist?: () => void; restorer?: Restorer; indexers?: IndexerService; installUpdate?: () => Promise<{ version: string }>; pauseQueue?: () => Promise<void>; resumeQueue?: () => void; restart?: () => void; reset?: () => Promise<void> };
 export type Settings = {
   setupCompleted: boolean;
+  // A daily job installs a new release without a click.
+  autoUpdate: boolean;
   // The language of the interface. The server sends no text in it.
   language: Language;
   // The colors of the interface.
@@ -312,6 +314,7 @@ export type RowGroup = {
 };
 export type IndexDeps = {
   backupDir: string;
+  updates?: UpdateDeps;
   events: Events;
   save: () => Promise<void>;
   tmdb?: Tmdb;
@@ -1349,7 +1352,7 @@ export type Restorer = ReturnType<typeof createRestorer>;
 export type SupervisorOptions = { execPath?: string; stopTimeoutMs?: number };
 export type ReleaseAsset = { name: string; url: string };
 export type ReleaseInfo = { version: string; url: string; assets: ReleaseAsset[] };
-export type UpdateErrorCode = 'no_update' | 'busy' | 'asset_missing' | 'download_failed' | 'checksum_mismatch' | 'extract_failed';
+export type UpdateErrorCode = 'no_update' | 'busy' | 'asset_missing' | 'download_failed' | 'checksum_mismatch' | 'extract_failed' | 'in_progress';
 // Downloads the bundle of the newest release into appDir and replaces the files of the process.
 // The caller restarts the process after this call returns.
 export type InstallOptions = { appDir?: string; fetchImpl?: typeof fetch; currentVersion?: string };

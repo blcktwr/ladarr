@@ -23,6 +23,7 @@ export function SystemVersion({ children }: { children: ReactNode }) {
   const [resetOpen, setResetOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState('');
+  const { data: saved, refetch: reloadSettings } = useQuery<SettingsResponse>({ queryKey: ['/settings'] });
 
   // The page waits for the server, and a reload brings the page of the new version.
   useEffect(() => {
@@ -52,6 +53,16 @@ export function SystemVersion({ children }: { children: ReactNode }) {
       setFailed(true);
     } finally {
       setPending(false);
+    }
+  }
+
+  async function setAutoUpdate(autoUpdate: boolean) {
+    setFailed(false);
+    try {
+      await api('/settings', { method: 'PATCH', body: { autoUpdate } });
+      await reloadSettings();
+    } catch {
+      setFailed(true);
     }
   }
 
@@ -101,6 +112,7 @@ export function SystemVersion({ children }: { children: ReactNode }) {
       ) : (
         <Details items={[{ label: t('Installed version'), value: data?.version ?? '' }]} />
       )}
+      <Checkbox label={t('Install updates automatically')} checked={saved?.settings.autoUpdate ?? false} disabled={!saved} onCheckedChange={(on) => void setAutoUpdate(on)} />
       {failed && !updateOpen && <Alert tone="danger">{t('The request did not complete.')}</Alert>}
       <Divider />
       {children}

@@ -43,7 +43,20 @@ export async function latestRelease(fetchImpl: typeof fetch = fetch): Promise<Re
   return { version: body.tag_name.replace(/^v/i, ''), url: body.html_url, assets };
 }
 
-export async function installUpdate({ appDir = APP_DIR, fetchImpl = fetch, currentVersion = APP_VERSION }: InstallOptions = {}): Promise<{ version: string }> {
+// The button and the daily job share this lock: two installs write the same staging folder.
+let installing = false;
+
+export async function installUpdate(options: InstallOptions = {}): Promise<{ version: string }> {
+  if (installing) throw new UpdateError('in_progress');
+  installing = true;
+  try {
+    return await install(options);
+  } finally {
+    installing = false;
+  }
+}
+
+async function install({ appDir = APP_DIR, fetchImpl = fetch, currentVersion = APP_VERSION }: InstallOptions) {
   const release = await latestRelease(fetchImpl);
   if (!isNewerVersion(release.version, currentVersion)) throw new UpdateError('no_update', `Version ${currentVersion} is not older than ${release.version}.`);
   const bundleName = `ladarr-${release.version}.tar.gz`;

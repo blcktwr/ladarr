@@ -29,8 +29,10 @@ export function systemUpdatePost({ installUpdate, pauseQueue, resumeQueue, resta
       res.status(202).json({ version });
       if (res.destroyed) restartOnce();
     } catch (error) {
-      resumeQueue?.();
       const code = error instanceof UpdateError ? error.code : 'failed';
+      // The daily job installs now, and it needs the queue to stay paused.
+      if (code === 'in_progress') return void res.status(409).json({ error: 'update_in_progress' });
+      resumeQueue?.();
       log.warn('update install failed', { code, error });
       if (code === 'no_update') return void res.status(409).json({ error: 'no_update' });
       // A queue that does not stop is not a broken update. The user tries again when the work ends.

@@ -33,6 +33,7 @@ import { createWebhooks } from './core/webhook.ts';
 import { createWorker } from './core/worker.ts';
 import { withOutboundRequests } from './core/outbound.ts';
 import { jobHandlers } from './jobs/index.ts';
+import type { UpdateDeps } from './types.ts';
 
 const config = loadConfig();
 // The log is a file, so the console is the only place that can say why the start failed.
@@ -77,9 +78,25 @@ const finder = createFinder({ queue, indexers, enqueue: (input) => worker.enqueu
 const poller = createPoller({ queue, events, clients, enqueue: (input) => worker.enqueue(input) });
 const watch = createWatch({ queue, finder, clients, onDeleted: webhooks.onDeleted });
 const importStatus = createImportStatus(events);
+// The button and the daily job install with the same steps.
+const updates: UpdateDeps = {
+  installUpdate: () => installUpdate(),
+  // The queue pauses before the files change, and the update replaces the app and restarts it. A job that still
+  // runs is stopped and starts again after the restart. A queue that does not stop in the grace time gives up.
+  pauseQueue: async () => {
+    queue.setPaused(true);
+    if (!(await worker.pause())) throw new UpdateError('busy', 'The queue is still busy.');
+  },
+  resumeQueue: () => {
+    queue.setPaused(false);
+    worker.resume();
+  },
+  // The files of the new version are in place. A clean stop saves the data, and the supervisor starts the server again.
+  restart: () => void shutdown('update', UPDATE_EXIT_CODE),
+};
 const worker = createWorker(
   save,
-  jobHandlers({ backupDir: config.backupDir, events, save, tmdb, enqueue: (input) => worker.enqueue(input), clients, queue, finder, indexers, importStatus, opensubtitlesUrl: config.opensubtitlesUrl }),
+  jobHandlers({ backupDir: config.backupDir, events, save, tmdb, enqueue: (input) => worker.enqueue(input), clients, queue, finder, indexers, importStatus, opensubtitlesUrl: config.opensubtitlesUrl, updates }),
 );
 // A lease from the previous process cannot still have a worker.
 for (const job of Object.values(db.data.jobs)) {
@@ -158,19 +175,7 @@ listen(
     persist,
     services,
     indexers,
-    installUpdate: () => installUpdate(),
-    // The queue pauses before the files change, and the update replaces the app and restarts it. A job that still
-    // runs is stopped and starts again after the restart. A queue that does not stop in the grace time gives up.
-    pauseQueue: async () => {
-      queue.setPaused(true);
-      if (!(await worker.pause())) throw new UpdateError('busy', 'The queue is still busy.');
-    },
-    resumeQueue: () => {
-      queue.setPaused(false);
-      worker.resume();
-    },
-    // The files of the new version are in place. A clean stop saves the data, and the supervisor starts the server again.
-    restart: () => void shutdown('update', UPDATE_EXIT_CODE),
+    ...updates,
   }),
   config.port,
   'ladarr',

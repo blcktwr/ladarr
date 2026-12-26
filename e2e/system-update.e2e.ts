@@ -37,7 +37,7 @@ async function checkUpdates(page: Page, { check = UPDATE, checkStatus = 200, ins
 
 async function expectNoUpdateInSection(page: Page) {
   const system = systemSection(page);
-  for (const text of ['New version 9.9.9', UPDATE.notes, 'Install update', INSTALLED, FAILURE]) await expect(system.getByText(text)).toHaveCount(0);
+  for (const text of ['New version 9.9.9', UPDATE.notes, /^Install update$/, INSTALLED, FAILURE]) await expect(system.getByText(text)).toHaveCount(0);
   await expect(system.getByRole('status', { name: 'Installing update', includeHidden: true })).toHaveCount(0);
 }
 
@@ -161,4 +161,30 @@ test('opens no dialog when the check fails', async ({ page }) => {
   await checkUpdates(page, { checkStatus: 500 });
   await expect(page.getByRole('region', { name: 'Notifications' }).getByText(FAILURE)).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('keeps the choice to install updates automatically, which is off by default', async ({ page }) => {
+  const saved = async () => (await stack.call('GET', '/settings')).body.settings.autoUpdate;
+  await page.goto(`${URL_BASE}/settings`);
+  const box = systemSection(page).getByRole('checkbox', { name: 'Install updates automatically', exact: true });
+  await expect(box).not.toBeChecked();
+
+  await box.click();
+  await expect.poll(saved).toBe(true);
+  await page.reload();
+  await expect(box).toBeChecked();
+
+  await box.click();
+  await expect.poll(saved).toBe(false);
+});
+
+test('has the Spanish label of the automatic updates', async ({ page }) => {
+  expect((await stack.call('PATCH', '/settings', { language: 'es' })).status).toBe(200);
+  try {
+    await page.goto(`${URL_BASE}/settings`);
+    const system = page.getByRole('region', { name: 'Sistema', exact: true });
+    await expect(system.getByRole('checkbox', { name: 'Instalar actualizaciones automáticamente', exact: true })).toBeVisible();
+  } finally {
+    await stack.call('PATCH', '/settings', { language: 'en' });
+  }
 });

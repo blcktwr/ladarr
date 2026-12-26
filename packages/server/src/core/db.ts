@@ -44,6 +44,7 @@ export const emptyData = (): Data => ({
     autoUpgrade: { quality: false, audio: false, repack: false, hdr: false, channels: false, pack: false },
     bannedLanguages: [],
     languageCountries: [],
+    autoUpdate: false,
     subtitles: {
       sync: 'alass',
       utf8: true,

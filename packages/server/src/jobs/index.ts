@@ -21,12 +21,14 @@ import { queueSendHandler } from './queue-send.ts';
 import { queueSweepHandler } from './queue-sweep.ts';
 import { subtitlesRetryHandler } from './subtitles-retry.ts';
 import { subtitlesSearchHandler } from './subtitles-search.ts';
+import { updateAutoHandler } from './update-auto.ts';
 import { webhookDeliverHandler } from './webhook-deliver.ts';
 import type { Handler, IndexDeps } from '../types.ts';
 
-export function jobHandlers({ backupDir, events, save, tmdb, enqueue, clients, queue, finder, indexers, importStatus, opensubtitlesUrl }: IndexDeps): Record<string, Handler> {
+export function jobHandlers({ backupDir, events, save, tmdb, enqueue, clients, queue, finder, indexers, importStatus, opensubtitlesUrl, updates }: IndexDeps): Record<string, Handler> {
   return {
     'backup.auto': backupAutoHandler(backupDir),
+    ...(updates ? { 'update.auto': updateAutoHandler(updates) } : {}),
     'library.scan': libraryScanHandler({ events, queue, clients }),
     'library.verify': libraryVerifyHandler({ queue, clients, finder, events, enqueue }),
     'library.verify.sweep': verifySweepHandler({ enqueue }),

@@ -37,6 +37,7 @@ function parseChanges(body: unknown): Partial<Settings> | { invalid: string } {
     if (key === 'language' && (value === 'en' || value === 'es')) changes.language = value;
     else if (key === 'theme' && (value === 'dark' || value === 'light')) changes.theme = value;
     else if (key === 'timeZone' && isTimeZone(value)) changes.timeZone = value;
+    else if (key === 'autoUpdate' && typeof value === 'boolean') changes.autoUpdate = value;
     else if (key === 'naming' && isObject(value) && !templateProblem('movie', value.movie) && !templateProblem('episode', value.episode)) {
       changes.naming = { movie: (value.movie as string).trim(), episode: (value.episode as string).trim() };
     } else if (key === 'audio' && value === null) changes.audio = null;

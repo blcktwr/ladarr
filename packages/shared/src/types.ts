@@ -385,6 +385,7 @@ export type SettingsData = {
   bannedLanguages: string[];
   languageCountries: string[];
   subtitles: SubtitleSettings;
+  autoUpdate: boolean;
 };
 
 export type SettingsResponse = {
