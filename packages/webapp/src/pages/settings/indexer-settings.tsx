@@ -225,7 +225,7 @@ function IndexerForm({ indexer, onDone, open, onOpenChange, trigger }: { indexer
         emptyText={t('No options.')}
         error={errors.preferredLanguages}
       />
-      <div className="grid sm:grid-cols-2 items-start gap-4 w-full">
+      <div className="grid sm:grid-cols-2 items-start justify-items-start gap-4 w-full">
         {([
           ['enableRss', t('RSS'), t('Read the indexer feed for new releases.')],
           ['enableAutomaticSearch', t('Automatic search'), t('Find wanted movies and episodes.')],
@@ -233,13 +233,7 @@ function IndexerForm({ indexer, onDone, open, onOpenChange, trigger }: { indexer
           ['rejectZeroSeeders', t('Reject releases with no seeders'), t('Skip downloads with zero seeders.')],
         ] as const).map(([field, label, description]) => {
           if (managed && field !== 'rejectZeroSeeders') return null;
-          const descriptionId = `${formId}-${field}`;
-          return (
-            <div key={field} className="grid justify-items-start gap-1">
-              <Checkbox label={label} aria-describedby={descriptionId} checked={draft[field]} onCheckedChange={(checked) => set({ [field]: checked })} />
-              <div id={descriptionId} className="ml-11"><Text variant="small">{description}</Text></div>
-            </div>
-          );
+          return <Checkbox key={field} label={label} description={description} checked={draft[field]} onCheckedChange={(checked) => set({ [field]: checked })} />;
         })}
       </div>
     </>
