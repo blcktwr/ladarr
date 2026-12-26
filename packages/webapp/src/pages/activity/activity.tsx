@@ -1,12 +1,12 @@
 import type { QueueActionName } from '@ladarr/shared/enums';
 import { RETRY_STATUSES } from '@ladarr/shared/queue';
-import type { Numbering, PlanRequest, QueueActionPreview, QueueEntryView, QueueGroupPage, QueueGroupRow, QueuePage, QueueRejectedRelease, QueueResolution, QueueRow, QueueSelection, QueueSummary, QueueTorrentDetail } from '@ladarr/shared/types';
+import type { Numbering, PlanRequest, QueueActionPreview, QueueEntryView, QueueGroupPage, QueueGroupRow, QueuePage, QueueRejectedRelease, QueueResolution, QueueRow, QueueSelection, QueueSubtitleRow, QueueSubtitleStatus, QueueSummary, QueueTorrentDetail } from '@ladarr/shared/types';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Circle, ExternalLink, Info, LoaderCircle, Pause, Play, X } from 'lucide-react';
+import { ArrowLeft, Captions, Check, ChevronDown, ChevronRight, Circle, ExternalLink, Info, LoaderCircle, Pause, Play, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Link as RouterLink } from 'react-router';
 import { api, ApiError } from '../../lib/api.ts';
-import { ActionMenu, Button, Details, Divider, EmptyState, List, Modal, Pagination, Pane, Panel, Progress, Row, Section, Spinner, SubMenu, Table, Text, Thumbnail, Tree } from 'nebula';
+import { ActionMenu, Badge, Button, Details, Divider, EmptyState, List, Modal, Pagination, Pane, Panel, Progress, Row, Section, Spinner, SubMenu, Table, Text, Thumbnail, Tree } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { Confirm } from '../../components/confirm.tsx';
 import { JobsPanel } from './activity-jobs.tsx';
@@ -45,7 +45,7 @@ const groupKey = (f: Filters, group: QueueGroupRow) => {
 };
 
 // The key of a row on the page: one group of episodes, one movie, or a series that loads its episodes.
-const rowKey = (row: QueueRow) => (row.kind === 'group' ? `group:${row.key}` : row.kind === 'pending' ? `pending:${row.key}` : `entry:${row.id}`);
+const rowKey = (row: QueueRow) => (row.kind === 'entry' ? `entry:${row.id}` : `${row.kind}:${row.key}`);
 
 // The episodes of a group, for the details and for the sections that read the same entries. The response carries the
 // aggregate of the whole group beside the filtered items.
@@ -524,6 +524,51 @@ function groupMenu(group: QueueGroupRow, openLogs: (group: QueueGroupRow) => voi
   return items;
 }
 
+// The hints of a search of subtitles. A wait has the hint of a download.
+const subtitleHelp: Record<Exclude<QueueSubtitleStatus, 'queued'>, string> = {
+  searching: 'The providers are asked for a subtitle. Nothing to do.',
+  downloading: 'Ladarr gets the subtitle from the provider. Nothing to do.',
+  importing: 'Ladarr adjusts the timing and saves the subtitle next to the video. Nothing to do.',
+  not_found: 'The providers returned no subtitle. The search runs again later.',
+};
+
+function SubtitleStatus({ status }: { status: QueueSubtitleStatus }) {
+  return <StatusText small status={statusLabel(status)} icon={status} help={status === 'queued' ? statusHelpText(status) : t(subtitleHelp[status])} />;
+}
+
+// The mark of a row that searches subtitles, so it does not look like a download.
+function SubtitleMark() {
+  return (
+    <div className="flex">
+      <Badge>
+        <Captions aria-hidden="true" />
+        {t('Subtitles')}
+      </Badge>
+    </div>
+  );
+}
+
+// The inspector of a search of subtitles: its mark and its status. A season also has each episode with its status.
+function SubtitleDetail({ row }: { row: QueueSubtitleRow }) {
+  return (
+    <div className="grid gap-4">
+      <SubtitleMark />
+      <SubtitleStatus status={row.status} />
+      {row.season !== null && (
+        <>
+          <Divider />
+          {row.files.map((file) => (
+            <div key={file.id} className="flex items-center justify-between gap-3">
+              <Text>{file.label}</Text>
+              <SubtitleStatus status={file.status} />
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
 // One title in the list: the poster, the name as a link to the page of the title, and its status. A click on the rest of
 // the row opens the title in the inspector.
 function MasterRow({ row }: { row: QueueRow }) {
@@ -537,9 +582,14 @@ function MasterRow({ row }: { row: QueueRow }) {
         {/* The name of the row is not a heading: the heading of the page says the section, and the inspector says the title. */}
         <Text variant="body" className="min-w-0">
           <strong>{row.kind === 'entry' ? row.label : groupName({ ...row, season: null })}</strong>
-          {row.kind === 'group' && row.season !== null && <><br />{seasonName(row.season)}</>}
+          {(row.kind === 'group' || row.kind === 'subtitles') && row.season !== null && <><br />{seasonName(row.season)}</>}
         </Text>
-        {row.kind === 'group' ? <GroupLine group={row} /> : row.kind === 'pending' ? <StatusText small status={statusLabel('searching')} icon="searching" /> : <EntryStatus entry={row} />}
+        {row.kind === 'subtitles' ? (
+          <>
+            <SubtitleStatus status={row.status} />
+            <SubtitleMark />
+          </>
+        ) : row.kind === 'group' ? <GroupLine group={row} /> : row.kind === 'pending' ? <StatusText small status={statusLabel('searching')} icon="searching" /> : <EntryStatus entry={row} />}
       </div>
     </div>
   );
@@ -713,7 +763,7 @@ function Inspector({ row, filters, run, openLogs, openGroupLogs, onDelete, onBac
         ? { request: { action: 'remove', keys: [row.titleKey], season: row.season, numberingRevision: row.numberingRevision }, subject: seasonName(row.season) }
         : null;
   const items: { label: string; onClick: () => void; danger?: boolean }[] =
-    row.kind === 'pending'
+    row.kind === 'pending' || row.kind === 'subtitles'
       ? []
       : [
           ...(row.kind === 'group' ? groupMenu(row, openGroupLogs, run) : entryMenu(row, run, openLogs)),
@@ -735,7 +785,9 @@ function Inspector({ row, filters, run, openLogs, openGroupLogs, onDelete, onBac
         </RouterLink>
         {items.length > 0 && <ActionMenu label={t('Actions for {name}', { name: nameOf(row) })} items={items} />}
       </div>
-      {row.kind === 'group' ? (
+      {row.kind === 'subtitles' ? (
+        <SubtitleDetail row={row} />
+      ) : row.kind === 'group' ? (
         <GroupDetail key={`${row.key}|${filters.stage}`} group={row} filters={filters} run={run} />
       ) : row.kind === 'pending' ? (
         <PendingDetail />

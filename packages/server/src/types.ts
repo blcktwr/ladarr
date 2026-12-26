@@ -1,6 +1,6 @@
 import type { Language, MediaType, Override, WebhookEventType, ClientState, TorrentStatus, TrackerStatus, WANT_KIND, IndexerApp, Policy, RootProblem, AddMode, ImportNote, BackupKind } from '@ladarr/shared/enums';
 import type { Phase, QueueState } from '@ladarr/shared/queue';
-import type { AutoUpgrade, CacheKind, SizeLimits, QueueClientDetail, IndexerHealth, QualityProfile, ImportCheck, PlanPreview, SearchResult, SeasonSummary, MigrationRow, Numbering, LanguageProfile, ProviderKind, SubtitleSettings, SubtitleSync, TimingSync } from '@ladarr/shared/types';
+import type { AutoUpgrade, CacheKind, QueueSubtitleRow, SizeLimits, QueueClientDetail, IndexerHealth, QualityProfile, ImportCheck, PlanPreview, SearchResult, SeasonSummary, MigrationRow, Numbering, LanguageProfile, ProviderKind, SubtitleSettings, SubtitleSync, TimingSync } from '@ladarr/shared/types';
 export type { Numbering, SeasonSummary } from '@ladarr/shared/types';
 import type { Low } from 'lowdb';
 import type { copyFile as fsCopyFile, link as fsLink, rename as fsRename } from 'node:fs/promises';
@@ -306,6 +306,8 @@ export type RowGroup = {
   upcoming: boolean;
   notFound: boolean;
   pending: boolean;
+  // The row of a subtitle search. It has no entries.
+  subtitles?: QueueSubtitleRow;
 };
 export type IndexDeps = {
   backupDir: string;

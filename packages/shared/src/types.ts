@@ -696,7 +696,24 @@ export type QueuePendingRow = {
   priority: boolean;
 };
 
-export type QueueRow = QueueGroupRow | QueuePendingRow | ({ kind: 'entry' } & QueueEntryView);
+// The search of subtitles of a movie or of a season. It moves through the same stages as a download.
+export type QueueSubtitleStatus = 'queued' | 'searching' | 'downloading' | 'importing' | 'not_found';
+
+export type QueueSubtitleFile = { id: string; label: string; status: QueueSubtitleStatus };
+
+export type QueueSubtitleRow = {
+  kind: 'subtitles';
+  key: string;
+  titleKey: string;
+  title: string;
+  year: number | null;
+  posterPath: string | null;
+  season: number | null;
+  status: QueueSubtitleStatus;
+  files: QueueSubtitleFile[];
+};
+
+export type QueueRow = QueueGroupRow | QueuePendingRow | QueueSubtitleRow | ({ kind: 'entry' } & QueueEntryView);
 
 // A page of the queue. The table is not virtual, so it shows one page at a time.
 export type QueuePage = { cursor: number; total: number; items: QueueRow[] };

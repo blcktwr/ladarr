@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import type { Locator } from '@playwright/test';
+import { dirname, join } from 'node:path';
+import type { Locator, Page } from '@playwright/test';
 import { hashOf } from '../packages/server/tests/helpers/test-pipeline.ts';
 import { osHash } from '../packages/server/tests/helpers/test-subtitles.ts';
 import { ACCOUNT, SPANISH, startFakeOpenSubtitles } from './fake-opensubtitles.ts';
@@ -31,6 +31,12 @@ test.afterEach(async ({}, info) => {
   writeFileSync(info.outputPath('server.log'), `${stack.logs()}\n${subtitles.requests.join('\n')}`);
   await info.attach('server-log', { path: info.outputPath('server.log') });
 });
+
+async function call(method: string, path: string, body?: unknown) {
+  const res = await stack.call(method, path, body);
+  expect(res.status, `${method} ${path}`).toBeLessThan(300);
+  return res.body;
+}
 
 test('a language profile gets the subtitle of a new download, and the title page shows it', async ({ page, context }) => {
   await context.addCookies([{ ...cookie, url: URL_BASE }]);
@@ -258,11 +264,6 @@ test('a language profile gets the subtitle of a new download, and the title page
 
 test('Search subtitle in the menu More actions needs a file and a language profile, and it queues the search', async ({ page, context }) => {
   await context.addCookies([{ ...cookie, url: URL_BASE }]);
-  const call = async (method: string, path: string, body?: unknown) => {
-    const res = await stack.call(method, path, body);
-    expect(res.status, `${method} ${path}`).toBeLessThan(300);
-    return res.body;
-  };
   const setDefault = (movie: string | null) => call('PATCH', '/settings', { subtitles: { defaultProfiles: { movie } } });
   const openMenu = async () => {
     await page.goto(`${URL_BASE}/catalog/movie/900001`);
@@ -307,4 +308,80 @@ test('Search subtitle in the menu More actions needs a file and a language profi
   expect(response.status()).toBe(202);
   expect(await response.json()).toEqual({ targets: 1 });
   await expect(page.getByRole('region', { name: 'Notifications' }).getByText('Added to the queue')).toBeVisible();
+});
+
+// The provider, and a profile with these languages. With no sync tool, only a hash match counts, and the test does not
+// use the sync tools of this computer.
+async function searchProfile(name: string, languages: string[]): Promise<string> {
+  await call('PUT', '/subtitles/providers/opensubtitlescom', { api_key: ACCOUNT.apiKey, username: ACCOUNT.username, password: ACCOUNT.password });
+  await call('PATCH', '/settings', { subtitles: { sync: 'none' } });
+  return (await call('POST', '/subtitles/profiles', { name, languages })).profile.id;
+}
+
+// A title in the library that takes a folder with these videos.
+async function adopt(mediaType: 'movie' | 'tv', tmdbId: number, folder: string, files: string[]) {
+  await call('POST', '/library', { mediaType, tmdbId, add: 'paused' });
+  for (const file of files) {
+    const path = join(mediaType === 'movie' ? stack.folders.movies : stack.folders.tv, folder, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, VIDEO);
+  }
+  const root = (await call('GET', '/roots')).roots.find((item: { mediaType: string }) => item.mediaType === mediaType);
+  await call('POST', '/library/folders/adopt', { rootId: root.id, folder, tmdbId });
+}
+
+const queueRow = (page: Page, name: string) => page.getByRole('table', { name: 'Queue' }).getByRole('row').filter({ hasText: name });
+
+test('a subtitle search is a row of the Queue, which ends in Not found, or leaves when the subtitle is found', async ({ page, context }) => {
+  await context.addCookies([{ ...cookie, url: URL_BASE }]);
+  // The fake provider has a Spanish subtitle only.
+  const french = await searchProfile('Queue French', ['fr']);
+  const folder = 'Bench Movie Bravo (2019)';
+  await adopt('movie', 900002, folder, [`${folder}.mkv`]);
+  await expect.poll(async () => (await call('GET', '/library/movie:900002')).title.availability).toBe('available');
+  await call('PATCH', '/library/movie:900002', { languageProfile: french });
+
+  await page.goto(`${URL_BASE}/catalog/movie/900002`);
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Search subtitle', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Notifications' }).getByText('Added to the queue')).toBeVisible();
+
+  await page.goto(`${URL_BASE}/activity`);
+  const row = queueRow(page, 'Bench Movie Bravo');
+  await expect(row).toContainText('Subtitles');
+  await expect(row).toContainText('Not found');
+
+  // The inspector has the title as a link, the same badge, and the status with its hint. The row has no menu.
+  await row.getByRole('button', { name: 'Inspect Bench Movie Bravo (2019)' }).click();
+  const main = page.getByRole('main');
+  await expect(main.getByRole('link', { name: /Bench Movie Bravo/ })).toHaveAttribute('href', /\/catalog\/movie\/900002$/);
+  // Other tests can leave rows. Each subtitle row has the badge, and the inspector has one more.
+  const badges = (scope: Locator) => scope.getByText('Subtitles', { exact: true });
+  await expect(badges(main)).toHaveCount((await badges(page.getByRole('table', { name: 'Queue' })).count()) + 1);
+  await expect(main.getByRole('button', { name: 'About the status Not found' }).last()).toHaveAccessibleDescription('The providers returned no subtitle. The search runs again later.');
+  await expect(main.getByRole('button', { name: /^Actions for Bench Movie Bravo/ })).toHaveCount(0);
+
+  // With a language that the provider has, the next search finds the subtitle, and the row leaves with no reload.
+  await call('PATCH', '/library/movie:900002', { languageProfile: await searchProfile('Queue Spanish', ['es']) });
+  await call('POST', '/library/movie:900002/subtitles');
+  await expect(row).toHaveCount(0);
+  expect(existsSync(join(stack.folders.movies, folder, `${folder}.es.srt`))).toBe(true);
+});
+
+test('the inspector of a series in the Queue lists the episodes of its subtitle search', async ({ page, context }) => {
+  await context.addCookies([{ ...cookie, url: URL_BASE }]);
+  const french = await searchProfile('Queue series', ['fr']);
+  await adopt('tv', 1, 'Show Name (2020)', [1, 2].map((number) => `Season 01/Show Name - S01E0${number} - Episode ${number}.mkv`));
+  await expect.poll(async () => (await call('GET', '/library/tv:1/episodes?season=1')).episodes.filter((episode: { hasFile: boolean }) => episode.hasFile).length).toBe(2);
+  await call('PATCH', '/library/tv:1', { languageProfile: french });
+  expect(await call('POST', '/library/tv:1/subtitles')).toEqual({ targets: 2 });
+
+  await page.goto(`${URL_BASE}/activity`);
+  const row = queueRow(page, 'Show Name');
+  await expect(row).toContainText('Season 1');
+  await expect(row).toContainText('Subtitles');
+  await expect(row).toContainText('Not found');
+
+  await row.getByRole('button', { name: 'Inspect Show Name (2020) Season 1' }).click();
+  for (const label of ['Show Name S01E01', 'Show Name S01E02']) await expect(page.getByRole('main').getByText(label, { exact: true })).toBeVisible();
 });

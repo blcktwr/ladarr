@@ -3,13 +3,14 @@ import { parseRelease } from '../library/grab/release.ts';
 import { manualRejection, REJECTION_TEXT } from '../library/grab/decide.ts';
 import { aggregate, describe, itemId, needsOtherSeasons, phaseOf, type Problem as StateProblem, type Status, type Tab } from '@ladarr/shared/queue';
 import { createHash } from 'node:crypto';
-import type { QueueGroupRow, QueuePage, QueueRejectedRelease, QueueResolution, QueueRow, QueueSelection } from '@ladarr/shared/types';
+import type { QueueGroupRow, QueuePage, QueueRejectedRelease, QueueResolution, QueueRow, QueueSelection, QueueSubtitleRow, QueueSubtitleStatus } from '@ladarr/shared/types';
 import { normalizeNumbering, releasePoint, seasonRevision } from '@ladarr/shared/numbering';
 import { db } from '../core/db.ts';
 import { bannedKey, isBanned, visibleTitle } from './banned.ts';
 import { redact } from '../core/log.ts';
 import { reasonInfo, type ReasonScope } from '../core/reasons.ts';
 import { availability } from '../library/library.ts';
+import { profileOf, subtitlePhases } from '../subtitles/records.ts';
 import { acceptedPath } from '../library/downloads/file-evidence.ts';
 import { findItem, getItem, isActive, itemFor, phaseOfEntry, queueSeason, reasonOfEntry } from '../library/downloads/queue.ts';
 import type { Filters, Finder, ImportStatus, Job, Poller, QueueEntry, QueueTurn, ReasonInfo, RejectedRelease, ReleaseRef, RowGroup, SearchState, Title, Transfer } from '../types.ts';
@@ -553,7 +554,63 @@ export const bySeasonNumber = (a: QueueEntry, b: QueueEntry) => (a.season ?? 0) 
 
 const groupPriority = (group: RowGroup) => findItem(group.title.key, group.season)?.priority
   ?? Math.min(...group.entries.flatMap((entry) => entry.priority !== null && isActive(entry) ? [entry.priority] : []));
-const positionOf = (group: RowGroup) => findItem(group.title.key, group.season)?.position ?? group.first;
+const positionOf = (group: RowGroup) => (group.subtitles ? undefined : findItem(group.title.key, group.season)?.position) ?? group.first;
+
+// The status of a row of subtitles is the first one of this list that one of its files has.
+const SUBTITLE_ORDER: readonly QueueSubtitleStatus[] = ['searching', 'downloading', 'importing', 'queued', 'not_found'];
+const subtitleTab = (status: QueueSubtitleStatus): Tab => (status === 'not_found' ? 'queued' : status);
+
+// The subtitle searches: one row for each movie, and one for each season. A file is in its row while its job waits or
+// runs, and after that while a language of the profile is not there.
+function subtitleGroups(f: Filters): RowGroup[] {
+  if (f.cleared || f.priority) return [];
+  const jobs = new Map<string, Job>();
+  for (const job of Object.values(db.data.jobs)) {
+    if (job.type === 'subtitles.search' && job.state !== 'failed') jobs.set((job.payload as { fileId: string }).fileId, job);
+  }
+  const rows = new Map<string, { row: QueueSubtitleRow; title: Title; numbers: Map<string, number> }>();
+  for (const file of Object.values(db.data.files)) {
+    const job = jobs.get(file.id);
+    if (file.missing || (!job && !file.subtitlesPending)) continue;
+    const title = visibleTitle(file.titleKey);
+    const profile = title && profileOf(title);
+    if (!title || !profile || (!job && profile.languages.every((language) => file.subtitles?.some((item) => item.language === language)))) continue;
+    const point = title.mediaType === 'tv' ? file.episodes[0] : undefined;
+    const season = point?.season ?? null;
+    const key = itemId(title.key, season);
+    const group = rows.get(key) ?? {
+      title,
+      numbers: new Map<string, number>(),
+      row: { kind: 'subtitles', key, titleKey: title.key, title: title.meta.title, year: title.meta.year, posterPath: title.meta.posterPath, season, status: 'not_found', files: [] },
+    };
+    const status = !job ? 'not_found' : job.state === 'running' ? (subtitlePhases.get(file.id) ?? 'searching') : 'queued';
+    group.numbers.set(file.id, point?.number ?? 0);
+    group.row.files.push({ id: file.id, label: point ? `${title.meta.title} S${pad(point.season)}E${pad(point.number)}` : titleName(title), status });
+    rows.set(key, group);
+  }
+  return [...rows.values()].flatMap(({ row, title, numbers }) => {
+    row.status = SUBTITLE_ORDER.find((status) => row.files.some((file) => file.status === status))!;
+    row.files.sort((a, b) => numbers.get(a.id)! - numbers.get(b.id)!);
+    if ((f.key && subtitleTab(row.status) !== f.key) || (f.type && title.mediaType !== f.type) || (f.q && !title.meta.title.toLowerCase().includes(f.q))) return [];
+    return [{
+      key: row.key,
+      title,
+      season: row.season,
+      entries: [],
+      matching: row.files.length,
+      first: title.addedAt,
+      progress: STAGE_RANK.get(row.status === 'not_found' ? 'queued' : row.status)!,
+      part: -1,
+      download: -1,
+      ready: false,
+      searching: row.status === 'searching',
+      upcoming: false,
+      notFound: row.status === 'not_found',
+      pending: false,
+      subtitles: row,
+    }];
+  });
+}
 
 // The rows of the queue, before the page and after the filters. The counters read the same rows, so a badge and the
 // rows of its tab always agree.
@@ -630,9 +687,9 @@ function groupsOf(f: Filters, poller?: Poller): RowGroup[] {
   }
   // A group with a target that found no release goes after every other row, because a new release is its only next
   // step. A title that waits for its release has no work yet, so its row goes after the rest.
-  return [...groups.values()]
+  return [...groups.values(), ...subtitleGroups(f)]
     .filter((group) => {
-      if (group.pending) return true;
+      if (group.pending || group.subtitles) return true;
       const item = findItem(group.title.key, group.season);
       const description = item ? describe(item.state) : null;
       if (description) {
@@ -651,6 +708,7 @@ function groupsOf(f: Filters, poller?: Poller): RowGroup[] {
           : Number(a.notFound) - Number(b.notFound) ||
             Number(a.upcoming) - Number(b.upcoming) ||
             b.progress - a.progress ||
+            Number(Boolean(a.subtitles)) - Number(Boolean(b.subtitles)) ||
             b.part - a.part ||
             Number(b.ready) - Number(a.ready) ||
             Number(b.searching) - Number(a.searching)) ||
@@ -750,6 +808,7 @@ function groupRow(group: RowGroup, poller: Poller): QueueGroupRow {
 }
 
 function groupRowOf(group: RowGroup, poller: Poller, importStatus: ImportStatus | undefined, lane: Map<string, number>): QueueRow {
+  if (group.subtitles) return group.subtitles;
   if (group.pending) {
     return { kind: 'pending', key: group.key, titleKey: group.key, title: group.title.meta.title, year: group.title.meta.year, posterPath: group.title.meta.posterPath, season: null, priority: false };
   }
@@ -768,6 +827,11 @@ export function queuePage(poller: Poller, importStatus: ImportStatus | undefined
 export function queueTabCounts(): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const group of groupsOf(filtersOf({}))) {
+    if (group.subtitles) {
+      const tab = subtitleTab(group.subtitles.status);
+      counts[tab] = (counts[tab] ?? 0) + 1;
+      continue;
+    }
     const item = findItem(group.title.key, group.season);
     const tab = item ? describe(item.state).tab : null;
     const tabs = group.pending ? ['searching' as Tab] : item ? tab ? [tab] : [] : aggregateEntries(group.entries).tabs;

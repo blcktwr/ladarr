@@ -12,7 +12,7 @@ import { decode, encode, languageCode, readSubtitle, sidecars, subtitlePath } fr
 import { videoHash } from '../subtitles/hash.ts';
 import { insecureFetch } from '../subtitles/insecure-fetch.ts';
 import { providers as allProviders, QuotaError } from '../subtitles/providers/index.ts';
-import { profileOf } from '../subtitles/records.ts';
+import { profileOf, subtitlePhases } from '../subtitles/records.ts';
 import { syncSubtitle } from '../subtitles/sync.ts';
 import type { EnqueueInput, Events, FileSubtitle, Handler, MediaFile, SubtitleProvider, SubtitleQuery, SubtitleResult, Title } from '../types.ts';
 import type { SubtitleSettings, TimingSync } from '@ladarr/shared/types';
@@ -22,7 +22,8 @@ export const subtitlesSearchJob = (fileId: string): EnqueueInput => ({ type: 'su
 // The most results that one language downloads.
 const TRIES = 3;
 
-type Video = { path: string; file: MediaFile; title: Title; size: number; signal: AbortSignal };
+type Stage = (stage: 'searching' | 'downloading' | 'importing') => void;
+type Video = { path: string; file: MediaFile; title: Title; size: number; signal: AbortSignal; stage: Stage };
 type Found = { language: string; source: string; sync: TimingSync; content: Uint8Array };
 type Candidate = SubtitleResult & { provider: string };
 
@@ -134,6 +135,7 @@ export function subtitlesSearchHandler({ events, providers = allProviders, opens
         if (accepted || tries === TRIES) break;
         if (!hasQuota(result.provider)) continue;
         tries++;
+        video.stage('downloading');
         let bytes: Uint8Array;
         try {
           bytes = await result.download();
@@ -142,6 +144,7 @@ export function subtitlesSearchHandler({ events, providers = allProviders, opens
           failed(result.provider, error);
           continue;
         }
+        video.stage('importing');
         const content = await readSubtitle(bytes, { season, episode: number });
         if (!content) continue;
         const source = result.provider;
@@ -158,48 +161,62 @@ export function subtitlesSearchHandler({ events, providers = allProviders, opens
     return found;
   }
 
+  async function searchFile(fileId: string, signal: AbortSignal, stage: Stage) {
+    const file = db.data.files[fileId];
+    const title = file && db.data.titles[file.titleKey];
+    const root = title && db.data.roots[title.rootId];
+    const profile = title && profileOf(title);
+    if (!file || file.missing || !root || !profile) return;
+    const path = file.path;
+    const video = join(root.path, path);
+    const before = statSync(video, { throwIfNoEntry: false });
+    if (!before) return;
+
+    stage('searching');
+    const has = await present(video, root.path, file);
+    const missing = profile.languages.filter((language) => !has.some((item) => item.language === language));
+    const found = missing.length ? await search({ path: video, file, title, size: before.size, signal, stage }, missing) : [];
+
+    // An upgrade or a rename makes these subtitles wrong. No await from here, so the video cannot change below.
+    const record = db.data.files[fileId];
+    const now = statSync(video, { throwIfNoEntry: false });
+    if (!record || record.missing || record.path !== path || now?.size !== before.size || now.mtimeMs !== before.mtimeMs) return;
+    const subtitles = [...has];
+    for (const { language, source, sync, content } of found) {
+      const name = subtitlePath(path, language);
+      try {
+        writeFileSync(join(root.path, name), content, { flag: 'wx' });
+      } catch (error) {
+        // A file of the user came in the meantime. It stays.
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        continue;
+      }
+      subtitles.push({ language, source, path: name, sync });
+    }
+    const pending = !profile.languages.every((language) => subtitles.some((item) => item.language === language));
+    if (JSON.stringify([record.subtitles, Boolean(record.subtitlesPending)]) === JSON.stringify([subtitles, pending])) return;
+    record.subtitles = subtitles;
+    if (pending) record.subtitlesPending = true;
+    else delete record.subtitlesPending;
+    events.publish('library.changed', { key: title.key });
+  }
+
   return {
     concurrency: 1,
     // A search and a sync take long, so they must not take a slot that an import needs.
     separate: true,
     async run(job, { signal }) {
       const { fileId } = job.payload as { fileId: string };
-      const file = db.data.files[fileId];
-      const title = file && db.data.titles[file.titleKey];
-      const root = title && db.data.roots[title.rootId];
-      const profile = title && profileOf(title);
-      if (!file || file.missing || !root || !profile) return;
-      const path = file.path;
-      const video = join(root.path, path);
-      const before = statSync(video, { throwIfNoEntry: false });
-      if (!before) return;
-
-      const has = await present(video, root.path, file);
-      const missing = profile.languages.filter((language) => !has.some((item) => item.language === language));
-      const found = missing.length ? await search({ path: video, file, title, size: before.size, signal }, missing) : [];
-
-      // An upgrade or a rename makes these subtitles wrong. No await from here, so the video cannot change below.
-      const record = db.data.files[fileId];
-      const now = statSync(video, { throwIfNoEntry: false });
-      if (!record || record.missing || record.path !== path || now?.size !== before.size || now.mtimeMs !== before.mtimeMs) return;
-      const subtitles = [...has];
-      for (const { language, source, sync, content } of found) {
-        const name = subtitlePath(path, language);
-        try {
-          writeFileSync(join(root.path, name), content, { flag: 'wx' });
-        } catch (error) {
-          // A file of the user came in the meantime. It stays.
-          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-          continue;
-        }
-        subtitles.push({ language, source, path: name, sync });
+      try {
+        await searchFile(fileId, signal, (stage) => {
+          if (subtitlePhases.get(fileId) === stage) return;
+          subtitlePhases.set(fileId, stage);
+          events.publish('queue.changed');
+        });
+      } finally {
+        subtitlePhases.delete(fileId);
+        events.publish('queue.changed');
       }
-      const pending = !profile.languages.every((language) => subtitles.some((item) => item.language === language));
-      if (JSON.stringify([record.subtitles, Boolean(record.subtitlesPending)]) === JSON.stringify([subtitles, pending])) return;
-      record.subtitles = subtitles;
-      if (pending) record.subtitlesPending = true;
-      else delete record.subtitlesPending;
-      events.publish('library.changed', { key: title.key });
     },
   };
 }
