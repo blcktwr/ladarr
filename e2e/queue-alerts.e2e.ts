@@ -89,3 +89,16 @@ test('keeps the reason in the status indicator instead of the episode row', asyn
   await expect(episodes.getByText(reason)).toHaveCount(0);
   await expect(episodes.locator('[data-row="entry:tv:1:1x1"]').getByRole('button', { name: 'About the status Stuck', exact: true })).toHaveAccessibleDescription(reason);
 });
+
+// It moves the episodes out of Stuck, so it runs last.
+test('attaches the torrent that the client has already', async ({ page, context }) => {
+  await context.addCookies([{ ...cookie, url: URL_BASE }]);
+  await page.goto(`${URL_BASE}/activity`);
+  await page.locator('[data-row="group:tv:1:1"]').click();
+  await page.getByRole('button', { name: 'Attach download', exact: true }).click();
+  await expect
+    .poll(async () => ((await stack.call('GET', '/queue/groups/tv:1')).body.items as { status: string }[]).map((item) => item.status))
+    .toEqual(['downloading', 'downloading', 'downloading']);
+  await expect(page.locator('[data-row="group:tv:1:1"]')).toContainText('Downloading');
+  expect(stack.qbit.calls.filter((call) => call.path === 'torrents/add')).toEqual([]);
+});

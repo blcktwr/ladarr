@@ -136,7 +136,9 @@ export function actionsOf(entries: QueueEntry[]): QueueResolution[] {
     const problem = problemOf(entry)!;
     const cause = problem.code === 'too_many_attempts' && problem.detail ? problem.detail : problem.code;
     const phase = entry.state.at;
-    const source = entry.transferHash ?? (cause === 'pack_partial' ? problem.detail : null) ?? entry.release?.title ?? entry.manualMatch?.file ?? null;
+    // The client has the torrent of the release already. Its hash is the download to attach.
+    const existing = cause === 'torrent_exists' ? Object.values(itemFor(entry)?.selected ?? {}).find(({ matches }) => Object.hasOwn(matches, entry.id))?.hash : undefined;
+    const source = existing ?? entry.transferHash ?? (cause === 'pack_partial' ? problem.detail : null) ?? entry.release?.title ?? entry.manualMatch?.file ?? null;
     const add = (action: QueueResolution['action'], text: string, settings?: string, fileSource?: QueueResolution['fileSource']) => {
       const key = JSON.stringify([action, phase, cause, problem.detail, source, settings, fileSource]);
       const item = result.get(key) ?? { action, label: text, ids: [], phase, cause, source, ...(settings ? { settings } : {}), ...(fileSource ? { fileSource } : {}) };
@@ -150,6 +152,7 @@ export function actionsOf(entries: QueueEntry[]): QueueResolution[] {
     if (['file_not_found', 'file_unmapped', 'coverage_unknown', 'file_unreadable', 'file_invalid', 'destination_exists'].includes(cause) || mappable) {
       add('match', title?.mediaType === 'movie' ? 'Select file' : 'Map episodes manually', undefined, entry.transferHash ? 'download' : 'library');
     }
+    if (existing) add('attach', 'Attach download');
     if (cause === 'destination_exists') {
       add('use_existing', 'Use existing file', undefined, 'library');
       add('replace', 'Replace file');

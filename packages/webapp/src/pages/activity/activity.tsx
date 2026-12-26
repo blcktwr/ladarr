@@ -1,6 +1,6 @@
 import type { QueueActionName } from '@ladarr/shared/enums';
 import { RETRY_STATUSES } from '@ladarr/shared/queue';
-import type { Numbering, PlanRequest, QueueActionPreview, QueueEntryView, QueueGroupPage, QueueGroupRow, QueuePage, QueueRejectedRelease, QueueResolution, QueueRow, QueueSelection, QueueSubtitleRow, QueueSubtitleStatus, QueueSummary, QueueTorrentDetail } from '@ladarr/shared/types';
+import type { AttachPreview, Numbering, PlanRequest, QueueActionPreview, QueueEntryView, QueueGroupPage, QueueGroupRow, QueuePage, QueueRejectedRelease, QueueResolution, QueueRow, QueueSelection, QueueSubtitleRow, QueueSubtitleStatus, QueueSummary, QueueTorrentDetail } from '@ladarr/shared/types';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Captions, Check, ChevronDown, ChevronRight, Circle, ExternalLink, Info, LoaderCircle, Pause, Play, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -88,10 +88,12 @@ function ReplaceAllFix({ ids, run }: { ids: string[]; run: Run }) {
 
 const retryActions = new Set<QueueResolution['action']>(['retry', 'retry_fetch', 'retry_send', 'check_download', 'retry_import']);
 const OpenMatch = createContext<(request: MatchRequest) => void>(() => {});
+const Attach = createContext<(item: QueueResolution) => void>(() => {});
 
 // The server supplies each action and its explicit target scope.
 function EntryFix({ entry, entries = [entry], actions = entry.actions, rejected, run }: { entry: QueueEntryView; entries?: QueueEntryView[]; actions?: QueueResolution[]; rejected?: MatchRequest['rejected']; run: Run }) {
   const openMatch = useContext(OpenMatch);
+  const attach = useContext(Attach);
   return (
     <>
       {actions?.map((item) => {
@@ -103,6 +105,8 @@ function EntryFix({ entry, entries = [entry], actions = entry.actions, rejected,
           case 'match':
           case 'use_existing':
             return <Button key={action} aria-haspopup="dialog" onClick={() => openMatch({ entry: target, ids: item.ids, entries, fileSource: item.fileSource, fixedSource: action === 'use_existing', rejected: action === 'match' ? rejected : undefined })}>{t(item.label)}</Button>;
+          case 'attach':
+            return <Button key={action} onClick={() => attach(item)}>{t(item.label)}</Button>;
           case 'replace':
             return <ReplaceAllFix key={item.action} ids={item.ids} run={run} />;
           case 'settings':
@@ -118,7 +122,7 @@ function EntryFix({ entry, entries = [entry], actions = entry.actions, rejected,
 // The fixes of a season. The server scopes each action by cause and source, but a fix changes every target that it
 // covers, so the row shows each action once, with all of its targets. The settings link keeps one button for each page
 // that it opens.
-const fixKey = (item: QueueResolution) => (item.action === 'settings' ? `settings:${item.settings === 'library' ? 'media' : 'connections'}` : item.action);
+const fixKey = (item: QueueResolution) => (item.action === 'settings' ? `settings:${item.settings === 'library' ? 'media' : 'connections'}` : item.action === 'attach' ? `attach:${item.source}` : item.action);
 
 function GroupFix({ group, stopped, run }: { group: QueueGroupPage['group']; stopped: QueueEntryView[]; run: Run }) {
   const { actions } = group;
@@ -1008,6 +1012,21 @@ function QueueView() {
     }
   }
 
+  // The torrent has the hash of the release that ladarr selected, so the click is the confirmation. The server asks
+  // for a preview first. The torrent stays the user's, so ladarr does not delete it.
+  async function attach({ ids: [id, ...ids], source }: QueueResolution) {
+    const path = `/queue/entries/${id}/attach`;
+    const body = { hash: source, ids, confirmOwner: true, confirmTitle: true };
+    try {
+      const { version } = await api<AttachPreview>(path, { method: 'POST', body: { ...body, preview: true } });
+      await api(path, { method: 'POST', body: { ...body, version } });
+      refresh();
+    } catch {
+      refresh();
+      setAnnouncement(t('The action did not complete.'));
+    }
+  }
+
   // An action on a group, or on a shared download, shows every target that it changes before it starts.
   const run = useCallback(async (action: QueueActionName, ids: string[], group?: { titleKey: string; season: number | null }, label?: string) => {
     const body = group ? { action, group } : { action, ids };
@@ -1178,7 +1197,9 @@ function QueueView() {
                   <div ref={detailsBox} className="w-full">
                     <Pane className="w-full">
                       <OpenMatch.Provider value={setMatch}>
-                        <Inspector row={chosen} filters={filters} run={run} openLogs={setLogs} openGroupLogs={setGroupLogs} onDelete={(request, subject) => setDeletion({ request, subject })} onBack={back} backRef={backButton} />
+                        <Attach.Provider value={attach}>
+                          <Inspector row={chosen} filters={filters} run={run} openLogs={setLogs} openGroupLogs={setGroupLogs} onDelete={(request, subject) => setDeletion({ request, subject })} onBack={back} backRef={backButton} />
+                        </Attach.Provider>
                       </OpenMatch.Provider>
                     </Pane>
                   </div>
