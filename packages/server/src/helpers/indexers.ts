@@ -1,5 +1,5 @@
 import type { IndexerTestResult } from '@ladarr/shared/types';
-import { DEFAULT_RELEASE_DAY_MINUTES, validReleaseDayMinutes } from '@ladarr/shared/indexers';
+import { DEFAULT_RELEASE_DAY_MINUTES, DEFAULT_RSS_MINUTES, validReleaseDayMinutes, validRssMinutes } from '@ladarr/shared/indexers';
 import type { Response } from 'express';
 import { DEFAULT_DELAY_SECONDS, MAX_DELAY_SECONDS, identity, isCategoryList, isLanguageList, isObject, newHealth, parsePush } from '../library/grab/indexers.ts';
 import { IndexerError } from '../library/grab/torznab.ts';
@@ -13,7 +13,7 @@ export const exists = (parsed: Parsed, id?: number) =>
 
 // The form of Settings. An indexer that the user adds serves both apps. The categories are the ones that the user selects, and no categories means every category.
 // An indexer that exists keeps its key when the body leaves the key out, because the list does not hold the key.
-export function parseManual(body: unknown, existing?: Indexer): { parsed: Record<IndexerApp, Parsed>; delaySeconds: number; releaseDayMinutes: number; preferredLanguages: string[]; rejectZeroSeeders: boolean } | { invalid: string } {
+export function parseManual(body: unknown, existing?: Indexer): { parsed: Record<IndexerApp, Parsed>; delaySeconds: number; releaseDayMinutes: number; rssMinutes: number; preferredLanguages: string[]; rejectZeroSeeders: boolean } | { invalid: string } {
   if (!isObject(body)) return { invalid: 'body' };
   // Torznab is the only type for now. Newznab is Usenet, and ladarr does not use Usenet.
   if (body.type !== 'torznab') return { invalid: 'type' };
@@ -21,6 +21,8 @@ export function parseManual(body: unknown, existing?: Indexer): { parsed: Record
   if (typeof delaySeconds !== 'number' || !Number.isFinite(delaySeconds) || delaySeconds < 0 || delaySeconds > MAX_DELAY_SECONDS) return { invalid: 'delaySeconds' };
   const releaseDayMinutes = body.releaseDayMinutes === undefined ? existing?.releaseDayMinutes ?? DEFAULT_RELEASE_DAY_MINUTES : body.releaseDayMinutes;
   if (!validReleaseDayMinutes(releaseDayMinutes)) return { invalid: 'releaseDayMinutes' };
+  const rssMinutes = body.rssMinutes === undefined ? existing?.rssMinutes ?? DEFAULT_RSS_MINUTES : body.rssMinutes;
+  if (!validRssMinutes(rssMinutes)) return { invalid: 'rssMinutes' };
   const rejectZeroSeeders = body.rejectZeroSeeders ?? existing?.rejectZeroSeeders ?? false;
   if (typeof rejectZeroSeeders !== 'boolean') return { invalid: 'rejectZeroSeeders' };
   const languages = body.preferredLanguages === undefined ? (existing?.preferredLanguages ?? []) : body.preferredLanguages;
@@ -48,7 +50,7 @@ export function parseManual(body: unknown, existing?: Indexer): { parsed: Record
     if ('errors' in result) return { invalid: result.errors[0]!.propertyName };
     parsed[app] = result;
   }
-  return { parsed, delaySeconds, releaseDayMinutes, preferredLanguages: [...new Set(languages)], rejectZeroSeeders };
+  return { parsed, delaySeconds, releaseDayMinutes, rssMinutes, preferredLanguages: [...new Set(languages)], rejectZeroSeeders };
 }
 
 // A longer delay counts from the start of the last request, so the next request moves back.

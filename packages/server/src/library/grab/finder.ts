@@ -25,7 +25,7 @@ import { requestIdFor } from '../../core/outbound.ts';
 import type { OutsideTitleLock } from '../../core/title-lock.ts';
 import { catalogPoint, catalogSeasons, normalizeNumbering, releasePoint, releaseSeasons } from '@ladarr/shared/numbering';
 import { needsOtherSeasons, type WorkPhase } from '@ladarr/shared/queue';
-import { DEFAULT_RELEASE_DAY_MINUTES } from '@ladarr/shared/indexers';
+import { DEFAULT_RELEASE_DAY_MINUTES, DEFAULT_RSS_MINUTES } from '@ladarr/shared/indexers';
 import type { DecideContext, Decision, Episode, FinderDeps, Indexer, Job, Line, MediaFile, Numbering, QueueEntry, QueueTorrent, QueueTurn, RawRelease, RejectedRelease, ReleaseRef, Scope, SearchPayload, SearchQuery, SearchState, Title, TitleName, Want } from '../../types.ts';
 import type { IndexerApp } from '@ladarr/shared/enums';
 
@@ -1457,6 +1457,9 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
   }
 
   async function rss(signal: AbortSignal) {
+    const due = Object.values(db.data.indexers).filter((item) => (item.push.sonarr?.enableRss || item.push.radarr?.enableRss)
+      && (item.rssAt ?? 0) + (item.rssMinutes ?? DEFAULT_RSS_MINUTES) * 60_000 <= now());
+    if (!due.length) return;
     type Slot = { title: Title; wants: Want[]; upgrades: Want[] };
     const { pack, ...gains } = db.data.settings.autoUpgrade;
     const gainsOn = Object.values(gains).some(Boolean);
@@ -1496,8 +1499,10 @@ export function createFinder({ queue, indexers, enqueue, clients = createClients
     const ctx = decideContext();
     const offers = new Map<string, { title: Title; season: number | null; releases: Map<string, RawRelease> }>();
     const found = new Map<Title, Map<string, UpgradeOffer>>();
-    for (const indexer of Object.values(db.data.indexers).filter((item) => item.push.sonarr?.enableRss || item.push.radarr?.enableRss)) {
+    for (const indexer of due) {
       if (!indexers.usable(indexer)) continue;
+      // Set before the read, so a failed read also waits for the interval.
+      indexer.rssAt = now();
       for (const appName of ['sonarr', 'radarr'] as const) {
         const push = indexer.push[appName];
         if (!push?.enableRss || notUsedReason(indexer, appName)) continue;

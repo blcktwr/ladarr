@@ -427,6 +427,7 @@ export const es: Record<string, string> = {
   'Add an indexer': 'Agregar un indexador',
   'Connection': 'Conexión',
   'Parameters': 'Parámetros',
+  'RSS interval': 'Intervalo del RSS',
   'Release day, search interval': 'Intervalo de búsqueda el día del estreno',
   'About the release-day search interval': 'Sobre el intervalo de búsqueda el día del estreno',
   'Minutes between automatic searches on this indexer for the same movie or episode on its release day.': 'Minutos entre búsquedas automáticas de la misma película o episodio en este indexador el día del estreno.',

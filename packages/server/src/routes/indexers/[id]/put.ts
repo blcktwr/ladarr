@@ -15,6 +15,7 @@ export function indexersUpdate({ onChange = () => {}, reschedule }: { onChange?:
     savePush('radarr', result.parsed.radarr, indexer.id);
     indexer.manual = true;
     setReleaseDayMinutes(indexer, result.releaseDayMinutes, reschedule);
+    indexer.rssMinutes = result.rssMinutes;
     indexer.preferredLanguages = result.preferredLanguages;
     indexer.rejectZeroSeeders = result.rejectZeroSeeders;
     setDelay(indexer, result.delaySeconds);

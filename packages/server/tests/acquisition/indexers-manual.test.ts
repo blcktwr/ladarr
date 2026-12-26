@@ -187,4 +187,67 @@ describe('indexers that the user adds', () => {
     expect(app.db.data.indexers[id]).toBeUndefined();
     expect((await app.del(`/indexers/${id}`)).status).toBe(404);
   });
+
+  const listed = async (id: number) => (await app.get('/indexers')).body.indexers.find((item: { id: number }) => item.id === id);
+  const BAD_RSS_MINUTES = [0, 1441, 1.5, '15', null];
+  const badRss = { error: 'invalid_setting', field: 'rssMinutes' };
+
+  it('reads the RSS feed every 15 minutes unless the indexer says another value', async () => {
+    const address = { baseUrl: 'http://127.0.0.1:9/4/' };
+    const added = await app.post('/indexers', body(address));
+    expect(added.body.indexer.rssMinutes).toBe(15);
+    const id = added.body.indexer.id;
+
+    // An old record has no value.
+    delete app.db.data.indexers[id]!.rssMinutes;
+    expect((await listed(id)).rssMinutes).toBe(15);
+    expect((await app.fetchJson('PUT', `/indexers/${id}`, body(address))).body.indexer.rssMinutes).toBe(15);
+  });
+
+  it('keeps the RSS interval of an indexer, from 1 to 1440 minutes', async () => {
+    const address = { baseUrl: 'http://127.0.0.1:9/5/' };
+    for (const rssMinutes of BAD_RSS_MINUTES) {
+      const refused = await app.post('/indexers', body({ ...address, rssMinutes }));
+      expect(refused.status).toBe(400);
+      expect(refused.body).toEqual(badRss);
+    }
+    const added = await app.post('/indexers', body({ ...address, rssMinutes: 1 }));
+    expect(added.status).toBe(201);
+    expect(added.body.indexer.rssMinutes).toBe(1);
+    const id = added.body.indexer.id;
+    const put = (extra: Record<string, unknown> = {}) => app.fetchJson('PUT', `/indexers/${id}`, body({ ...address, ...extra }));
+
+    expect((await put({ rssMinutes: 1440 })).body.indexer.rssMinutes).toBe(1440);
+    expect((await put()).body.indexer.rssMinutes).toBe(1440);
+
+    const patched = await app.patch(`/indexers/${id}`, { rssMinutes: 30 });
+    expect(patched.status).toBe(200);
+    expect(patched.body.indexer).toMatchObject({ rssMinutes: 30, delaySeconds: added.body.indexer.delaySeconds });
+    expect((await app.patch(`/indexers/${id}`, { delaySeconds: 2 })).body.indexer.rssMinutes).toBe(30);
+
+    for (const rssMinutes of BAD_RSS_MINUTES) {
+      for (const refused of [await put({ rssMinutes }), await app.patch(`/indexers/${id}`, { rssMinutes })]) {
+        expect(refused.status).toBe(400);
+        expect(refused.body).toEqual(badRss);
+      }
+    }
+    expect((await listed(id)).rssMinutes).toBe(30);
+  });
+
+  it('keeps the RSS interval when the indexer manager pushes the indexer again', async () => {
+    const baseUrl = 'http://127.0.0.1:9/6/';
+    const id = (await app.post('/indexers', body({ baseUrl, rssMinutes: 45 }))).body.indexer.id;
+    const push = await fetch(`${app.base.replace(/\/api$/, '')}/sonarr/api/v3/indexer`, {
+      method: 'POST',
+      headers: { 'x-api-key': app.db.data.apiKey!, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Pushed', implementation: 'Torznab', fields: [{ name: 'baseUrl', value: baseUrl }, { name: 'apiKey', value: 'other' }, { name: 'categories', value: [5030] }] }),
+    });
+    expect(push.status).toBe(200);
+    expect(await listed(id)).toMatchObject({ manual: false, rssMinutes: 45 });
+
+    // The pushed indexer takes a PATCH with this setting only.
+    const patched = await app.patch(`/indexers/${id}`, { rssMinutes: 60 });
+    expect(patched.status).toBe(200);
+    expect(patched.body.indexer.rssMinutes).toBe(60);
+  });
 });

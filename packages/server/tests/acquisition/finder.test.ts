@@ -1,5 +1,7 @@
 import { move, branchOf } from '../helpers/test-queue.ts';
 import { stageOf, reasonOfEntry } from '../../src/library/downloads/queue.ts';
+import { createFinder } from '../../src/library/grab/finder.ts';
+import { queueRssHandler } from '../../src/jobs/queue-rss.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { episode, indexer, movie, release, title } from '../helpers/test-fixtures.ts';
 import { hashOf, MIB, startPipeline, until } from '../helpers/test-pipeline.ts';
@@ -133,6 +135,60 @@ describe('RSS with similar titles', () => {
     await pipe.finder.rss(AbortSignal.timeout(5_000));
     await until(() => stageOf(pipe!.queue.get('tv:1:1x1')) === 'downloading');
     expect(pipe.queue.get('tv:20:1x1')).toBeUndefined();
+  });
+});
+
+describe('RSS interval', () => {
+  const MINUTE = 60_000;
+
+  async function start() {
+    pipe = await startPipeline();
+    pipe.db.data.titles[film().key] = film();
+    const clock = { now: Date.now() };
+    // A new finder for each sync, as after a restart, so the time of the last read can come from the record only.
+    const sync = () => createFinder({ queue: pipe!.queue, indexers: pipe!.indexers, enqueue: pipe!.worker.enqueue, now: () => clock.now }).rss(AbortSignal.timeout(5_000));
+    // One read of a feed makes one request for each app of the indexer.
+    const requests = (path: string) => pipe!.tracker.state.searches.filter((u) => u.pathname === path).length;
+    return { clock, sync, requests };
+  }
+
+  it('reads the feed of an indexer again only after its 15 default minutes', async () => {
+    const { clock, sync, requests } = await start();
+    const first = clock.now;
+    await sync();
+    expect(requests('/1/api')).toBe(2);
+    expect(pipe!.db.data.indexers[1]!.rssAt).toBe(first);
+
+    clock.now = first + 15 * MINUTE - 1;
+    await sync();
+    expect(requests('/1/api')).toBe(2);
+    expect(pipe!.db.data.indexers[1]!.rssAt).toBe(first);
+
+    clock.now = first + 15 * MINUTE;
+    await sync();
+    expect(requests('/1/api')).toBe(4);
+    expect(pipe!.db.data.indexers[1]!.rssAt).toBe(clock.now);
+  });
+
+  it('gives each indexer its own interval', async () => {
+    const { clock, sync, requests } = await start();
+    const first = clock.now;
+    pipe!.db.data.indexers[1]!.rssMinutes = 1;
+    pipe!.db.data.indexers[2] = indexer({ id: 2, baseUrl: `http://127.0.0.1:${pipe!.tracker.port}/2/`, rssMinutes: 30 });
+    const both = () => [requests('/1/api'), requests('/2/api')];
+
+    await sync();
+    expect(both()).toEqual([2, 2]);
+    clock.now = first + MINUTE;
+    await sync();
+    expect(both()).toEqual([4, 2]);
+    clock.now = first + 30 * MINUTE;
+    await sync();
+    expect(both()).toEqual([6, 4]);
+  });
+
+  it('runs the RSS job every minute', () => {
+    expect(queueRssHandler({} as never).every).toBe(MINUTE);
   });
 });
 

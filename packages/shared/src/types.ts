@@ -903,6 +903,7 @@ export type IndexerRow = {
   priority: number;
   delaySeconds: number;
   releaseDayMinutes: number;
+  rssMinutes: number;
   nextRequestAt: number;
   // The languages of the names that the indexer should receive. No languages means every language.
   preferredLanguages: string[];

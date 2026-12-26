@@ -12,6 +12,7 @@ export function indexersCreate({ onChange = () => {} }: { onChange?: () => void 
     savePush('radarr', result.parsed.radarr);
     indexer.manual = true;
     indexer.releaseDayMinutes = result.releaseDayMinutes;
+    indexer.rssMinutes = result.rssMinutes;
     indexer.preferredLanguages = result.preferredLanguages;
     indexer.rejectZeroSeeders = result.rejectZeroSeeders;
     setDelay(indexer, result.delaySeconds);

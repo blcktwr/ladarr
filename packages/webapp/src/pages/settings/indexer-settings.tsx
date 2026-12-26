@@ -1,5 +1,5 @@
 import type { IndexerRow, IndexerTestResult } from '@ladarr/shared/types';
-import { DEFAULT_RELEASE_DAY_MINUTES, validReleaseDayMinutes } from '@ladarr/shared/indexers';
+import { DEFAULT_RELEASE_DAY_MINUTES, DEFAULT_RSS_MINUTES, validReleaseDayMinutes, validRssMinutes } from '@ladarr/shared/indexers';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type FormEvent, type ReactElement } from 'react';
@@ -49,13 +49,13 @@ const CATEGORY_OPTIONS = [
   { value: '5110', label: '5110 TV/x265' },
 ];
 
-type Draft = { name: string; type: 'torznab'; baseUrl: string; apiKey: string; delay: string; releaseDayMinutes: string; languages: string[]; categories: string[]; enableRss: boolean; enableAutomaticSearch: boolean; enableInteractiveSearch: boolean; rejectZeroSeeders: boolean };
+type Draft = { name: string; type: 'torznab'; baseUrl: string; apiKey: string; delay: string; releaseDayMinutes: string; rssMinutes: string; languages: string[]; categories: string[]; enableRss: boolean; enableAutomaticSearch: boolean; enableInteractiveSearch: boolean; rejectZeroSeeders: boolean };
 
-const empty: Draft = { name: '', type: 'torznab', baseUrl: '', apiKey: '', delay: '6', releaseDayMinutes: String(DEFAULT_RELEASE_DAY_MINUTES), languages: [], categories: [], enableRss: true, enableAutomaticSearch: true, enableInteractiveSearch: true, rejectZeroSeeders: false };
+const empty: Draft = { name: '', type: 'torznab', baseUrl: '', apiKey: '', delay: '6', releaseDayMinutes: String(DEFAULT_RELEASE_DAY_MINUTES), rssMinutes: String(DEFAULT_RSS_MINUTES), languages: [], categories: [], enableRss: true, enableAutomaticSearch: true, enableInteractiveSearch: true, rejectZeroSeeders: false };
 
 const draftOf = (indexer?: IndexerRow): Draft =>
   indexer
-    ? { ...empty, name: indexer.name, baseUrl: indexer.baseUrl, delay: String(indexer.delaySeconds), releaseDayMinutes: String(indexer.releaseDayMinutes), languages: indexer.preferredLanguages, categories: indexer.categories.map(String), enableRss: indexer.enableRss, enableAutomaticSearch: indexer.enableAutomaticSearch, enableInteractiveSearch: indexer.enableInteractiveSearch, rejectZeroSeeders: indexer.rejectZeroSeeders }
+    ? { ...empty, name: indexer.name, baseUrl: indexer.baseUrl, delay: String(indexer.delaySeconds), releaseDayMinutes: String(indexer.releaseDayMinutes), rssMinutes: String(indexer.rssMinutes), languages: indexer.preferredLanguages, categories: indexer.categories.map(String), enableRss: indexer.enableRss, enableAutomaticSearch: indexer.enableAutomaticSearch, enableInteractiveSearch: indexer.enableInteractiveSearch, rejectZeroSeeders: indexer.rejectZeroSeeders }
     : empty;
 
 const delayOf = (value: string) => (value.trim() === '' ? NaN : Number(value));
@@ -106,6 +106,7 @@ function IndexerForm({ indexer, onDone, open, onOpenChange, trigger }: { indexer
     apiKey: t('Enter the API key.'),
     delaySeconds: t('Enter a number from 0 to 3600.'),
     releaseDayMinutes: t('Enter a whole number from 1 to 1440.'),
+    rssMinutes: t('Enter a whole number from 1 to 1440.'),
     preferredLanguages: t('Enter lowercase language codes, such as en or ja.'),
     categories: t('Enter categories as numbers.'),
   };
@@ -117,12 +118,14 @@ function IndexerForm({ indexer, onDone, open, onOpenChange, trigger }: { indexer
     const minutes = Number(draft.releaseDayMinutes);
     if (action === 'save' && !delayValid(seconds)) return setErrors({ delaySeconds: messages.delaySeconds! });
     if (action === 'save' && !validReleaseDayMinutes(minutes)) return setErrors({ releaseDayMinutes: messages.releaseDayMinutes! });
+    const rssMinutes = Number(draft.rssMinutes);
+    if (action === 'save' && !validRssMinutes(rssMinutes)) return setErrors({ rssMinutes: messages.rssMinutes! });
     setPending(action);
     setFailed(false);
     setResult(null);
     // The server keeps the key of an indexer that exists. A key that the person leaves empty is not in the body, so it stays as it is.
     const connection = { name: draft.name, type: draft.type, baseUrl: draft.baseUrl, ...(editing && !draft.apiKey ? {} : { apiKey: draft.apiKey }) };
-    const parameters = { delaySeconds: seconds, releaseDayMinutes: minutes, preferredLanguages: draft.languages, rejectZeroSeeders: draft.rejectZeroSeeders };
+    const parameters = { delaySeconds: seconds, releaseDayMinutes: minutes, rssMinutes, preferredLanguages: draft.languages, rejectZeroSeeders: draft.rejectZeroSeeders };
     try {
       if (action === 'test') {
         const test = await api<IndexerTestResult>(indexer ? `/indexers/${indexer.id}/test` : '/indexers/test', { method: 'POST', body: connection });
@@ -207,6 +210,9 @@ function IndexerForm({ indexer, onDone, open, onOpenChange, trigger }: { indexer
             error={errors.releaseDayMinutes}
           />
         </div>
+        <div className="w-52 max-w-full">
+          <Field width="full" label={t('RSS interval')} suffix="min" aria-required="true" inputMode="numeric" value={draft.rssMinutes} onValueChange={(rssMinutes) => set({ rssMinutes })} error={errors.rssMinutes} />
+        </div>
       </div>
       <TagInput
         label={t('Preferred languages')}
@@ -240,7 +246,7 @@ function IndexerForm({ indexer, onDone, open, onOpenChange, trigger }: { indexer
   );
   const failure = failed && <Alert tone="danger">{t('The request did not complete. Try again.')}</Alert>;
   const connectionError = errors.name ?? errors.baseUrl ?? errors.apiKey;
-  const parameterError = errors.releaseDayMinutes ?? errors.delaySeconds ?? errors.categories ?? errors.preferredLanguages;
+  const parameterError = errors.releaseDayMinutes ?? errors.rssMinutes ?? errors.delaySeconds ?? errors.categories ?? errors.preferredLanguages;
 
   return (
     <Modal

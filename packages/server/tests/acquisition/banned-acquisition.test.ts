@@ -118,6 +118,8 @@ describe('the feed and the sweep', () => {
     await quiet();
     expectNothingNew();
     await rig.ban([]);
+    // The RSS interval of the indexer passed.
+    for (const indexer of Object.values(rig.db.data.indexers)) delete indexer.rssAt;
     await rig.run('queue.rss');
     await until(() => downloading(...BANNED_KEYS));
   });

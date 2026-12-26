@@ -138,6 +138,8 @@ export const jobsIdle = async (library: Pick<Library, 'pipe'>) => {
 // One RSS sync with these releases in the feed, and the work that it starts.
 export async function sync(library: Library, ...items: FakeItem[]) {
   library.pipe.tracker.state.items = items;
+  // The RSS interval of each indexer passed since the sync before.
+  for (const indexer of Object.values(library.pipe.db.data.indexers)) delete indexer.rssAt;
   await library.pipe.finder.rss(AbortSignal.timeout(5_000));
   await jobsIdle(library);
 }

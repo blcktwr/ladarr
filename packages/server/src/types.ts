@@ -793,6 +793,9 @@ export type Indexer = {
   // The least time, in seconds, between two requests that start.
   delaySeconds: number;
   releaseDayMinutes?: number;
+  rssMinutes?: number;
+  // When the RSS sync last read the feed.
+  rssAt?: number;
   // The languages of the names that the indexer should receive. No languages means every language.
   preferredLanguages?: string[];
   // Reject a release that the indexer reports with no seeders, so the target does not wait on a torrent that cannot download.

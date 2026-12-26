@@ -1,6 +1,7 @@
 import type { Finder, Handler } from '../types.ts';
 
-const RSS_EVERY_MS = 15 * 60_000;
+// The sync runs each minute. Each indexer has its own interval.
+const RSS_EVERY_MS = 60_000;
 
 export function queueRssHandler(finder: Finder): Handler {
   return {
