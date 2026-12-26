@@ -1,4 +1,4 @@
-import type { BackupsResponse, CacheKind, CacheSizes, SettingsResponse, UpdateCheck, VersionInfo } from '@ladarr/shared/types';
+import type { BackupsResponse, CacheKind, SettingsResponse, UpdateCheck, VersionInfo } from '@ladarr/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -166,14 +166,12 @@ export function SystemVersion({ children }: { children: ReactNode }) {
   );
 }
 
-// An empty size is a size that still loads. A cache with no known setting waits for the settings.
-function CacheRow({ kind, label, enabled, size, reloadSettings, reloadSizes }: {
+// A cache with no known setting waits for the settings.
+function CacheRow({ kind, label, enabled, reloadSettings }: {
   kind: CacheKind;
   label: string;
   enabled?: boolean;
-  size: string;
   reloadSettings: () => Promise<unknown>;
-  reloadSizes: () => Promise<unknown>;
 }) {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -196,21 +194,13 @@ function CacheRow({ kind, label, enabled, size, reloadSettings, reloadSizes }: {
 
   async function clear() {
     setPending(true);
-    await run(async () => {
-      await api(`/cache/${kind}`, { method: 'DELETE' });
-      await reloadSizes();
-    });
+    await run(() => api(`/cache/${kind}`, { method: 'DELETE' }));
     setPending(false);
   }
 
   return (
     <Row
-      actions={
-        <>
-          {size && <Text variant="small">{size}</Text>}
-          <Button pending={pending} onClick={() => void clear()}>{t('Clear')}</Button>
-        </>
-      }
+      actions={<Button pending={pending} onClick={() => void clear()}>{t('Clear')}</Button>}
     >
       <Checkbox label={label} checked={enabled ?? false} disabled={enabled === undefined} onCheckedChange={(on) => void toggle(on)} />
       {failed && <Alert tone="danger">{t('The request did not complete.')}</Alert>}
@@ -221,7 +211,6 @@ function CacheRow({ kind, label, enabled, size, reloadSettings, reloadSizes }: {
 export function CacheSettings() {
   // Not WithSettings: it makes the rows again after a save, and the checkbox loses the focus.
   const { data: saved, refetch: reloadSettings } = useQuery<SettingsResponse>({ queryKey: ['/settings'] });
-  const { data: sizes, error, isPending, refetch: reloadSizes } = useQuery<CacheSizes>({ queryKey: ['/cache'] });
   const rows = [{ kind: 'images', label: t('Images') }, { kind: 'data', label: t('Movies / TVs') }] as const;
 
   return (
@@ -233,9 +222,7 @@ export function CacheSettings() {
             kind={kind}
             label={label}
             enabled={saved?.settings.cache[kind]}
-            size={isPending ? '' : formatBytes(error ? null : (sizes?.[kind] ?? null))}
             reloadSettings={reloadSettings}
-            reloadSizes={reloadSizes}
           />
         ))}
       </List>

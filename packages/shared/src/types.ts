@@ -366,8 +366,6 @@ export type QualityRow = { id: string; label: string; source: string; resolution
 export type ProfileData = QualityProfile;
 
 export type CacheKind = 'images' | 'data';
-// The bytes that each cache takes on disk.
-export type CacheSizes = Record<CacheKind, number>;
 
 // The gains for which the RSS sync replaces a file of the library. `pack`: a season pack replaces single episodes.
 export type AutoUpgrade = Record<'quality' | 'audio' | 'repack' | 'hdr' | 'channels' | 'pack', boolean>;

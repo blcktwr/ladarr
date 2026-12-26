@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import cacache from 'cacache';
@@ -152,6 +152,12 @@ describe('tmdb data cache', () => {
   });
 });
 
+describe('tmdb client', () => {
+  it('has no method that gives the size of the caches', () => {
+    expect(client(fake())).not.toHaveProperty('sizes');
+  });
+});
+
 describe('tmdb image cache', () => {
   it('downloads an image on the first call only', async () => {
     const { cacheDir, send, tmdb } = cached();
@@ -242,41 +248,6 @@ describe('a cache that is off', () => {
     await expect(one.details('movie', 603)).rejects.toMatchObject({ code: 'unavailable' });
     on = true;
     expect((await one.details('movie', 603)).title).toBe('The Matrix');
-  });
-});
-
-describe('cache sizes', () => {
-  // The bytes of the blocks of the files, as du counts them. du also adds the blocks of the folders. Some file systems
-  // give blocks to a folder, so a size can be in the range from the files to the files with the folders.
-  function onDisk(folder: string) {
-    const blocks = (path: string) => lstatSync(path).blocks * 512;
-    let files = 0;
-    let folders = blocks(folder);
-    for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
-      const bytes = blocks(join(entry.parentPath, entry.name));
-      if (entry.isDirectory()) folders += bytes;
-      else files += bytes;
-    }
-    return { least: files, most: files + folders };
-  }
-
-  it('gives 0 for a folder that does not exist', async () => {
-    expect(await client(fake(), { cacheDir: join(tempCacheDir(), 'none') }).sizes()).toEqual({ images: 0, data: 0 });
-  });
-
-  it('gives the bytes that the files of each cache take on disk', async () => {
-    const { cacheDir, tmdb } = cached();
-    const one = tmdb();
-    // A different number of entries gives each cache a different size.
-    await one.image('w92', 'poster.jpg');
-    for (const id of [1, 2, 3]) await one.cast('movie', id);
-    const sizes = await one.sizes();
-    for (const kind of ['images', 'data'] as const) {
-      const { least, most } = onDisk(join(cacheDir, kind));
-      expect(least).toBeGreaterThan(0);
-      expect(sizes[kind], kind).toBeGreaterThanOrEqual(least);
-      expect(sizes[kind], kind).toBeLessThanOrEqual(most);
-    }
   });
 });
 
@@ -414,6 +385,8 @@ describe('cache route', () => {
   ])('clears the %s cache only', async (kind, left, again) => {
     expect(await app.del(`/cache/${kind}`)).toEqual({ status: 200, body: { ok: true } });
     expect(await count()).toEqual(left);
+    // No file stays on disk, also no file that the index does not list.
+    expect(existsSync(join(folder.cacheDir, kind))).toBe(false);
     // Only the cache that is empty now needs a request.
     await fill();
     expect(folder.send.mock.calls.map(([url]) => String(url).split('?')[0])).toEqual([again]);
@@ -430,16 +403,8 @@ describe('cache route', () => {
     expect(await count()).toEqual({ images: 1, data: 1 });
   });
 
-  it('gives the size of each cache', async () => {
-    const sizes = await folder.tmdb().sizes();
-    expect(await app.get('/cache')).toEqual({ status: 200, body: sizes });
-    expect(Math.min(sizes.images, sizes.data)).toBeGreaterThan(0);
-    await app.del('/cache/images');
-    expect((await app.get('/cache')).body).toEqual({ images: 0, data: sizes.data });
-  });
-
-  it('requires a session for the sizes', async () => {
-    expect((await fetch(`${app.base}/cache`)).status).toBe(401);
+  it('has no route that gives the size of the caches', async () => {
+    expect(await app.get('/cache')).toEqual({ status: 404, body: { error: 'not_found' } });
   });
 });
 
@@ -450,7 +415,6 @@ describe('cache routes without a TMDB client', () => {
       const unavailable = { status: 503, body: { error: 'metadata_unavailable' } };
       expect(await app.get('/images/w92/poster.jpg')).toEqual(unavailable);
       expect(await app.del('/cache/images')).toEqual(unavailable);
-      expect(await app.get('/cache')).toEqual(unavailable);
     } finally {
       app.close();
     }

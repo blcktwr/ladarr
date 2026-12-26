@@ -1,4 +1,4 @@
-import { readdir, rm, stat } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MediaType } from '@ladarr/shared/enums';
 import type { CacheKind, CastMember, Country, DiscoveryPerson, LanguageName, PersonCredits, SearchResult, WatchProvider } from '@ladarr/shared/types';
@@ -207,17 +207,6 @@ export function createTmdb({
     }
   }
 
-  // The bytes that the files of a cache take on disk, as du counts them. A folder that does not exist holds nothing.
-  async function size(kind: CacheKind) {
-    const entries = await readdir(join(cacheDir, kind), { recursive: true, withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-      return [];
-    });
-    // A clear or a sweep can remove a file after the list, so that file holds nothing.
-    const files = entries.filter((entry) => entry.isFile()).map((entry) => stat(join(entry.parentPath, entry.name)).then(({ blocks }) => blocks * 512, () => 0));
-    return (await Promise.all(files)).reduce((total, bytes) => total + bytes, 0);
-  }
-
   // Equal requests that run at the same time share one call. An old answer stands in while TMDB is down.
   async function get(path: string, params: Record<string, string> = {}, ttl = ttlMs): Promise<unknown> {
     const key = `${path}?${new URLSearchParams(Object.entries(params).sort())}`;
@@ -293,8 +282,6 @@ export function createTmdb({
   return {
     status,
     image,
-    sizes: async () => ({ images: await size('images'), data: await size('data') }),
-
     // The folder goes as a whole. cacache.rm.all reads the path as a pattern, so it can miss a folder with brackets.
     clear: (kind: CacheKind) => rm(join(cacheDir, kind), { recursive: true, force: true, maxRetries: 3 }),
 

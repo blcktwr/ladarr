@@ -14,7 +14,6 @@ import { alertsGet } from './routes/alerts/get.ts';
 import { eventsGet } from './routes/events/get.ts';
 import { imageGet } from './routes/images/[size]/[file]/get.ts';
 import { cacheDelete } from './routes/cache/[kind]/delete.ts';
-import { cacheGet } from './routes/cache/get.ts';
 import { healthGet } from './routes/health/get.ts';
 import { systemLogs } from './routes/system/logs/get.ts';
 import { systemReset } from './routes/system/reset/post.ts';
@@ -204,7 +203,6 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
   api.use(requireAuth());
   api.get('/events', eventsGet(events));
   api.get('/images/:size/:file', imageGet(tmdb));
-  api.get('/cache', cacheGet(tmdb));
   api.delete('/cache/:kind', cacheDelete(tmdb));
   const searchTargetHandler = searchTarget(tmdb);
   const openTargetHandler = openTarget(tmdb);

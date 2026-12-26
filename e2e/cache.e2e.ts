@@ -139,32 +139,16 @@ test('shows an alert when the save of a checkbox does not complete', async ({ pa
   await expect(failure(page)).toBeVisible();
 });
 
-test('shows the size of each cache, and updates it after a clear', async ({ page }) => {
-  // A size as the page writes it. It does not match the end of a larger number.
-  const shows = (size: string) => new RegExp(`(?<![\\d.])${size.replace('.', '\\.')}`);
-  // The test caches are small, so each size is in KiB.
-  const kib = (bytes: number) => {
-    expect(bytes).toBeGreaterThanOrEqual(1024);
-    expect(bytes).toBeLessThan(1024 * 1024);
-    return shows(`${(bytes / 1024).toFixed(1)} KiB`);
-  };
-  // The caches hold one read only.
-  for (const kind of ['images', 'data']) expect((await stack.call('DELETE', `/cache/${kind}`)).status).toBe(200);
+test('the Cache section shows no size, and the page does not ask for one', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/cache') asked.push(request.method());
+  });
+  // Both caches hold an answer, so each one has a size.
   await read();
   await page.goto(`${URL_BASE}/settings`);
-  const { body: sizes } = await stack.call('GET', '/cache');
-  await expect(cacheRow(page, 'Images')).toContainText(kib(sizes.images));
-  await expect(cacheRow(page, 'Movies / TVs')).toContainText(kib(sizes.data));
-
-  await clearButton(page, 'Images').click();
-  await expect(cacheRow(page, 'Images')).toContainText(shows('0 B'));
-  await expect(cacheRow(page, 'Movies / TVs')).toContainText(kib(sizes.data));
-  await clearButton(page, 'Movies / TVs').click();
-  await expect(cacheRow(page, 'Movies / TVs')).toContainText(shows('0 B'));
-});
-
-test('shows an unknown size when the size request does not complete', async ({ page }) => {
-  await page.route('**/api/cache', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
-  await page.goto(`${URL_BASE}/settings`);
-  for (const name of ['Images', 'Movies / TVs']) await expect(cacheRow(page, name)).toContainText('unknown');
+  // The saved settings are here, so the page sent its requests.
+  await expect(cacheSection(page).getByRole('checkbox', { name: 'Images', exact: true })).toBeChecked();
+  await expect(cacheSection(page).getByRole('listitem')).toHaveText([/^Images\s*Clear$/, /^Movies \/ TVs\s*Clear$/]);
+  expect(asked).toEqual([]);
 });
