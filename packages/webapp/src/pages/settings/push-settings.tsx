@@ -1,7 +1,7 @@
 import type { WebhookEventType } from '@ladarr/shared/enums';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { Checkbox, Section } from 'nebula';
+import { Button, Checkbox, List, Modal, Row, Section, Text } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { LoadFailed } from '../../components/load-failed.tsx';
 import { t } from '../../i18n/index.ts';
@@ -33,6 +33,20 @@ const keyOf = (subscription: PushSubscription) =>
     .replaceAll('/', '_')
     .replace(/=+$/, '');
 
+// What the user does to let the browser receive notices. Some browsers block them until a setting changes.
+function steps() {
+  const enableStep = t('Select "Enable".');
+  const allow = t('When the browser asks for permission, select "Allow".');
+  if ('brave' in navigator) {
+    return [t('Type brave://settings/privacy in the address bar.'), t('Turn on "Use Google services for push messaging".'), t('Restart Brave.'), t('Open this window again.'), enableStep, allow];
+  }
+  const agent = navigator.userAgent;
+  if (/Safari\//.test(agent) && !/Chrome\/|iPhone|iPad|iPod/.test(agent)) {
+    return [t('Select Safari > Settings > Websites > Notifications.'), t('Make sure that "Allow websites to ask for permission to send notifications" is selected.'), enableStep, allow];
+  }
+  return [enableStep, allow];
+}
+
 // The types of notice that this browser receives. The browser has a subscription while one or more are on.
 export function PushSettings() {
   const { data, error, refetch: reload } = useQuery<{ publicKey: string }>({ queryKey: ['/push'] });
@@ -40,6 +54,8 @@ export function PushSettings() {
   const [blocked, setBlocked] = useState(() => supported() && Notification.permission === 'denied');
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
+  // The types that wait while the user reads the steps.
+  const [asking, setAsking] = useState<WebhookEventType[]>();
   const publicKey = data?.publicKey;
 
   // A restore or a reset changes the data of the server. A subscription with its key goes to it again, and one with an
@@ -69,9 +85,13 @@ export function PushSettings() {
     if (subscription) await save(subscription, next);
     else {
       const permission = await subscribe(publicKey, next);
-      if (permission !== 'granted') return setBlocked(permission === 'denied');
+      if (permission !== 'granted') {
+        setBlocked(permission === 'denied');
+        return setFailed(true);
+      }
     }
     setEvents(next);
+    setAsking(undefined);
   }
 
   async function change(next: WebhookEventType[]) {
@@ -86,14 +106,22 @@ export function PushSettings() {
     }
   }
 
+  // The first type subscribes the browser, so the user reads the steps before that.
+  const select = (next: WebhookEventType[]) => (next.length && !events.length ? setAsking(next) : void change(next));
+
+  function close() {
+    setAsking(undefined);
+    setFailed(false);
+  }
+
   const disabled = !publicKey || !supported() || blocked || pending;
 
   return (
     <Section
       title={t('Send notification when...')}
-      action={<Checkbox aria-label={t('Notify this browser')} checked={TYPES.every((type) => events.includes(type))} disabled={disabled} onCheckedChange={(on) => void change(on ? TYPES : [])} />}
+      action={<Checkbox aria-label={t('Notify this browser')} checked={TYPES.every((type) => events.includes(type))} disabled={disabled} onCheckedChange={(on) => select(on ? TYPES : [])} />}
     >
-      {failed && <Alert tone="danger">{t('The request did not complete. Try again.')}</Alert>}
+      {failed && !asking && <Alert tone="danger">{t('The request did not complete. Try again.')}</Alert>}
       {error && !data ? (
         <LoadFailed onRetry={reload} />
       ) : (
@@ -104,10 +132,39 @@ export function PushSettings() {
             description={t(DESCRIPTIONS[type])}
             checked={events.includes(type)}
             disabled={disabled}
-            onCheckedChange={(on) => void change(TYPES.filter((item) => (item === type ? on : events.includes(item))))}
+            onCheckedChange={(on) => select(TYPES.filter((item) => (item === type ? on : events.includes(item))))}
           />
         ))
       )}
+      <Modal
+        open={!!asking}
+        onOpenChange={(open) => !open && close()}
+        title={t('Before you enable notifications')}
+        startActions={
+          failed && (
+            <div role="alert">
+              <Text>{t('The request did not complete. Try again.')}</Text>
+            </div>
+          )
+        }
+        actions={
+          <>
+            <Button variant="ghost" onClick={close}>
+              {t('Cancel')}
+            </Button>
+            {/* The button still takes a click while the modal closes, when asking is gone. */}
+            <Button pending={pending} onClick={() => asking && void change(asking)}>
+              {t('Enable')}
+            </Button>
+          </>
+        }
+      >
+        <List>
+          {steps().map((step, index) => (
+            <Row key={step}>{`${index + 1}. ${step}`}</Row>
+          ))}
+        </List>
+      </Modal>
     </Section>
   );
 }
