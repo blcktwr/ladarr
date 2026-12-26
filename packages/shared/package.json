@@ -10,6 +10,7 @@
     "./indexers": "./src/indexers.ts",
     "./numbering": "./src/numbering.ts",
     "./queue": "./src/queue.ts",
+    "./subtitles": "./src/subtitles.ts",
     "./types": "./src/types.ts"
   }
 }

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { open } from '../../src/core/db.ts';
@@ -11,7 +11,7 @@ import type { ffprobeRaw } from '../../src/library/probe.ts';
 import { scanTitle } from '../../src/library/scan.ts';
 import { startTestApp } from '../helpers/test-app.ts';
 import { episode, title } from '../helpers/test-fixtures.ts';
-import type { Db } from '../../src/types.ts';
+import type { Db, MediaFile } from '../../src/types.ts';
 
 let dir: string;
 let root: string;
@@ -202,6 +202,116 @@ describe('file details', () => {
       expect((await next).status).toBe(200);
     } finally {
       server.close();
+    }
+  });
+});
+
+describe('the subtitles in the details of a file', () => {
+  const STEM = 'Show.S03E01.1080p';
+  const VIDEO = `${STEM}.mkv`;
+  const TRACKS = [{ codec: 'subrip', language: 'eng' }, { codec: 'hdmv_pgs_subtitle', language: 'und' }];
+  const external = (suffix: string, codec: string, language: string) => ({ codec, language, file: `${STEM}.${suffix}` });
+
+  // Puts one video and the named files in their own folder of the root, and answers with the subtitles of the details.
+  async function subtitlesOf(names: string[], record: Partial<MediaFile> = {}) {
+    const folder = join(root, 'Subbed');
+    for (const name of [VIDEO, ...names]) {
+      mkdirSync(dirname(join(folder, name)), { recursive: true });
+      writeFileSync(join(folder, name), 'x');
+    }
+    db.data.files.subbed = { id: 'subbed', titleKey: 'tv:1', path: `Subbed/${VIDEO}`, sizeBytes: 1, mtimeMs: 1, episodes: [], missing: false, addedAt: 0, ...record };
+    const server = await serve(async () => ({
+      data: { streams: [{ codec_type: 'video', codec_name: 'h264' }, { codec_type: 'subtitle', codec_name: 'subrip', tags: { language: 'eng' } }, { codec_type: 'subtitle', codec_name: 'hdmv_pgs_subtitle' }] },
+    }));
+    try {
+      return (await server.get('/tv:1/files/subbed')).body.details.subtitles;
+    } finally {
+      server.close();
+      delete db.data.files.subbed;
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }
+
+  it('lists the embedded tracks first, then the subtitle files next to the video sorted by name', async () => {
+    expect(await subtitlesOf([`${STEM}.es.srt`, `${STEM}.de.srt`])).toEqual([...TRACKS, external('de.srt', 'srt', 'de'), external('es.srt', 'srt', 'es')]);
+  });
+
+  it('takes every subtitle extension in any letter case, and gives it in lower case as the codec', async () => {
+    const suffixes = ['ar.SRT', 'bg.Ass', 'cs.ssa', 'da.idx', 'da.sub', 'de.SUP', 'el.vtt', 'en.smi'];
+
+    expect(await subtitlesOf(suffixes.map((suffix) => `${STEM}.${suffix}`))).toEqual([
+      ...TRACKS,
+      external('ar.SRT', 'srt', 'ar'),
+      external('bg.Ass', 'ass', 'bg'),
+      external('cs.ssa', 'ssa', 'cs'),
+      external('da.idx', 'idx', 'da'),
+      external('da.sub', 'sub', 'da'),
+      external('de.SUP', 'sup', 'de'),
+      external('el.vtt', 'vtt', 'el'),
+      external('en.smi', 'smi', 'en'),
+    ]);
+  });
+
+  it('reads the language from the first name part after the video stem, and includes the forced files', async () => {
+    const suffixes = ['ass', 'eng.forced.srt', 'es.forced.ass', 'forced.srt', 'fre.sdh.srt', 'pt-BR.srt', 'signs.es.srt', 'smi', 'srt'];
+
+    expect(await subtitlesOf(suffixes.map((suffix) => `${STEM}.${suffix}`))).toEqual([
+      ...TRACKS,
+      external('ass', 'ass', 'und'),
+      external('eng.forced.srt', 'srt', 'en'),
+      external('es.forced.ass', 'ass', 'es'),
+      external('forced.srt', 'srt', 'und'),
+      external('fre.sdh.srt', 'srt', 'fr'),
+      external('pt-BR.srt', 'srt', 'pt'),
+      external('signs.es.srt', 'srt', 'und'),
+      external('smi', 'smi', 'und'),
+      external('srt', 'srt', 'und'),
+    ]);
+  });
+
+  it('leaves out other files, the files of other videos, and the files in other folders', async () => {
+    const others = [
+      `${STEM}.nfo`,
+      `${STEM}.en.srt.bak`,
+      `${STEM}-en.srt`,
+      `${STEM}2.en.srt`,
+      'Show.S03E02.1080p.en.srt',
+      'English.srt',
+      `Subs/${STEM}.en.srt`,
+      // A folder with the name of a subtitle file is not a subtitle file.
+      `${STEM}.fr.srt/readme.txt`,
+    ];
+
+    expect(await subtitlesOf([...others, `${STEM}.es.srt`])).toEqual([...TRACKS, external('es.srt', 'srt', 'es')]);
+  });
+
+  it('does not repeat a file that the record holds when the title has a language profile', async () => {
+    const names = ['en.ass', 'en.srt', 'es.forced.srt', 'es.srt'].map((suffix) => `${STEM}.${suffix}`);
+    const record: Partial<MediaFile> = {
+      subtitles: [
+        { language: 'es', source: 'opensubtitlescom', path: `Subbed/${STEM}.es.srt`, sync: 'match' },
+        { language: 'en', source: 'file', path: `Subbed/${STEM}.en.srt` },
+        { language: 'en', source: 'embedded' },
+      ],
+    };
+    const all = [...TRACKS, external('en.ass', 'ass', 'en'), external('en.srt', 'srt', 'en'), external('es.forced.srt', 'srt', 'es'), external('es.srt', 'srt', 'es')];
+    const notHeld = [...TRACKS, external('en.ass', 'ass', 'en'), external('es.forced.srt', 'srt', 'es')];
+    const show = db.data.titles['tv:1']!;
+    const defaults = db.data.settings.subtitles.defaultProfiles;
+    db.data.languageProfiles.demo = { id: 'demo', name: 'Demo', languages: ['es', 'en'] };
+    try {
+      expect(await subtitlesOf(names, record)).toEqual(all);
+      // The profile of the title.
+      show.languageProfile = 'demo';
+      expect(await subtitlesOf(names, record)).toEqual(notHeld);
+      // The default profile of the series.
+      delete show.languageProfile;
+      defaults.tv = 'demo';
+      expect(await subtitlesOf(names, record)).toEqual(notHeld);
+    } finally {
+      delete show.languageProfile;
+      defaults.tv = null;
+      delete db.data.languageProfiles.demo;
     }
   });
 });

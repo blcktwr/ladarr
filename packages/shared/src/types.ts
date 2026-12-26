@@ -256,7 +256,8 @@ export type FileDetails =
       bitrate: number | null;
       video: { codec: string; width: number | null; height: number | null; aspectRatio: string | null; frameRate: number | null; dolbyVision: boolean } | null;
       audio: { codec: string; channels: number | null; language: string }[];
-      subtitles: { codec: string; language: string }[];
+      // The tracks of the video, then the subtitle files next to it. `file` is the name of such a file.
+      subtitles: { codec: string; language: string; file?: string }[];
     }
   | { state: 'missing' | 'unreadable' | 'no_video' | 'root_unavailable' | 'ffprobe_missing' };
 

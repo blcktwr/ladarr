@@ -9,9 +9,7 @@ import { LoadFailed } from '../../components/load-failed.tsx';
 import { getLanguage, t } from '../../i18n/index.ts';
 import { api } from '../../lib/api.ts';
 import { describeError } from '../../lib/format.ts';
-
-// An emoji flag is the two letters of the country code as regional indicator symbols.
-const flagOf = (code: string) => String.fromCodePoint(...[...code].map((letter) => 127397 + letter.charCodeAt(0)));
+import { flagOf } from '../../lib/languages.ts';
 
 // The original languages whose movies and series do not show anywhere.
 export function BannedSettings() {

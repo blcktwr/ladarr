@@ -1,3 +1,4 @@
+import { SUBTITLE_FILE } from '@ladarr/shared/subtitles';
 import type { EpisodeRef, FileDetails, FileRow, PlanRequest } from '@ladarr/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -5,8 +6,9 @@ import { Badge, Button, Details as Fields, Divider, Dropdown, EmptyState, List, 
 import { Alert } from '../../components/alert.tsx';
 import { LoadFailed } from '../../components/index.ts';
 import { formatBytes, formatDuration } from '../../lib/format.ts';
+import { languageFlag } from '../../lib/languages.ts';
 import { t } from '../../i18n/index.ts';
-import { TorrentInfo } from '../activity/activity.tsx';
+import { TorrentInfo, useTorrent } from '../activity/activity.tsx';
 import { episodeLabel, PlanDialog } from './library-bulk.tsx';
 import { SubtitleTable } from './title-subtitles.tsx';
 
@@ -23,7 +25,7 @@ const fileName = (path: string) => path.split('/').at(-1) ?? path;
 
 type Field = { label: string; value: string };
 
-// The file as fields, in the groups of its data: the format, the video, the audio, and the subtitles.
+// The file as fields, in the groups of its data: the format, the video, and the audio.
 // ffprobe reads the file when this component shows, and not before.
 function FileInfo({ titleKey, fileId }: { titleKey: string; fileId: string }) {
   const { data, error, isFetching: loading, refetch: reload } = useQuery<{ file: FileRow; details: FileDetails }>({ queryKey: [`/library/${titleKey}/files/${fileId}`] });
@@ -56,12 +58,9 @@ function FileInfo({ titleKey, fileId }: { titleKey: string; fileId: string }) {
   const audio: Field[] = details.audio.length
     ? details.audio.map((track, index) => ({
         label: t('Audio {n}', { n: index + 1 }),
-        value: `${track.language} · ${track.codec}${track.channels ? ` · ${track.channels} ch` : ''}`,
+        value: `${[languageFlag(track.language), track.language].filter(Boolean).join(' ')} · ${track.codec}${track.channels ? ` · ${track.channels} ch` : ''}`,
       }))
     : [{ label: t('Audio'), value: t('None') }];
-  const subtitles: Field[] = details.subtitles.length
-    ? details.subtitles.map((track, index) => ({ label: t('Subtitles {n}', { n: index + 1 }), value: `${track.language} · ${track.codec}` }))
-    : [{ label: t('Subtitles'), value: t('None') }];
   return (
     <div className="grid gap-8 w-full">
       <Section title={t('General')}>
@@ -79,11 +78,47 @@ function FileInfo({ titleKey, fileId }: { titleKey: string; fileId: string }) {
       <Section title={t('Audio')}>
         <Fields items={audio} />
       </Section>
-      <Divider />
-      <Section title={t('Subtitles')}>
-        <Fields items={subtitles} />
-      </Section>
     </div>
+  );
+}
+
+// The two-letter code of the tag of a track, such as `en` for `eng`.
+function shortCode(tag: string) {
+  try {
+    return new Intl.Locale(tag).language;
+  } catch {
+    return tag;
+  }
+}
+
+// Each subtitle of the download: the rows of the language profile, the tracks of the video, the files next to it, and
+// the files of its torrent.
+function FileSubtitles({ titleKey, file }: { titleKey: string; file: FileRow }) {
+  const info = useQuery<{ file: FileRow; details: FileDetails }>({ queryKey: [`/library/${titleKey}/files/${file.id}`] });
+  const torrent = useTorrent(`/library/${titleKey}/files/${file.id}/torrent`, file.torrent !== null);
+  if ((info.isFetching && !info.data) || torrent.isLoading) return <Spinner label={t('Reading the file')} />;
+  if (!info.data) {
+    return info.error?.message === 'busy' ? (
+      <Alert tone="warning">{t('ffprobe reads other files now. Try again in a moment.')}</Alert>
+    ) : (
+      <LoadFailed onRetry={() => void info.refetch()} />
+    );
+  }
+  const profile = file.subtitles ?? [];
+  const inVideo = info.data.details.state === 'ok' ? info.data.details.subtitles : [];
+  const found = inVideo
+    .filter((item) => item.file !== undefined || !profile.some((row) => row.source === 'embedded' && row.language === shortCode(item.language)))
+    .map((item) => ({ language: item.language, source: item.file ?? 'embedded', sync: null }));
+  const folder = `${torrent.data?.name}/`;
+  const inTorrent = (torrent.data?.files ?? [])
+    .filter(({ path }) => SUBTITLE_FILE.test(path))
+    .map(({ path }) => ({ language: 'und', source: path.startsWith(folder) ? path.slice(folder.length) : path, sync: null }));
+  const rows = [...profile, ...found, ...inTorrent];
+  return (
+    <>
+      {torrent.error && <p role="alert">{t('The file list of the torrent is not available.')}</p>}
+      {rows.length > 0 ? <SubtitleTable rows={rows} series={false} /> : <EmptyState>{t('No subtitle was read for this file.')}</EmptyState>}
+    </>
   );
 }
 
@@ -149,7 +184,7 @@ export function FileInfoDialog({ titleKey, subject, fileIds, onClose }: { titleK
           content: current ? (
             <div className="grid gap-5">
               {picker}
-              {current.subtitles ? <SubtitleTable rows={current.subtitles} series={false} /> : <EmptyState>{t('No subtitle was read for this file.')}</EmptyState>}
+              <FileSubtitles key={current.id} titleKey={titleKey} file={current} />
             </div>
           ) : status,
         },

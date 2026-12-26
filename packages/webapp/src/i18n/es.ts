@@ -635,7 +635,6 @@ export const es: Record<string, string> = {
   'Manual mapping': 'Mapeo manual',
   'No': 'No',
   'Audio {n}': 'Audio {n}',
-  'Subtitles {n}': 'Subtítulos {n}',
 
   // Folders without a title
   'A title uses this folder already.': 'Un título ya usa esta carpeta.',

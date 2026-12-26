@@ -6,11 +6,23 @@ import { Badge, Button, Dropdown, Modal, Table, Text } from 'nebula';
 import { t } from '../../i18n/index.ts';
 import { api } from '../../lib/api.ts';
 import { describeError } from '../../lib/format.ts';
-import { languageName } from '../../lib/languages.ts';
+import { languageFlag, languageName } from '../../lib/languages.ts';
 
 const SYNC_LABELS: Record<TimingSync, string> = { match: 'Hash match', synced: 'Synced', none: 'Not synced' };
 
 const episodeOf = (season: number, number: number) => `S${String(season).padStart(2, '0')}E${String(number).padStart(2, '0')}`;
+
+// The tag of a track is as the video has it, so it can be `und`, or not a language.
+function nameOf(code: string) {
+  if (code === 'und') return '';
+  try {
+    return languageName(code);
+  } catch {
+    return code;
+  }
+}
+
+const flaggedName = (code: string) => [languageFlag(code), nameOf(code)].filter(Boolean).join(' ');
 
 // The episode is for a series. A file has one episode, so its table has no episode.
 export function SubtitleTable({ rows: unsorted, series }: { rows: (FileSubtitleRow & { season?: number | null; number?: number | null })[]; series: boolean }) {
@@ -21,7 +33,7 @@ export function SubtitleTable({ rows: unsorted, series }: { rows: (FileSubtitleR
     if (source === 'file') return t('File');
     return data?.kinds.find((kind) => kind.id === source)?.name ?? source;
   };
-  const rows = [...unsorted].sort((a, b) => (a.season ?? 0) - (b.season ?? 0) || (a.number ?? 0) - (b.number ?? 0) || languageName(a.language).localeCompare(languageName(b.language)));
+  const rows = [...unsorted].sort((a, b) => (a.season ?? 0) - (b.season ?? 0) || (a.number ?? 0) - (b.number ?? 0) || nameOf(a.language).localeCompare(nameOf(b.language)));
 
   return (
     <Table
@@ -31,7 +43,7 @@ export function SubtitleTable({ rows: unsorted, series }: { rows: (FileSubtitleR
         key: String(index),
         cells: [
           ...(series ? [typeof row.season !== 'number' || typeof row.number !== 'number' ? '' : episodeOf(row.season, row.number)] : []),
-          languageName(row.language),
+          flaggedName(row.language),
           sourceOf(row.source),
           row.sync ? t(SYNC_LABELS[row.sync]) : '',
         ],

@@ -217,10 +217,9 @@ test('a language profile gets the subtitle of a new download, and the title page
 
   await badge.click();
   const details = page.getByRole('dialog', { name: 'Subtitles' });
-  const row = (language: string) => details.getByRole('row').filter({ hasText: language });
-  await expect(row('Spanish')).toContainText('OpenSubtitles.com');
-  await expect(row('Spanish')).toContainText('Hash match');
-  await expect(row('English')).toContainText('Missing');
+  // Each language has its flag.
+  const rows = ['🇺🇸 English', 'Missing', '', '🇪🇸 Spanish', 'OpenSubtitles.com', 'Hash match'];
+  await expect(details.getByRole('cell')).toHaveText(rows);
   await expect(details.getByRole('columnheader', { name: 'Episode' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
@@ -231,7 +230,7 @@ test('a language profile gets the subtitle of a new download, and the title page
   await fileDialog.getByRole('tab', { name: 'Subtitles', exact: true }).click();
   const table = fileDialog.getByRole('tabpanel', { name: 'Subtitles' }).getByRole('table', { name: 'Subtitles' });
   await expect(table.getByRole('columnheader')).toHaveText(['Language', 'Source', 'Sync']);
-  await expect(table.getByRole('cell')).toHaveText(['English', 'Missing', '', 'Spanish', 'OpenSubtitles.com', 'Hash match']);
+  await expect(table.getByRole('cell')).toHaveText(rows);
   await page.keyboard.press('Escape');
   await expect(fileDialog).toBeHidden();
 

@@ -3,6 +3,20 @@ import { getLanguage } from '../i18n/index.ts';
 // The name of a language of ISO 639-1, in the language of the page.
 export const languageName = (code: string) => new Intl.DisplayNames(getLanguage(), { type: 'language' }).of(code) ?? code;
 
+// An emoji flag is the two letters of the country code as regional indicator symbols.
+export const flagOf = (code: string) => String.fromCodePoint(...[...code].map((letter) => 127397 + letter.charCodeAt(0)));
+
+// The flag of the most likely country of a language, such as US for `en`. Empty when the code has no country.
+export function languageFlag(code: string) {
+  try {
+    // `und` would give US.
+    const region = code === 'und' ? undefined : new Intl.Locale(code).maximize().region;
+    return region?.length === 2 ? flagOf(region) : '';
+  } catch {
+    return '';
+  }
+}
+
 // The languages that an indexer can prefer. The value is the language code that TMDB uses, and the name is the key of
 // its translation.
 export const languages = [

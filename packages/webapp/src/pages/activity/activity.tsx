@@ -161,12 +161,18 @@ function CommentText({ text }: { text: string }) {
   );
 }
 
-// The torrent metadata and file list.
-export function TorrentInfo({ path }: { path: string }) {
-  const { data, error } = useQuery<QueueTorrentDetail | null>({
+// The answer is null while the client reads the metadata, and then the query asks again.
+export function useTorrent(path: string, enabled = true) {
+  return useQuery<QueueTorrentDetail | null>({
     queryKey: [path],
+    enabled,
     refetchInterval: (query) => query.state.data === null && !query.state.error ? 2_000 : false,
   });
+}
+
+// The torrent metadata and file list.
+export function TorrentInfo({ path }: { path: string }) {
+  const { data, error } = useTorrent(path);
   // The alert of the app shows under the modal, so the error shows in the modal.
   if (error) return <p role="alert">{t('The file list of the torrent is not available.')}</p>;
   if (!data) {

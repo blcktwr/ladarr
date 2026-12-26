@@ -1,4 +1,6 @@
-import { realpath, stat } from 'node:fs/promises';
+import { readdir, realpath, stat } from 'node:fs/promises';
+import { dirname, extname, join, parse } from 'node:path';
+import { SUBTITLE_FILE } from '@ladarr/shared/subtitles';
 import type { FileDetails, FileRow } from '@ladarr/shared/types';
 import { Router } from 'express';
 import { db } from '../../core/db.ts';
@@ -7,6 +9,7 @@ import { inside } from '../imports/folder-files.ts';
 import { seeFile } from './remove.ts';
 import { ffprobeRaw } from '../probe.ts';
 import { downloadedQuality } from '../grab/upgrades.ts';
+import { languageCode } from '../languages.ts';
 import { profileOf, subtitleRows } from '../../subtitles/records.ts';
 import type { Db, FilesDeps, MediaFile, ProbeRaw, Stream, Title } from '../../types.ts';
 
@@ -85,6 +88,22 @@ export function describeProbe(data: ProbeRaw): FileDetails {
   };
 }
 
+// The subtitle files next to a video: their names start with the name of the video. The rows of the language profile
+// show the files that the record holds, so these do not show again.
+async function subtitleFiles(abs: string, file: MediaFile) {
+  const stem = `${parse(abs).name}.`;
+  const held = new Set(fileRow(file).subtitles ? file.subtitles!.map((item) => item.path) : []);
+  const entries = await readdir(dirname(abs), { withFileTypes: true });
+  return entries
+    .filter(({ name }) => name.startsWith(stem) && SUBTITLE_FILE.test(name))
+    .filter((entry) => !entry.isDirectory() && !held.has(join(dirname(file.path), entry.name)))
+    .map(({ name }) => {
+      const [code] = name.slice(stem.length).split('.').slice(0, -1);
+      return { codec: extname(name).slice(1).toLowerCase(), language: languageCode(code ?? '') ?? 'und', file: name };
+    })
+    .sort((a, b) => a.file.localeCompare(b.file));
+}
+
 export function libraryFilesRouter({ probe = ffprobeRaw }: FilesDeps = {}) {
   const router = Router();
   let running = 0;
@@ -131,7 +150,10 @@ export function libraryFilesRouter({ probe = ffprobeRaw }: FilesDeps = {}) {
     running++;
     try {
       const raw = await probe(found.abs);
-      done('error' in raw ? { state: raw.error === 'skipped' ? 'ffprobe_missing' : 'unreadable' } : describeProbe(raw.data));
+      if ('error' in raw) return done({ state: raw.error === 'skipped' ? 'ffprobe_missing' : 'unreadable' });
+      const details = describeProbe(raw.data);
+      if (details.state === 'ok') details.subtitles.push(...(await subtitleFiles(found.abs, file)));
+      done(details);
     } finally {
       running--;
     }

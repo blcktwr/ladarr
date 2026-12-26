@@ -99,15 +99,19 @@ for (const mediaType of ['movie', 'tv'] as const) {
         await expect(picker).toHaveCount(0);
       }
       await expect(empty).toHaveCount(0);
+      // The client of the torrent of this file is gone, so its file list cannot be read.
+      const noList = subtitlesPanel.getByText('The file list of the torrent is not available.', { exact: true });
+      await expect(noList).toBeVisible();
       await expect(table.getByRole('columnheader')).toHaveText(['Language', 'Source', 'Sync']);
-      // The rows are sorted by the name of the language. A missing source and a sync that is not known show as Missing and as an empty cell.
+      // The rows are sorted by the name of the language, not by its flag. A missing source and a sync that is not known show as Missing
+      // and as an empty cell.
       await expect(table.getByRole('cell')).toHaveText([
-        'English', 'File', '',
-        'French', 'OpenSubtitles.com', 'Synced',
-        'German', 'OpenSubtitles.com', 'Not synced',
-        'Italian', 'In the video', '',
-        'Japanese', 'Missing', '',
-        'Spanish', 'OpenSubtitles.com', 'Hash match',
+        '🇺🇸 English', 'File', '',
+        '🇫🇷 French', 'OpenSubtitles.com', 'Synced',
+        '🇩🇪 German', 'OpenSubtitles.com', 'Not synced',
+        '🇮🇹 Italian', 'In the video', '',
+        '🇯🇵 Japanese', 'Missing', '',
+        '🇪🇸 Spanish', 'OpenSubtitles.com', 'Hash match',
       ]);
 
       await dialog.getByText('Close', { exact: true }).click();
@@ -124,6 +128,151 @@ for (const mediaType of ['movie', 'tv'] as const) {
       await subtitles.click();
       await expect(empty).toBeVisible();
       await expect(table).toHaveCount(0);
+      // Only a file with a torrent has a file list to read, and the client of that torrent is gone.
+      await expect(noList).toHaveCount(series ? 1 : 0);
+    } finally {
+      await stack.stop();
+    }
+  });
+}
+
+for (const profile of [false, true]) {
+  test(`the tab Subtitles lists every subtitle of a download ${profile ? 'with' : 'without'} a language profile`, async ({ page, context }) => {
+    const stack = await startStack();
+    try {
+      // ffprobe finds these tracks in the 1080p file, and none in the 2160p file.
+      const probe = (tracks: object[]) => `echo '${JSON.stringify({ format: { duration: '2700.0', format_name: 'matroska,webm' }, streams: [{ codec_type: 'video', codec_name: 'h264' }, ...tracks] })}'`;
+      const tracks = [
+        { codec_type: 'subtitle', codec_name: 'subrip', tags: { language: 'spa' } },
+        { codec_type: 'subtitle', codec_name: 'hdmv_pgs_subtitle' },
+        { codec_type: 'subtitle', codec_name: 'subrip', tags: { language: 'eng' } },
+        { codec_type: 'audio', codec_name: 'eac3', channels: 6, tags: { language: 'eng' } },
+        { codec_type: 'audio', codec_name: 'aac', tags: { language: 'spa' } },
+        { codec_type: 'audio', codec_name: 'ac3', tags: { language: 'kor' } },
+        // No flag: no language, a language with no country, the region of the world (001), and a tag that is not valid.
+        { codec_type: 'audio', codec_name: 'aac', tags: { language: 'und' } },
+        { codec_type: 'audio', codec_name: 'aac' },
+        { codec_type: 'audio', codec_name: 'aac', tags: { language: 'zxx' } },
+        { codec_type: 'audio', codec_name: 'aac', tags: { language: 'epo' } },
+        { codec_type: 'audio', codec_name: 'aac', tags: { language: '???' } },
+      ];
+      writeFileSync(join(stack.folders.bin, 'ffprobe'), `#!/bin/sh
+if [ "$1" = "-version" ]; then echo "ffprobe version fake"; exit 0; fi
+case "$*" in
+*2160p*) ${probe([])} ;;
+*) ${probe(tracks)} ;;
+esac
+`);
+      const cookie = await stack.createOwner();
+      await context.addCookies([{ ...cookie, url: URL_BASE }]);
+      await configure(stack);
+      expect((await stack.call('POST', '/library', { mediaType: 'movie', tmdbId: 2, add: 'paused' })).status).toBe(201);
+      await stack.server.stop();
+
+      const stem = 'Movie.Name.2019.1080p.BluRay';
+      const video = `${stem}.mkv`;
+      const otherVideo = 'Movie.Name.2019.2160p.WEB-DL.mkv';
+      const sidecars = [`${stem}.es.forced.srt`, `${stem}.es.srt`, `${stem}.fr.ass`, `${stem}.srt`];
+      for (const name of [video, otherVideo, ...sidecars]) writeFileSync(join(stack.folders.movies, name), 'video');
+
+      // The client has the torrent of the 1080p file, with one subtitle file of each extension. Their names say a
+      // language, and the tab does not read it.
+      const torrentName = 'Movie.Name.2019.1080p.BluRay-GRP';
+      const inTorrent = ['Arabic.idx', 'Dutch.smi', 'English.srt', 'French.ASS', 'German.ssa', 'Italian.sub', 'Japanese.sup', 'Korean.VTT'].map((name) => `Subs/${name}`);
+      const manifest = [video, `${stem}.nfo`, ...inTorrent];
+      const hash = 'a'.repeat(40);
+      stack.qbit.torrents.set(hash, {
+        hash, name: torrentName, size: 1_000, progress: 1, state: 'stoppedUP', category: '', tags: '', dlspeed: 0, eta: 0, num_seeds: 0, num_leechs: 0, added_on: 0,
+        save_path: stack.folders.downloads, content_path: join(stack.folders.downloads, torrentName),
+      });
+      stack.qbit.setFiles(hash, manifest.map((name) => ({ name: `${torrentName}/${name}`, size: 100, progress: 1 })));
+
+      const database = join(stack.folders.config, 'db.json');
+      const data: Data = JSON.parse(readFileSync(database, 'utf8'));
+      const record = (id: string, path: string, clientId: string) => {
+        const { size, mtimeMs } = statSync(join(stack.folders.movies, path));
+        data.files[id] = {
+          id, titleKey: 'movie:2', path, sizeBytes: size, mtimeMs, addedAt: Date.now(), missing: false, episodes: [],
+          download: { name: torrentName, file: video, hash, clientId, external: false },
+        };
+      };
+      record('main', video, data.downloadClients[0]!.id);
+      // The client of the other file is gone, so its torrent cannot be read.
+      record('other', otherVideo, 'retired');
+      data.titles['movie:2']!.fileId = 'main';
+      if (profile) {
+        data.languageProfiles.demo = { id: 'demo', name: 'Demo', languages: ['es', 'en', 'fr', 'de'] };
+        data.titles['movie:2']!.languageProfile = 'demo';
+        data.files.main!.subtitles = [
+          { language: 'es', source: 'opensubtitlescom', path: `${stem}.es.srt`, sync: 'match' },
+          { language: 'en', source: 'embedded' },
+        ];
+      }
+      writeFileSync(database, JSON.stringify(data));
+      await stack.server.start();
+      expect((await stack.call('GET', '/library/movie:2/files/main/torrent')).body.files).toHaveLength(manifest.length);
+      expect((await stack.call('GET', '/library/movie:2/files/other/torrent')).status).toBe(409);
+
+      await page.goto(`${URL_BASE}/catalog/movie/2`);
+      await page.getByRole('button', { name: 'Show details of BluRay 1080p', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Downloaded file 1080p', exact: true });
+      const filePanel = dialog.getByRole('tabpanel', { name: 'File' });
+      await expect(filePanel).toContainText('matroska,webm');
+      await expect(filePanel).not.toContainText('Subtitles');
+      await expect(filePanel.getByRole('region', { name: 'Audio' }).getByRole('definition')).toHaveText([
+        '🇺🇸 eng · eac3 · 6 ch',
+        '🇪🇸 spa · aac',
+        '🇰🇷 kor · ac3',
+        'und · aac',
+        'und · aac',
+        'zxx · aac',
+        'epo · aac',
+        '??? · aac',
+      ]);
+
+      await dialog.getByRole('tab', { name: 'Subtitles', exact: true }).click();
+      const panel = dialog.getByRole('tabpanel', { name: 'Subtitles' });
+      const table = panel.getByRole('table', { name: 'Subtitles' });
+      await expect(table.getByRole('columnheader')).toHaveText(['Language', 'Source', 'Sync']);
+      // The rows are sorted by the name of the language, with no name first. For one name, the order is: the profile, the
+      // tracks of the video, the files next to the video, and the files of the torrent.
+      const unnamed = [
+        ['', 'In the video', ''],
+        ['', `${stem}.srt`, ''],
+        ...inTorrent.map((path) => ['', path, '']),
+      ];
+      // With the profile, the track in English and the file that the record holds show only in the rows of the profile.
+      const named = profile
+        ? [
+            ['🇺🇸 English', 'In the video', ''],
+            ['🇫🇷 French', 'Missing', ''],
+            ['🇫🇷 French', `${stem}.fr.ass`, ''],
+            ['🇩🇪 German', 'Missing', ''],
+            ['🇪🇸 Spanish', 'OpenSubtitles.com', 'Hash match'],
+            ['🇪🇸 Spanish', 'In the video', ''],
+            ['🇪🇸 Spanish', `${stem}.es.forced.srt`, ''],
+          ]
+        : [
+            ['🇺🇸 English', 'In the video', ''],
+            ['🇫🇷 French', `${stem}.fr.ass`, ''],
+            ['🇪🇸 Spanish', 'In the video', ''],
+            ['🇪🇸 Spanish', `${stem}.es.forced.srt`, ''],
+            ['🇪🇸 Spanish', `${stem}.es.srt`, ''],
+          ];
+      await expect(table.getByRole('cell')).toHaveText([...unnamed, ...named].flat());
+      await expect(panel.getByText('No subtitle was read for this file.', { exact: true })).toHaveCount(0);
+      await expect(panel.getByText('The file list of the torrent is not available.', { exact: true })).toHaveCount(0);
+
+      // A file with no subtitle at all, and with a torrent that cannot be read, shows both texts.
+      await dialog.getByText('Close', { exact: true }).click();
+      await page.getByRole('button', { name: 'Show details of WEB-DL 2160p', exact: true }).click();
+      const otherDialog = page.getByRole('dialog', { name: 'Downloaded file 2160p', exact: true });
+      await otherDialog.getByRole('tab', { name: 'Subtitles', exact: true }).click();
+      const otherPanel = otherDialog.getByRole('tabpanel', { name: 'Subtitles' });
+      await expect(otherPanel.getByText('The file list of the torrent is not available.', { exact: true })).toBeVisible();
+      // The search did not read this file, so the profile gives no row either.
+      await expect(otherPanel.getByText('No subtitle was read for this file.', { exact: true })).toBeVisible();
+      await expect(otherPanel.getByRole('table')).toHaveCount(0);
     } finally {
       await stack.stop();
     }
