@@ -110,7 +110,7 @@ function FileSubtitles({ titleKey, file }: { titleKey: string; file: FileRow }) 
 }
 
 // The user can select a file when the dialog covers more than one file.
-export function FileInfoDialog({ titleKey, subject, fileIds, onClose }: { titleKey: string; subject: string; fileIds: string[]; onClose: () => void }) {
+export function FileInfoDialog({ titleKey, subject, fileIds, defaultTab, onClose }: { titleKey: string; subject: string; fileIds: string[]; defaultTab?: string; onClose: () => void }) {
   const { data, error, refetch } = useQuery<{ files: FileRow[] }>({ queryKey: [`/library/${titleKey}/files`] });
   const [chosen, setChosen] = useState<string | null>(null);
   const files = (data?.files ?? []).filter((file) => !file.missing && fileIds.includes(file.id));
@@ -133,6 +133,7 @@ export function FileInfoDialog({ titleKey, subject, fileIds, onClose }: { titleK
       title={`${t('Downloaded file')} ${subject}`}
       hideTitle
       width="lg"
+      defaultTab={defaultTab}
       tabs={[
         {
           value: 'file',

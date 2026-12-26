@@ -94,7 +94,7 @@ function EpisodeTable({ rows, loading = false, library = false, detail }: { rows
 }
 
 // What a dialog of downloaded files shows: its files, and the name that tells them from the others.
-type Downloaded = { subject: string; fileIds: string[] };
+type Downloaded = { subject: string; fileIds: string[]; defaultTab?: string };
 
 // A button that opens the dialog of the files of a season or of an episode.
 function DetailButton({ downloaded, onDetail }: { downloaded: Downloaded; onDetail: (downloaded: Downloaded) => void }) {
@@ -436,7 +436,7 @@ const heroRow = 'flex flex-wrap items-end gap-6 max-sm:grid max-sm:grid-cols-[au
 
 // The hero of a title has one shape for a movie and for a series. The parts below it are the ones that differ.
 // The children are the extra facts of a person. A photo of a person is not a poster, so it has its own size.
-function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, subtitles, downloads, onDownload, type, state, stateLabel, actions, controls, children }: { header: Header; posterSize?: 'w342' | 'h632'; mediaType?: string; tmdbId?: number; subtitles?: TitleSubtitles | null; downloads?: Download[]; onDownload?: (downloaded: Downloaded) => void; type?: string; state?: ThumbnailState; stateLabel?: string; actions?: ReactNode; controls?: ReactNode; children?: ReactNode }) {
+function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, subtitles, onSubtitles, downloads, onDownload, type, state, stateLabel, actions, controls, children }: { header: Header; posterSize?: 'w342' | 'h632'; mediaType?: string; tmdbId?: number; subtitles?: TitleSubtitles | null; onSubtitles?: () => void; downloads?: Download[]; onDownload?: (downloaded: Downloaded) => void; type?: string; state?: ThumbnailState; stateLabel?: string; actions?: ReactNode; controls?: ReactNode; children?: ReactNode }) {
   const facts = factsOf(header, mediaType);
   return (
     <Backdrop image={posterUrl(header.backdropPath, 'w1280') ?? ''} className="mb-8">
@@ -460,7 +460,7 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, subtitles
                 <div className="flex flex-wrap items-center gap-2">
                   {facts.length > 0 && <Text>{facts.join(' | ')}</Text>}
                   {header.originalLanguage && <LanguageBadge code={header.originalLanguage} />}
-                  {subtitles && <SubtitleBadge subtitles={subtitles} />}
+                  {subtitles && <SubtitleBadge subtitles={subtitles} onClick={onSubtitles} />}
                 </div>
               )}
             </div>
@@ -756,6 +756,7 @@ function TitleView({ header, title, reload }: { header: TitleDetail | TitlePrevi
         state={state?.state}
         stateLabel={state?.label}
         subtitles={title?.subtitles}
+        onSubtitles={files.length ? () => setInfo({ subject: header.title, fileIds: files.map((file) => file.id), defaultTab: 'subtitles' }) : undefined}
         downloads={downloads}
         onDownload={title ? setInfo : undefined}
         actions={

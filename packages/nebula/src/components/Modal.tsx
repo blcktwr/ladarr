@@ -26,12 +26,14 @@ type ModalProps = Omit<Dialog.Root.Props, 'children' | 'modal'> & {
   // md (the default) is 36rem. lg is 52rem, such as for a list with rows of buttons. xl is 62rem.
   width?: keyof typeof widths;
   tabs?: TabItem[];
+  // The value of the tab that is selected when the modal opens. Without it, the first tab.
+  defaultTab?: string;
   children?: ReactNode;
 };
 
 // A pane in the center of the screen, over a veil on the whole app. While it is open, the page under it does not take clicks or keys.
 // It has a title, a ghost close button, the content and a row of actions, with the spaces of a Section. Esc or a click on the veil closes it.
-export function Modal({ trigger, title, hideTitle, actions, startActions, width = 'md', tabs, children, open, onOpenChange, ...props }: ModalProps) {
+export function Modal({ trigger, title, hideTitle, actions, startActions, width = 'md', tabs, defaultTab, children, open, onOpenChange, ...props }: ModalProps) {
   // The dialog works with open, or by itself when a trigger opens it. Either way the alerts wait under it.
   const [showing, setShowing] = useState(false);
   useModalRegistration(open ?? showing);
@@ -56,7 +58,7 @@ export function Modal({ trigger, title, hideTitle, actions, startActions, width 
           {tabs && tabs.length > 0 ? (
             <>
               {heading}
-              <BaseTabs.Root defaultValue={tabs[0].value} className="flex min-h-0 min-w-0 flex-col gap-4">
+              <BaseTabs.Root defaultValue={defaultTab ?? tabs[0].value} className="flex min-h-0 min-w-0 flex-col gap-4">
                 <TabHeader label={title} items={tabs} className={`-mx-6 px-6 ${hideTitle ? '-mt-6' : ''}`}>{close}</TabHeader>
                 <div className={`-mx-6 grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] ${footer ? '-mb-2' : '-mb-6'}`}>
                   <TabPanels items={tabs} stack className={`px-6 pt-1 ${footer ? 'pb-2' : 'pb-6'}`} />

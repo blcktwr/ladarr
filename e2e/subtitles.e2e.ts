@@ -187,10 +187,9 @@ test('a language profile gets the subtitle of a new download, and the title page
 
   // The title page. The language profile is in the menu More actions, and it is not in the header.
   await page.goto(`${URL_BASE}/catalog/movie/2`);
-  // The badge names the subtitles that the title has, so the missing English one does not show. It is not a button.
+  // The badge names the subtitles that the title has, so the missing English one does not show.
   const badge = page.getByText('Spanish', { exact: true });
   await expect(badge).toBeVisible();
-  await expect(page.getByRole('button').filter({ hasText: 'Spanish' })).toHaveCount(0);
   await page.getByRole('button', { name: 'More actions', exact: true }).click();
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem').last()).toHaveText('Subtitles');
@@ -223,10 +222,6 @@ test('a language profile gets the subtitle of a new download, and the title page
   await expect(profileDialog).toBeHidden();
   await expect(page.getByRole('combobox', { name: 'Language profile' })).toHaveCount(0);
 
-  // A click on the badge opens no dialog.
-  await badge.click();
-  await expect(page.getByRole('dialog', { name: 'Subtitles' })).toHaveCount(0);
-
   // The tab Subtitles of the downloaded file lists the subtitles that exist, so it has no row for English.
   await page.getByRole('button', { name: /^Show details of / }).click();
   const fileDialog = page.getByRole('dialog', { name: 'Downloaded file 1080p', exact: true });
@@ -236,6 +231,13 @@ test('a language profile gets the subtitle of a new download, and the title page
   await expect(table.getByRole('cell')).toHaveText(['🇪🇸 Spanish', 'OpenSubtitles.com']);
   await page.keyboard.press('Escape');
   await expect(fileDialog).toBeHidden();
+
+  // The subtitle badge is a button that opens the same dialog on the tab Subtitles.
+  await page.getByRole('button', { name: 'Spanish', exact: true }).click();
+  const badgeDialog = page.getByRole('dialog', { name: /^Downloaded file / });
+  await expect(badgeDialog.getByRole('tab', { name: 'Subtitles', exact: true, selected: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(badgeDialog).toBeHidden();
 
   // Without its last item, each list is empty again. The server keeps a default profile, so the default goes first.
   await stack.call('PATCH', '/settings', { subtitles: { defaultProfiles: { movie: null } } });

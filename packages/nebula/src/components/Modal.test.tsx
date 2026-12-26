@@ -3,12 +3,13 @@ import type { ComponentProps } from 'react';
 import { describe, expect, it } from 'vitest';
 import { Button, Modal } from '../index.ts';
 
-async function openTabbedModal() {
+async function openTabbedModal(defaultTab?: string) {
   render(
     <Modal
       trigger={<Button>Open tabbed modal</Button>}
       title="Downloaded file"
       hideTitle
+      defaultTab={defaultTab}
       tabs={[
         { value: 'file', label: 'File', content: <p>File details</p> },
         { value: 'torrent', label: 'Torrent', content: <p>Torrent details</p> },
@@ -61,6 +62,12 @@ describe('Modal tabs', () => {
 
     expect(dialog.getByText('Downloaded file').classList.contains('sr-only')).toBe(true);
     expectPanel(dialog, 'File', 'Torrent');
+  });
+
+  it('selects the tab of defaultTab when it opens', async () => {
+    const dialog = await openTabbedModal('torrent');
+
+    expectPanel(dialog, 'Torrent', 'File');
   });
 
   it('shows the panel for the tab that the user clicks', async () => {

@@ -35,12 +35,12 @@ export function SubtitleTable({ rows: unsorted }: { rows: { language: string; so
 }
 
 // The languages of the subtitles that the title has.
-export function SubtitleBadge({ subtitles }: { subtitles: TitleSubtitles }) {
+export function SubtitleBadge({ subtitles, onClick }: { subtitles: TitleSubtitles; onClick?: () => void }) {
   const found = subtitles.rows.filter((row) => row.source !== null).map((row) => nameOf(row.language));
   const names = [...new Set(found.filter(Boolean))].sort((a, b) => a.localeCompare(b));
   if (!names.length) return null;
   return (
-    <Badge>
+    <Badge onClick={onClick}>
       <Captions aria-hidden="true" />
       {names.join(', ')}
     </Badge>
