@@ -10,10 +10,12 @@ import { LoadFailed } from '../../components/load-failed.tsx';
 import { api, ApiError } from '../../lib/api.ts';
 import { t } from '../../i18n/index.ts';
 
-const EVENT_LABELS: Record<WebhookEventType, string> = {
+export const EVENT_LABELS: Record<WebhookEventType, string> = {
   stuck: 'Stuck',
   available: 'Completed',
   title_downloaded: 'Title with bell downloaded',
+  upgraded: 'Upgraded',
+  torrent_deleted: 'Torrent deleted',
 };
 
 const testText = (test: WebhookTestResult) =>

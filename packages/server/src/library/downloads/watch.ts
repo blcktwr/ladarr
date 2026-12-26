@@ -13,12 +13,12 @@ const WAKE_MS = 250;
 
 type Fields = Record<string, unknown>;
 type Answer = Awaited<ReturnType<ClientHandle['api']['maindata']>>;
-export type WatchDeps = { queue: Queue; finder: Finder; clients: Clients; now?: () => number };
+export type WatchDeps = { queue: Queue; finder: Finder; clients: Clients; now?: () => number; onDeleted?: (entry: QueueEntry) => void };
 
 // Finds the torrents that the tracker deleted after the download. The client says in `sync/maindata` which torrent has a
 // tracker error. The tracker text says why. For such a torrent, the target searches again, and the old torrent leaves the
 // client when the new download is in the library.
-export function createWatch({ queue, finder, clients, now = Date.now }: WatchDeps) {
+export function createWatch({ queue, finder, clients, now = Date.now, onDeleted }: WatchDeps) {
   // The last `rid` of each client, and its torrents with the fields that the client sent. The key is the id of the client.
   const states = new Map<string, { rid: number; torrents: Map<string, Fields> }>();
   // When the trackers of a torrent were read last. The key is the client and the hash.
@@ -76,6 +76,7 @@ export function createWatch({ queue, finder, clients, now = Date.now }: WatchDep
     entry.deleted = { clientId: handle.id, hash };
     queue.touch(entry);
     finder.enqueueSearch({ titleKey: entry.titleKey, season: queueSeason(entry), entryIds: [entry.id], fresh: true, replace: true });
+    onDeleted?.(entry);
   }
 
   // True when a library file, or a download of another target, still uses the torrent.

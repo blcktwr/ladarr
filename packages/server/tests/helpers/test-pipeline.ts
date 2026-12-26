@@ -28,7 +28,7 @@ import { indexer as indexerFixture } from './test-fixtures.ts';
 import { infoHashOf } from '../../src/library/grab/torrent.ts';
 import { createWorker } from '../../src/core/worker.ts';
 import { startTestApp } from './test-app.ts';
-import type { ClientConfig, Db, Handler, Indexer, ProbeResult, StateHook } from '../../src/types.ts';
+import type { ClientConfig, Db, Handler, Indexer, ProbeResult, QueueEntry, StateHook } from '../../src/types.ts';
 
 function releaseFiles(name: string) {
   const season = /(?:^|\.)S(\d{2})(E\d+)?(?:\.|$)/i.exec(name);
@@ -125,6 +125,8 @@ type Options = {
   checkDelayMs?: number;
   // The hook of the queue, for a test that watches the state changes.
   onState?: StateHook;
+  // Called by the watch for each target of a torrent that the tracker deleted.
+  onDeleted?: (entry: QueueEntry) => void;
   onAcquisition?: (event: AcquisitionEvent) => void;
   // The clock of the watch of the clients. A test moves it to pass the 15 minutes of the text read.
   watchNow?: () => number;
@@ -205,7 +207,7 @@ export async function startPipeline(options: Options = {}) {
   real = createWorker(save, handlers, { tickMs: 15 });
   const poller = createPoller({ queue, events, clients, enqueue: (input) => real.enqueue(input), intervalMs: 20 });
   // The tests call `watch.tick()` themselves, and a test of the loop calls `watch.start()`.
-  const watch = createWatch({ queue, finder, clients, ...(options.watchNow ? { now: options.watchNow } : {}) });
+  const watch = createWatch({ queue, finder, clients, onDeleted: options.onDeleted, ...(options.watchNow ? { now: options.watchNow } : {}) });
   real.start();
   poller.start();
 

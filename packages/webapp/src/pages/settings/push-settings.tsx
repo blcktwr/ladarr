@@ -1,3 +1,4 @@
+import type { WebhookEventType } from '@ladarr/shared/enums';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Checkbox, Section } from 'nebula';
@@ -6,6 +7,15 @@ import { LoadFailed } from '../../components/load-failed.tsx';
 import { t } from '../../i18n/index.ts';
 import { api } from '../../lib/api.ts';
 import { save, subscribe, supported } from '../../lib/push.ts';
+import { EVENT_LABELS } from './webhook-settings.tsx';
+
+const LABELS: Record<WebhookEventType, string> = {
+  ...EVENT_LABELS,
+  stuck: 'A title is stuck',
+  upgraded: 'A title is upgraded',
+  torrent_deleted: 'A torrent is deleted and needs a replacement',
+};
+const TYPES = Object.keys(LABELS) as WebhookEventType[];
 
 const current = async () => (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
 
@@ -16,10 +26,10 @@ const keyOf = (subscription: PushSubscription) =>
     .replaceAll('/', '_')
     .replace(/=+$/, '');
 
-// The notices of the titles with the bell in this browser. The control is on when the browser has a subscription.
+// The types of notice that this browser receives. The browser has a subscription while one or more are on.
 export function PushSettings() {
   const { data, error, refetch: reload } = useQuery<{ publicKey: string }>({ queryKey: ['/push'] });
-  const [subscribed, setSubscribed] = useState(false);
+  const [events, setEvents] = useState<WebhookEventType[]>([]);
   const [blocked, setBlocked] = useState(() => supported() && Notification.permission === 'denied');
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -33,16 +43,9 @@ export function PushSettings() {
       const subscription = await current();
       if (!subscription) return;
       if (keyOf(subscription) !== publicKey) return void (await subscription.unsubscribe());
-      await save(subscription);
-      setSubscribed(true);
+      setEvents((await save(subscription)).events);
     })().catch(() => setFailed(true));
   }, [publicKey]);
-
-  async function enable() {
-    const permission = await subscribe(publicKey);
-    if (permission !== 'granted') return setBlocked(permission === 'denied');
-    setSubscribed(true);
-  }
 
   async function disable() {
     const subscription = await current();
@@ -50,14 +53,25 @@ export function PushSettings() {
       await api('/push/subscriptions', { method: 'DELETE', body: { endpoint: subscription.endpoint } });
       await subscription.unsubscribe();
     }
-    setSubscribed(false);
+    setEvents([]);
   }
 
-  async function change(on: boolean) {
+  async function enable(next: WebhookEventType[]) {
+    // With no type on, nothing can wait before subscribe: the browser asks for the permission only in a click.
+    const subscription = events.length ? await current() : undefined;
+    if (subscription) await save(subscription, next);
+    else {
+      const permission = await subscribe(publicKey, next);
+      if (permission !== 'granted') return setBlocked(permission === 'denied');
+    }
+    setEvents(next);
+  }
+
+  async function change(next: WebhookEventType[]) {
     setFailed(false);
     setPending(true);
     try {
-      await (on ? enable() : disable());
+      await (next.length ? enable(next) : disable());
     } catch {
       setFailed(true);
     } finally {
@@ -65,13 +79,26 @@ export function PushSettings() {
     }
   }
 
+  const disabled = !publicKey || !supported() || blocked || pending;
+
   return (
-    <Section title={t('Notifications')}>
+    <Section
+      title={t('Send notification when...')}
+      action={<Checkbox aria-label={t('Notify this browser')} checked={TYPES.every((type) => events.includes(type))} disabled={disabled} onCheckedChange={(on) => void change(on ? TYPES : [])} />}
+    >
       {failed && <Alert tone="danger">{t('The request did not complete. Try again.')}</Alert>}
       {error && !data ? (
         <LoadFailed onRetry={reload} />
       ) : (
-        <Checkbox label={t('Notify this browser')} checked={subscribed} disabled={!publicKey || !supported() || blocked || pending} onCheckedChange={(on) => void change(on)} />
+        TYPES.map((type) => (
+          <Checkbox
+            key={type}
+            label={t(LABELS[type])}
+            checked={events.includes(type)}
+            disabled={disabled}
+            onCheckedChange={(on) => void change(TYPES.filter((item) => (item === type ? on : events.includes(item))))}
+          />
+        ))
       )}
     </Section>
   );

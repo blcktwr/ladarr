@@ -1,4 +1,5 @@
 import type { WebhookTestResult } from '@ladarr/shared/types';
+import type { WebhookEventType } from '@ladarr/shared/enums';
 import { generateRequestDetails, generateVAPIDKeys } from 'web-push';
 import { db } from './db.ts';
 import { outboundFetch } from './http.ts';
@@ -8,6 +9,9 @@ export const PUSH = 'push.deliver';
 const TIMEOUT_MS = 10_000;
 // A push service needs a way to reach the author of the app. It must not be the address of a person.
 const SUBJECT = 'https://github.com/blcktwr/ladarr';
+
+// A subscription with no choice has the titles with the bell only.
+export const eventsOf = (subscription?: PushSubscriptionState): WebhookEventType[] => subscription?.events ?? ['title_downloaded'];
 
 // A new pair makes every saved subscription useless, so the data keeps the first one.
 export const pushKeys = () => (db.data.push.keys ??= generateVAPIDKeys());

@@ -64,14 +64,29 @@ test('only a title of the library has a bell, and the episodes have no notice co
 test('the settings have the browser notifications and the new webhook event', async ({ page }) => {
   await page.goto(`${URL_BASE}/settings`);
   // No test subscribes, because a subscription goes to a real push service.
-  const control = page.getByRole('region', { name: 'Notifications', exact: true }).getByRole('checkbox', { name: 'Notify this browser', exact: true });
-  await expect(control).toBeVisible();
-  await expect(control).not.toBeChecked();
+  const section = page.getByRole('region', { name: 'Send notification when...', exact: true });
+  const checkbox = (name: string) => section.getByRole('checkbox', { name, exact: true });
+  const all = checkbox('Notify this browser');
+  await expect(all).toBeVisible();
+  await expect(all).not.toBeChecked();
+  // The checkbox of all the types has a name, and no text on the page.
+  await expect(section.getByText('Notify this browser')).toHaveCount(0);
+  await expect(section.getByRole('checkbox')).toHaveCount(6);
+  for (const name of ['A title is stuck', 'Completed', 'Title with bell downloaded', 'A title is upgraded', 'A torrent is deleted and needs a replacement']) {
+    await expect(section.getByText(name, { exact: true })).toBeVisible();
+    await expect(checkbox(name)).not.toBeChecked();
+  }
+  // It is at the top right corner of the section, above the types.
+  const [area, corner, first] = await Promise.all([section, all, checkbox('A title is stuck')].map(async (item) => (await item.boundingBox())!));
+  expect(Math.abs(area!.x + area!.width - (corner!.x + corner!.width)), 'gap at the right').toBeLessThan(1);
+  expect(corner!.y + corner!.height).toBeLessThanOrEqual(first!.y);
 
   await page.getByRole('tab', { name: 'Connections' }).click();
   await page.getByRole('button', { name: 'Add webhook' }).click();
   await page.getByRole('dialog', { name: 'Add a webhook' }).getByRole('combobox', { name: 'Event' }).click();
-  await expect(page.getByRole('option', { name: 'Title with bell downloaded', exact: true })).toBeVisible();
+  for (const name of ['Title with bell downloaded', 'Upgraded', 'Torrent deleted']) {
+    await expect(page.getByRole('option', { name, exact: true })).toBeVisible();
+  }
 });
 
 test('the server gives the service worker, the manifest, and the icons', async ({ page }) => {

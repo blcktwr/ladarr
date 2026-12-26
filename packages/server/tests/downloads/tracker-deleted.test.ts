@@ -95,6 +95,24 @@ describe('a torrent that the tracker deleted', () => {
     expect(pipe.qbit.calls.some(({ path }) => path === 'torrents/delete')).toBe(false);
   });
 
+  it('calls onDeleted once for each target that gets a request, and not when the queue refuses it', async () => {
+    const told: QueueEntry[] = [];
+    const onDeleted = (target: QueueEntry) => void told.push(target);
+    pipe = await startPipeline({ onDeleted });
+    const { entry, hash } = await importMovie(pipe);
+    pipe.db.data.queuePaused = true;
+    await pipe.watch.tick();
+    expect(told).toEqual([]);
+
+    pipe.qbit.trackers.set(hash, dead());
+    await pipe.watch.tick();
+    expect(told).toEqual([entry]);
+
+    // A watch that started again asks again, and the queue refuses because the target is in the pipeline.
+    await createWatch({ queue: pipe.queue, finder: pipe.finder, clients: pipe.clients, onDeleted }).tick();
+    expect(told).toHaveLength(1);
+  });
+
   it('gives the same request for a torrent that another app added', async () => {
     pipe = await startPipeline();
     const { entry, hash, title, file } = await importMovie(pipe);

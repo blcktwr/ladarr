@@ -480,12 +480,12 @@ describe('API', () => {
     expect((await app.get('/webhook')).body).toEqual({ webhooks: [] });
   });
 
-  it('saves a webhook for the downloads of the titles with the bell', async () => {
+  it.each(['title_downloaded', 'upgraded', 'torrent_deleted'])('saves a webhook for the event %s', async (type) => {
     const app = await startTestApp();
     closers.push(app.close);
-    const res = await app.fetchJson('POST', '/webhook', { type: 'title_downloaded', url: 'https://example.com/hook' });
-    expect(res).toMatchObject({ status: 201, body: { webhook: { type: 'title_downloaded', host: 'example.com' } } });
-    expect(app.db.data.webhooks).toMatchObject([{ type: 'title_downloaded', url: 'https://example.com/hook' }]);
+    const res = await app.fetchJson('POST', '/webhook', { type, url: 'https://example.com/hook' });
+    expect(res).toMatchObject({ status: 201, body: { webhook: { type, host: 'example.com' } } });
+    expect(app.db.data.webhooks).toMatchObject([{ type, url: 'https://example.com/hook' }]);
   });
 
   it.each([['ftp://example.com/hook'], ['not a url'], ['http://user:pass@example.com/hook'], [''], [42], [null]])('refuses the address %j', async (url) => {

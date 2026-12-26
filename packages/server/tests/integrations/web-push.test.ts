@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import type { WebhookEventType } from '@ladarr/shared/enums';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyData, open } from '../../src/core/db.ts';
 import { createEvents } from '../../src/core/events.ts';
@@ -15,12 +16,12 @@ import { createWebhooks, MAX_ATTEMPTS } from '../../src/core/webhook.ts';
 import { createWorker } from '../../src/core/worker.ts';
 import { jobHandlers } from '../../src/jobs/index.ts';
 import { pushDeliverHandler } from '../../src/jobs/push-deliver.ts';
-import { createQueue } from '../../src/library/downloads/queue.ts';
+import { AUTO_UPGRADE, createQueue, USER_UPGRADE } from '../../src/library/downloads/queue.ts';
 import { startTestApp } from '../helpers/test-app.ts';
 import { episode, NOW, title } from '../helpers/test-fixtures.ts';
 import { startPipeline, until } from '../helpers/test-pipeline.ts';
 import { move } from '../helpers/test-queue.ts';
-import type { Db, WebhookEvent } from '../../src/types.ts';
+import type { Db, DeliveryPayload, WebhookEvent } from '../../src/types.ts';
 
 type Seen = { method: string; path: string; headers: IncomingHttpHeaders; body: Buffer };
 type Payload = { endpoint: string; event: WebhookEvent };
@@ -154,20 +155,62 @@ describe('API', () => {
     expect(app.db.data.push.keys!.publicKey).toBe(first.body.publicKey);
   });
 
-  it('saves a subscription as the browser sends it', async () => {
+  // The events of a new subscription with no events in the body.
+  const bell: WebhookEventType[] = ['title_downloaded'];
+
+  it('saves a subscription as the browser sends it, with the downloads of the titles with the bell', async () => {
     const { save, subscriptions } = await start();
-    expect((await save({ endpoint: phone.endpoint, expirationTime: null, keys: phone.keys })).status).toBe(204);
-    expect(subscriptions()).toEqual([phone]);
+    expect(await save({ endpoint: phone.endpoint, expirationTime: null, keys: phone.keys })).toEqual({ status: 200, body: { events: bell } });
+    expect(subscriptions()).toEqual([{ ...phone, events: bell }]);
   });
 
   it('keeps one subscription for each endpoint', async () => {
     const { save, subscriptions } = await start();
     await save(phone);
     const next = { endpoint: phone.endpoint, keys: laptop.keys };
-    expect((await save(next)).status).toBe(204);
-    expect(subscriptions()).toEqual([next]);
-    expect((await save(laptop)).status).toBe(204);
-    expect(subscriptions()).toEqual([next, laptop]);
+    expect((await save(next)).status).toBe(200);
+    expect(subscriptions()).toEqual([{ ...next, events: bell }]);
+    expect((await save(laptop)).status).toBe(200);
+    expect(subscriptions()).toEqual([{ ...next, events: bell }, { ...laptop, events: bell }]);
+  });
+
+  it('saves the events without duplicates, in a fixed order', async () => {
+    const { save, subscriptions } = await start();
+    const events = ['stuck', 'available', 'title_downloaded', 'upgraded', 'torrent_deleted'];
+    expect(await save({ ...phone, events: ['torrent_deleted', 'title_downloaded', 'upgraded', 'stuck', 'title_downloaded', 'available', 'stuck'] })).toEqual({ status: 200, body: { events } });
+    expect(subscriptions()).toEqual([{ ...phone, events }]);
+  });
+
+  it('replaces the events of an endpoint, and keeps them when the body has none', async () => {
+    const { save, subscriptions } = await start();
+    await save({ ...phone, events: ['stuck', 'available'] });
+    expect(await save({ ...phone, events: ['stuck'] })).toEqual({ status: 200, body: { events: ['stuck'] } });
+    const next = { endpoint: phone.endpoint, keys: laptop.keys };
+    expect(await save(next)).toEqual({ status: 200, body: { events: ['stuck'] } });
+    expect(subscriptions()).toEqual([{ ...next, events: ['stuck'] }]);
+  });
+
+  it('gives a saved subscription with no events the downloads of the titles with the bell', async () => {
+    const { app, save, subscriptions } = await start();
+    app.db.data.push.subscriptions = [phone];
+    expect(await save(phone)).toEqual({ status: 200, body: { events: bell } });
+    expect(subscriptions()).toEqual([{ ...phone, events: bell }]);
+  });
+
+  it.each<[string, unknown]>([
+    ['that are text', 'stuck'],
+    ['that are an object', { stuck: true }],
+    ['that are null', null],
+    ['with an unknown type', ['stuck', 'test']],
+    ['with a value that is not text', ['stuck', 42]],
+  ])('refuses events %s, and changes nothing', async (_name, events) => {
+    const { app, save, subscriptions } = await start();
+    const saved = { ...phone, events: ['available' as const] };
+    app.db.data.push.subscriptions = [saved];
+    for (const subscription of [{ ...phone, keys: laptop.keys }, laptop]) {
+      expect(await save({ ...subscription, events })).toEqual({ status: 400, body: { error: 'invalid_subscription' } });
+    }
+    expect(subscriptions()).toEqual([saved]);
   });
 
   it.each<[string, unknown]>([
@@ -236,7 +279,7 @@ describe('keys', () => {
 });
 
 describe('events', () => {
-  it('sends only title_downloaded to push', async () => {
+  it('sends only title_downloaded to a subscription with no events', async () => {
     const db = await open('unused.json');
     Object.assign(db.data, emptyData());
     db.data.webhooks = (['available', 'stuck', 'title_downloaded'] as const).map((type) => ({ id: type, type, url: 'http://receiver.test/hook' }));
@@ -253,6 +296,81 @@ describe('events', () => {
       { endpoint: laptop.subscription.endpoint, event: EVENT },
     ]);
     expect(jobsOf(db, 'webhook.deliver')).toHaveLength(3);
+  });
+
+  // One subscription for each selection. Its name is the last part of its endpoint.
+  const SELECTIONS: Record<string, WebhookEventType[] | undefined> = {
+    old: undefined,
+    stuck: ['stuck'],
+    completed: ['available'],
+    bell: ['title_downloaded'],
+    both: ['available', 'title_downloaded'],
+    all: ['stuck', 'available', 'title_downloaded'],
+  };
+
+  // A download of a title with the bell is one notice, so a subscription with both types gets only "available".
+  it.each<[string, boolean, Record<string, WebhookEventType[]>]>([
+    ['with the bell', true, { old: ['title_downloaded'], stuck: ['stuck'], completed: ['available'], bell: ['title_downloaded'], both: ['available'], all: ['stuck', 'available'] }],
+    ['without the bell', false, { old: [], stuck: ['stuck'], completed: ['available'], bell: [], both: ['available'], all: ['stuck', 'available'] }],
+  ])('sends each subscription the events that it has, for a title %s', async (_name, notify, expected) => {
+    const db = await open('unused.json');
+    Object.assign(db.data, emptyData());
+    const types = ['stuck', 'available', 'title_downloaded'] as const;
+    db.data.webhooks = types.map((type) => ({ id: type, type, url: 'http://receiver.test/hook' }));
+    db.data.push.subscriptions = Object.entries(SELECTIONS).map(([name, events]) => ({ ...browser(`https://push.test/${name}`).subscription, ...(events && { events }) }));
+    db.data.titles['tv:1'] = { ...series(), notify };
+    const { queue, finish } = downloads({ enqueue, now: () => NOW });
+
+    move(queue, queue.ensure('tv:1', 1, 2), { reason: { code: 'file_not_found' } }, 'import blocked');
+    finish();
+
+    const sent = jobsOf(db).map((job) => job.payload as Payload);
+    const typesOf = (name: string) => sent.filter((payload) => payload.endpoint.endsWith(`/${name}`)).map((payload) => payload.event.type);
+    expect(Object.fromEntries(Object.keys(SELECTIONS).map((name) => [name, typesOf(name)]))).toEqual(expected);
+    // The webhooks do not change: each one gets its event.
+    expect(jobsOf(db, 'webhook.deliver').map((job) => (job.payload as DeliveryPayload).event.type)).toEqual(notify ? types : ['stuck', 'available']);
+  });
+
+  const ALL: WebhookEventType[] = ['stuck', 'available', 'title_downloaded', 'upgraded', 'torrent_deleted'];
+  const webhooksOfAll = () => ALL.map((type) => ({ id: type, type, url: 'http://receiver.test/hook' }));
+
+  it.each([AUTO_UPGRADE, USER_UPGRADE])('sends one upgraded notice to a subscription that has it, after the %s', async (reason) => {
+    const db = await open('unused.json');
+    Object.assign(db.data, emptyData());
+    db.data.webhooks = webhooksOfAll();
+    const selections: Record<string, WebhookEventType[]> = { upgraded: ['upgraded'], all: ALL, completed: ['available'], bell: ['title_downloaded'] };
+    db.data.push.subscriptions = Object.entries(selections).map(([name, events]) => ({ ...browser(`https://push.test/${name}`).subscription, events }));
+    db.data.titles['tv:1'] = series();
+    const { queue, finish } = downloads({ enqueue, now: () => NOW });
+    const typesOf = (name: string) => jobsOf(db).map((job) => job.payload as Payload).filter((payload) => payload.endpoint.endsWith(`/${name}`)).map((payload) => payload.event.type);
+    const sent = () => Object.fromEntries(Object.keys(selections).map((name) => [name, typesOf(name)]));
+    const hooks = () => jobsOf(db, 'webhook.deliver').map((job) => (job.payload as DeliveryPayload).event.type).sort();
+
+    // A normal download is not an upgrade.
+    finish();
+    expect(sent()).toEqual({ upgraded: [], all: ['available'], completed: ['available'], bell: ['title_downloaded'] });
+    expect(hooks()).toEqual(['available', 'title_downloaded']);
+
+    db.data.jobs = {};
+    expect(queue.request(queue.ensure('tv:1', 1, 2), reason)).toBe(true);
+    finish();
+    expect(sent()).toEqual({ upgraded: ['upgraded'], all: ['upgraded'], completed: ['available'], bell: ['title_downloaded'] });
+    expect(hooks()).toEqual(['available', 'title_downloaded', 'upgraded']);
+  });
+
+  it('sends torrent_deleted only to the webhook and the subscription of that type', async () => {
+    const db = await open('unused.json');
+    Object.assign(db.data, emptyData());
+    db.data.webhooks = webhooksOfAll();
+    const [phone, laptop] = [browser('https://push.test/phone').subscription, browser('https://push.test/laptop').subscription];
+    db.data.push.subscriptions = [{ ...phone, events: ['torrent_deleted'] }, laptop];
+    db.data.titles['tv:1'] = series();
+
+    createWebhooks({ enqueue, now: () => NOW }).onDeleted(createQueue(createEvents(), () => {}).ensure('tv:1', 1, 2));
+
+    const event = { ...EVENT, type: 'torrent_deleted' };
+    expect(jobsOf(db).map((job) => job.payload)).toEqual([{ endpoint: phone.endpoint, event }]);
+    expect(jobsOf(db, 'webhook.deliver').map((job) => job.payload)).toEqual([{ webhookId: 'torrent_deleted', event }]);
   });
 });
 
@@ -425,7 +543,7 @@ describe('redaction', () => {
 
     // The routes get the endpoint too.
     const saved = browser(`https://push.example.com/${secret}`).subscription;
-    expect((await api.post('/push/subscriptions', saved)).status).toBe(204);
+    expect((await api.post('/push/subscriptions', saved)).status).toBe(200);
     expect((await api.post('/push/subscriptions', { ...saved, endpoint: `http://push.example.com/${secret}` })).status).toBe(400);
     expect((await api.fetchJson('DELETE', '/push/subscriptions', { endpoint: saved.endpoint })).status).toBe(204);
 
@@ -490,10 +608,10 @@ describe('service worker', () => {
   }
 
   // A movie has no episode.
-  const payload = (language: string, mediaType: 'movie' | 'tv' = 'tv', season = 1, number = 2) => ({
+  const payload = (language: string, mediaType: 'movie' | 'tv' = 'tv', season = 1, number = 2, type: WebhookEventType = 'title_downloaded') => ({
     schemaVersion: 1,
     id: 'event-1',
-    type: 'title_downloaded',
+    type,
     timestamp: '2024-06-01T00:00:00.000Z',
     title: { key: `${mediaType}:1396`, mediaType, name: 'Title Name', year: 2020, ids: { tmdb: 1396, tvdb: null, imdb: null } },
     episode: mediaType === 'tv' ? { season, number, name: 'Episode 2' } : null,
@@ -503,14 +621,24 @@ describe('service worker', () => {
   });
 
   it.each([
-    ['en', 'tv', 1, 2, 'S01E02: Downloaded'],
-    ['es', 'tv', 1, 2, 'S01E02: Descargado'],
-    ['en', 'tv', 12, 105, 'S12E105: Downloaded'],
-    ['en', 'movie', 0, 0, 'Downloaded'],
-    ['es', 'movie', 0, 0, 'Descargado'],
-  ] as const)('shows the title and the download (%s, %s, season %i, episode %i)', (language, mediaType, season, number, body) => {
+    ['title_downloaded', 'en', 'tv', 1, 2, 'S01E02: Downloaded'],
+    ['title_downloaded', 'es', 'tv', 1, 2, 'S01E02: Descargado'],
+    ['title_downloaded', 'en', 'tv', 12, 105, 'S12E105: Downloaded'],
+    ['title_downloaded', 'en', 'movie', 0, 0, 'Downloaded'],
+    ['title_downloaded', 'es', 'movie', 0, 0, 'Descargado'],
+    ['available', 'en', 'tv', 1, 2, 'S01E02: Downloaded'],
+    ['available', 'es', 'movie', 0, 0, 'Descargado'],
+    ['stuck', 'en', 'tv', 1, 2, 'S01E02: Stuck'],
+    ['stuck', 'es', 'tv', 12, 105, 'S12E105: Atascado'],
+    ['stuck', 'en', 'movie', 0, 0, 'Stuck'],
+    ['stuck', 'es', 'movie', 0, 0, 'Atascado'],
+    ['upgraded', 'en', 'tv', 1, 2, 'S01E02: Upgraded'],
+    ['upgraded', 'es', 'movie', 0, 0, 'Mejorado'],
+    ['torrent_deleted', 'en', 'movie', 0, 0, 'Torrent deleted'],
+    ['torrent_deleted', 'es', 'tv', 12, 105, 'S12E105: Torrent borrado'],
+  ] as const)('shows the title and the event (%s, %s, %s, season %i, episode %i)', (type, language, mediaType, season, number, body) => {
     const worker = load();
-    const waitUntil = worker.push(payload(language, mediaType, season, number));
+    const waitUntil = worker.push(payload(language, mediaType, season, number, type));
     expect(worker.showNotification.mock.calls).toEqual([['Title Name', expect.objectContaining({ body, tag: 'event-1' })]]);
     expect(waitUntil.mock.calls).toHaveLength(1);
     expect(waitUntil.mock.calls[0]![0]).toBe(worker.shown);

@@ -264,7 +264,8 @@ export type WebhookEvent = {
 // The delivery job of one webhook. The event is the same for each webhook of its type.
 export type DeliveryPayload = { webhookId: string; event: WebhookEvent };
 // The endpoint is a secret. It never goes to a log or to an API answer.
-export type PushSubscriptionState = { endpoint: string; keys: { p256dh: string; auth: string } };
+// Records from before the choice of types have no `events`.
+export type PushSubscriptionState = { endpoint: string; keys: { p256dh: string; auth: string }; events?: WebhookEventType[] };
 // The delivery job of one subscription.
 export type PushPayload = { endpoint: string; event: WebhookEvent };
 export type WebhookDeps = {

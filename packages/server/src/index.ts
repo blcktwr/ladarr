@@ -75,7 +75,7 @@ const limiter = createLimiter(persist);
 const indexers = createIndexerService(limiter, {}, persist);
 const finder = createFinder({ queue, indexers, enqueue: (input) => worker.enqueue(input), clients });
 const poller = createPoller({ queue, events, clients, enqueue: (input) => worker.enqueue(input) });
-const watch = createWatch({ queue, finder, clients });
+const watch = createWatch({ queue, finder, clients, onDeleted: webhooks.onDeleted });
 const importStatus = createImportStatus(events);
 const worker = createWorker(
   save,

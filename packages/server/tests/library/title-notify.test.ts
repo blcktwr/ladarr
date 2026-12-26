@@ -137,7 +137,7 @@ describe('the notice of a download', () => {
 
   it('comes from the hook of the queue, with no job of its own', async () => {
     const { webhooks } = await start();
-    expect(Object.keys(webhooks)).toEqual(['onState']);
+    expect(Object.keys(webhooks)).toEqual(['onState', 'onDeleted']);
     expect(Object.keys(jobHandlers({ finder: {} } as never))).not.toContain('episode.notify');
   });
 

@@ -6,10 +6,11 @@ import { endOfDay } from './dates.ts';
 import { bannedKey } from '../helpers/banned.ts';
 import { outboundFetch } from './http.ts';
 import { log } from './log.ts';
-import { PUSH } from './push.ts';
+import { eventsOf, PUSH } from './push.ts';
 import type { QueueState } from '@ladarr/shared/queue';
 import { reasonInfo } from './reasons.ts';
-import type { DeliveryPayload, EventType, PushPayload, StateHook, WebhookDeps, WebhookEvent } from '../types.ts';
+import { autoUpgrading } from '../library/downloads/queue.ts';
+import type { DeliveryPayload, EventType, PushPayload, QueueEntry, StateHook, WebhookDeps, WebhookEvent } from '../types.ts';
 
 // Raise this number when a receiver must change to read the body of an event.
 export const EVENT_SCHEMA_VERSION = 1;
@@ -51,13 +52,17 @@ export async function send(url: string, event: WebhookEvent, { signal, timeoutMs
   }
 }
 
-// Makes the events and puts each one in a durable delivery job for each webhook of its type. The download of a title
-// with the bell goes to each subscription of Web Push too.
+// Makes the events and puts each one in a durable delivery job for each webhook of its type, and for each subscription of
+// Web Push that selected the type.
 // Nothing here waits for the network.
 export function createWebhooks({ enqueue, now = Date.now }: WebhookDeps) {
-  function emit(type: WebhookEventType, fields: Parameters<typeof newEvent>[2]) {
+  // A subscription that selected a type of `unless` gets no push of this type: the other one covers it.
+  function emit(type: WebhookEventType, fields: Parameters<typeof newEvent>[2], unless: WebhookEventType[] = []) {
     const targets = db.data.webhooks.filter((webhook) => webhook.type === type);
-    const subscriptions = type === 'title_downloaded' ? db.data.push.subscriptions : [];
+    const subscriptions = db.data.push.subscriptions.filter((subscription) => {
+      const events = eventsOf(subscription);
+      return events.includes(type) && !unless.some((other) => events.includes(other));
+    });
     if (!targets.length && !subscriptions.length) return;
     // shortcut: this counts all jobs for each event. Fine for thousands of jobs, so keep a counter if it is not.
     let pending = Object.values(db.data.jobs).filter((job) => (job.type === DELIVER || job.type === PUSH) && job.state !== 'failed').length;
@@ -73,6 +78,19 @@ export function createWebhooks({ enqueue, now = Date.now }: WebhookDeps) {
     }
   }
 
+  // The title and the episode of a target, for an event. Nothing for a banned title.
+  function targetOf(entry: QueueEntry) {
+    if (bannedKey(entry.titleKey)) return;
+    const title = db.data.titles[entry.titleKey];
+    const [mediaType, tmdbId] = entry.titleKey.split(':') as [MediaType, string];
+    const episode = title?.episodes.find((e) => e.season === entry.season && e.number === entry.number);
+    const fields = {
+      title: { key: entry.titleKey, mediaType, name: title?.meta.title ?? null, year: title?.meta.year ?? null, ids: { tmdb: Number(tmdbId), tvdb: title?.meta.tvdbId ?? null, imdb: title?.meta.imdbId ?? null } },
+      episode: entry.season === null || entry.number === null ? null : { season: entry.season, number: entry.number, name: episode?.name ?? null },
+    };
+    return { title, episode, fields };
+  }
+
   // The hook of the queue. An error here must never reach the import.
   const onState: StateHook = (entry, before) => {
     try {
@@ -82,19 +100,17 @@ export function createWebhooks({ enqueue, now = Date.now }: WebhookDeps) {
       // second one either.
       const blocked = entry.state.kind === 'blocked' && before.kind !== 'blocked' && before.kind !== 'paused';
       if (!imported && !blocked) return;
-      if (bannedKey(entry.titleKey)) return;
-      const title = db.data.titles[entry.titleKey];
-      const [mediaType, tmdbId] = entry.titleKey.split(':') as [MediaType, string];
-      const episode = title?.episodes.find((e) => e.season === entry.season && e.number === entry.number);
-      const fields = {
-        title: { key: entry.titleKey, mediaType, name: title?.meta.title ?? null, year: title?.meta.year ?? null, ids: { tmdb: Number(tmdbId), tvdb: title?.meta.tvdbId ?? null, imdb: title?.meta.imdbId ?? null } },
-        episode: entry.season === null || entry.number === null ? null : { season: entry.season, number: entry.number, name: episode?.name ?? null },
-      };
+      const target = targetOf(entry);
+      if (!target) return;
+      const { title, episode, fields } = target;
       if (imported) {
-        emit('available', fields);
+        // One import makes one push: the most specific type that the browser selected.
+        const upgraded: WebhookEventType[] = autoUpgrading(entry) ? ['upgraded'] : [];
+        if (upgraded.length) emit('upgraded', fields);
+        emit('available', fields, upgraded);
         // An episode with no air date counts as a new one, as in the Future policy.
         const old = title?.notifyFrom !== undefined && episode?.airDate && endOfDay(episode.airDate.slice(0, 10)) < title.notifyFrom;
-        if (title?.notify && !old) emit('title_downloaded', fields);
+        if (title?.notify && !old) emit('title_downloaded', fields, ['available', ...upgraded]);
       } else {
         const code = (entry.state as Extract<QueueState, { kind: 'blocked' }>).problem.code;
         emit('stuck', { ...fields, reason: { code, message: reasonInfo(code, fields.episode ? 'episode' : 'movie').message } });
@@ -104,5 +120,15 @@ export function createWebhooks({ enqueue, now = Date.now }: WebhookDeps) {
     }
   };
 
-  return { onState };
+  // The hook of the watch: the tracker deleted the torrent of this target, and a new search starts. An error here must never stop the watch.
+  const onDeleted = (entry: QueueEntry) => {
+    try {
+      const target = targetOf(entry);
+      if (target) emit('torrent_deleted', target.fields);
+    } catch (error) {
+      log.error('could not make a webhook event', { error });
+    }
+  };
+
+  return { onState, onDeleted };
 }
