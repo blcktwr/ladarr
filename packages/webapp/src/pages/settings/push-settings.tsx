@@ -15,6 +15,13 @@ const LABELS: Record<WebhookEventType, string> = {
   upgraded: 'A title is upgraded',
   torrent_deleted: 'A torrent is deleted and needs a replacement',
 };
+const DESCRIPTIONS: Record<WebhookEventType, string> = {
+  stuck: 'A problem stops the search, the download, or the import of a title.',
+  available: 'ladarr adds a downloaded file of any title to the library.',
+  title_downloaded: 'ladarr downloads a movie, or a new episode of a series, that has the bell on.',
+  upgraded: 'ladarr replaces a file in the library with a better file.',
+  torrent_deleted: 'The tracker deletes a torrent, and ladarr searches for a replacement.',
+};
 const TYPES = Object.keys(LABELS) as WebhookEventType[];
 
 const current = async () => (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
@@ -94,6 +101,7 @@ export function PushSettings() {
           <Checkbox
             key={type}
             label={t(LABELS[type])}
+            description={t(DESCRIPTIONS[type])}
             checked={events.includes(type)}
             disabled={disabled}
             onCheckedChange={(on) => void change(TYPES.filter((item) => (item === type ? on : events.includes(item))))}
