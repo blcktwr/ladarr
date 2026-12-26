@@ -9,7 +9,7 @@ import { ModalActions } from '../../components/modal-actions.tsx';
 import { getLanguage, t } from '../../i18n/index.ts';
 import { api } from '../../lib/api.ts';
 import { describeError } from '../../lib/format.ts';
-import { languageName } from '../../lib/languages.ts';
+import { languageFlag, languageName } from '../../lib/languages.ts';
 
 const useSubtitles = () => useQuery<SubtitlesResponse>({ queryKey: ['/subtitles'] });
 
@@ -129,6 +129,13 @@ export function LanguageProfiles() {
     </Modal>
   );
 
+  // One badge for both defaults of a profile.
+  function defaultBadge(id: string) {
+    const movie = defaults?.movie === id;
+    const tv = defaults?.tv === id;
+    return (movie || tv) && <Badge>{t(movie && tv ? 'Default' : movie ? 'Movies' : 'Series')}</Badge>;
+  }
+
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 w-full">
       {message && <Alert tone="danger">{message}</Alert>}
@@ -141,16 +148,15 @@ export function LanguageProfiles() {
           title={t('Language profiles')}
           action={add}
           loading={!data}
-          columns={[{ label: t('Name') }, { label: t('Languages') }, { label: t('Actions'), align: 'end' }]}
+          columns={[{ label: t('Name'), width: '30%' }, { label: t('Languages') }, { label: t('Actions'), align: 'end', width: '7rem' }]}
           rows={data?.profiles.map((profile) => ({
             key: profile.id,
             cells: [
               <div className="flex flex-wrap items-center gap-3">
                 <strong>{profile.name}</strong>
-                {defaults?.movie === profile.id && <Badge>{t('Movies default')}</Badge>}
-                {defaults?.tv === profile.id && <Badge>{t('Series default')}</Badge>}
+                {defaultBadge(profile.id)}
               </div>,
-              profile.languages.map(languageName).join(', '),
+              profile.languages.map((code) => [languageFlag(code), languageName(code)].filter(Boolean).join('\u00a0')).join(', '),
               <ActionMenu
                 label={t('Actions for {name}', { name: profile.name })}
                 items={[

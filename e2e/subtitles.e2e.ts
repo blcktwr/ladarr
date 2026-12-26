@@ -62,8 +62,10 @@ test('a language profile gets the subtitle of a new download, and the title page
   await profile.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(profile).toBeHidden();
   const profiles = page.getByRole('table', { name: 'Language profiles' });
-  await expect(profiles.getByText('Movies default')).toBeVisible();
-  await expect(profiles.getByText('Series default')).toHaveCount(0);
+  // The name cell has the name and at most one badge. The next cell has the flag and the name of each language.
+  const nameCell = profiles.getByRole('cell').first();
+  await expect(nameCell).toHaveText('Spanish and EnglishMovies');
+  await expect(profiles.getByRole('cell').nth(1)).toHaveText('🇪🇸 Spanish, 🇺🇸 English');
   await expect(noProfile).toHaveCount(0);
 
   // The edit modal shows the current defaults. A checked box sets the default, and an unchecked box clears it.
@@ -80,16 +82,18 @@ test('a language profile gets the subtitle of a new download, and the title page
     await expect(edit).toBeHidden();
   };
   const movieId = (await saved()).defaultProfiles.movie;
-  for (const [movie, tv] of [[false, true], [true, false]] as const) {
+  let was = { movie: true, tv: false };
+  // Series only, both, neither, and movies only. The next steps start from the last one.
+  for (const [movie, tv, badge] of [[false, true, 'Series'], [true, true, 'Default'], [false, false, ''], [true, false, 'Movies']] as const) {
     await openEdit('Spanish and English');
-    await expect(movies).toBeChecked({ checked: !movie });
-    await expect(series).toBeChecked({ checked: !tv });
+    await expect(movies).toBeChecked({ checked: was.movie });
+    await expect(series).toBeChecked({ checked: was.tv });
     await movies.setChecked(movie);
     await series.setChecked(tv);
     await save();
-    await expect(profiles.getByText('Movies default')).toHaveCount(Number(movie));
-    await expect(profiles.getByText('Series default')).toHaveCount(Number(tv));
+    await expect(nameCell).toHaveText(`Spanish and English${badge}`);
     expect((await saved()).defaultProfiles).toEqual({ movie: movie ? movieId : null, tv: tv ? movieId : null });
+    was = { movie, tv };
   }
 
   // A box that the person did not change does not touch the default of another profile.

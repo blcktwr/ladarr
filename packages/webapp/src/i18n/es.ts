@@ -1152,8 +1152,6 @@ export const es: Record<string, string> = {
   // The subtitle settings and the subtitles of a title
   'Language profiles': 'Perfiles de idioma',
   'Languages': 'Idiomas',
-  'Movies default': 'Predeterminado para películas',
-  'Series default': 'Predeterminado para series',
   'Default for movies': 'Predeterminado para películas',
   'Default for series': 'Predeterminado para series',
   'Add a language profile': 'Agregar un perfil de idioma',
