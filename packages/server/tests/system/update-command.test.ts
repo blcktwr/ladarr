@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { afterAll, describe, expect, it, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { UPDATE_EXIT_CODE } from '../../src/system/exit.ts';
 import { until } from '../helpers/test-pipeline.ts';
 
@@ -25,42 +25,50 @@ const stubs = {
   ln: record('ln'),
 };
 
-// Runs a copy of the real script, next to a fake tools.sh, with the stubs first in PATH.
-function update({ uid = '0', version = '', nodeExit = '0', toolsExit = '0', symlink = false } = {}) {
-  const dir = fresh();
-  const bin = join(dir, 'app', 'bin');
-  const path = join(dir, 'stubs');
+// The executables are made once for the file: macOS checks each new executable on its first run, and that is slow.
+const bin = join(base, 'app', 'bin');
+const path = join(base, 'stubs');
+const script = join(bin, 'update');
+const link = join(base, 'update');
+
+function install() {
   mkdirSync(bin, { recursive: true });
   mkdirSync(path);
-  const script = join(bin, 'update');
   copyFileSync(join(server, 'bin', 'update'), script);
   // Not executable: only `sh tools.sh` can run it.
   writeFileSync(join(bin, 'tools.sh'), `printf 'tools.sh\\t%s\\n' "$0" >> "$CALLS"\necho 'tools ran'\nexit "$FAKE_TOOLS_EXIT"\n`);
   for (const [name, body] of Object.entries(stubs)) writeFileSync(join(path, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  symlinkSync(script, link);
+}
+
+// Runs a copy of the real script, next to a fake tools.sh, with the stubs first in PATH.
+function update({ uid = '0', version = '', nodeExit = '0', toolsExit = '0', symlink = false } = {}) {
+  const dir = fresh();
   const log = join(dir, 'calls');
   writeFileSync(log, '');
-  if (symlink) symlinkSync(script, join(dir, 'update'));
 
-  const result = spawnSync(symlink ? join(dir, 'update') : script, [], {
+  const result = spawnSync(symlink ? link : script, [], {
     cwd: dir,
     env: { PATH: `${path}:/usr/bin:/bin`, CALLS: log, FAKE_UID: uid, FAKE_VERSION: version, FAKE_NODE_EXIT: nodeExit, FAKE_TOOLS_EXIT: toolsExit },
     encoding: 'utf8',
     timeout: 10_000,
   });
   const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => line.split('\t'));
-  return { ...result, bin, calls, names: calls.map((call) => call[0]) };
+  return { ...result, calls, names: calls.map((call) => call[0]) };
 }
 
-function expectToolsAndLink({ bin, calls }: ReturnType<typeof update>) {
+function expectToolsAndLink({ calls }: ReturnType<typeof update>) {
   expect(calls).toContainEqual(['tools.sh', join(bin, 'tools.sh')]);
   expect(calls).toContainEqual(['ln', '-sf', join(bin, 'update'), '/usr/local/bin/update']);
 }
 
 describe('update command', () => {
+  beforeAll(install);
+
   it('is an executable sh script', () => {
-    const script = join(server, 'bin', 'update');
-    expect(statSync(script).mode & 0o111).not.toBe(0);
-    expect(readFileSync(script, 'utf8').split('\n')[0]).toBe('#!/bin/sh');
+    const real = join(server, 'bin', 'update');
+    expect(statSync(real).mode & 0o111).not.toBe(0);
+    expect(readFileSync(real, 'utf8').split('\n')[0]).toBe('#!/bin/sh');
   });
 
   it('refuses a user that is not root, and runs nothing', () => {
@@ -77,7 +85,7 @@ describe('update command', () => {
   });
 
   it('runs update.ts with node as the user node', () => {
-    const { bin, calls } = update();
+    const { calls } = update();
     expect(calls[0]?.slice(0, 5)).toEqual(['su', 'node', '-s', '/bin/sh', '-c']);
     const file = calls.find(([name]) => name === 'node')?.at(-1);
     expect(resolve(file!)).toBe(join(bin, '..', 'src', 'system', 'update.ts'));
