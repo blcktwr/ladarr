@@ -88,12 +88,22 @@ function ReplaceAllFix({ ids, run }: { ids: string[]; run: Run }) {
 
 const retryActions = new Set<QueueResolution['action']>(['retry', 'retry_fetch', 'retry_send', 'check_download', 'retry_import']);
 const OpenMatch = createContext<(request: MatchRequest) => void>(() => {});
-const Attach = createContext<(item: QueueResolution) => void>(() => {});
+const Attach = createContext<(item: QueueResolution) => Promise<void>>(async () => {});
+
+function AttachFix({ item }: { item: QueueResolution }) {
+  const attach = useContext(Attach);
+  const [pending, setPending] = useState(false);
+  async function run() {
+    setPending(true);
+    await attach(item);
+    setPending(false);
+  }
+  return <Button pending={pending} onClick={() => void run()}>{t(item.label)}</Button>;
+}
 
 // The server supplies each action and its explicit target scope.
 function EntryFix({ entry, entries = [entry], actions = entry.actions, rejected, run }: { entry: QueueEntryView; entries?: QueueEntryView[]; actions?: QueueResolution[]; rejected?: MatchRequest['rejected']; run: Run }) {
   const openMatch = useContext(OpenMatch);
-  const attach = useContext(Attach);
   return (
     <>
       {actions?.map((item) => {
@@ -106,7 +116,7 @@ function EntryFix({ entry, entries = [entry], actions = entry.actions, rejected,
           case 'use_existing':
             return <Button key={action} aria-haspopup="dialog" onClick={() => openMatch({ entry: target, ids: item.ids, entries, fileSource: item.fileSource, fixedSource: action === 'use_existing', rejected: action === 'match' ? rejected : undefined })}>{t(item.label)}</Button>;
           case 'attach':
-            return <Button key={action} onClick={() => attach(item)}>{t(item.label)}</Button>;
+            return <AttachFix key={`${action}:${item.source}`} item={item} />;
           case 'replace':
             return <ReplaceAllFix key={item.action} ids={item.ids} run={run} />;
           case 'settings':
@@ -961,16 +971,17 @@ function QueueView() {
     if (!queue.isPlaceholderData && page > pages - 1) setPage(pages - 1);
   }, [page, pages, queue.isPlaceholderData]);
 
+  const reload = useCallback(() => Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['/queue/summary'] }),
+    queryClient.invalidateQueries({ queryKey: [pageKey(filtersRef.current, pageRef.current)] }),
+    queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith('/queue/groups/') }),
+  ]), [queryClient]);
   // Changes arrive together. A short wait joins a burst into one load of the page, the groups, and the summary.
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const refresh = useCallback(() => {
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      void queryClient.invalidateQueries({ queryKey: ['/queue/summary'] });
-      void queryClient.invalidateQueries({ queryKey: [pageKey(filtersRef.current, pageRef.current)] });
-      void queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith('/queue/groups/') });
-    }, 300);
-  }, [queryClient]);
+    timer.current = setTimeout(() => void reload(), 300);
+  }, [reload]);
   useLive('queue.changed', refresh);
   // The client reports the part of each file at every poll, and the rows show it.
   useLive('queue.progress', refresh);
@@ -1020,11 +1031,11 @@ function QueueView() {
     try {
       const { version } = await api<AttachPreview>(path, { method: 'POST', body: { ...body, preview: true } });
       await api(path, { method: 'POST', body: { ...body, version } });
-      refresh();
     } catch {
-      refresh();
       setAnnouncement(t('The action did not complete.'));
     }
+    // The button waits for this load, so it stays off until the queue shows the result.
+    await reload();
   }
 
   // An action on a group, or on a shared download, shows every target that it changes before it starts.
