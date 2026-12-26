@@ -88,18 +88,17 @@ export function describeProbe(data: ProbeRaw): FileDetails {
   };
 }
 
-// The subtitle files next to a video: their names start with the name of the video. The rows of the language profile
-// show the files that the record holds, so these do not show again.
+// The subtitle files next to a video: their names start with the name of the video.
 async function subtitleFiles(abs: string, file: MediaFile) {
   const stem = `${parse(abs).name}.`;
-  const held = new Set(fileRow(file).subtitles ? file.subtitles!.map((item) => item.path) : []);
   const entries = await readdir(dirname(abs), { withFileTypes: true });
   return entries
     .filter(({ name }) => name.startsWith(stem) && SUBTITLE_FILE.test(name))
-    .filter((entry) => !entry.isDirectory() && !held.has(join(dirname(file.path), entry.name)))
+    .filter((entry) => !entry.isDirectory())
     .map(({ name }) => {
       const [code] = name.slice(stem.length).split('.').slice(0, -1);
-      return { codec: extname(name).slice(1).toLowerCase(), language: languageCode(code ?? '') ?? 'und', file: name };
+      const source = file.subtitles?.find((item) => item.path === join(dirname(file.path), name) && item.source !== 'file')?.source;
+      return { codec: extname(name).slice(1).toLowerCase(), language: languageCode(code ?? '') ?? 'und', file: name, ...(source && { source }) };
     })
     .sort((a, b) => a.file.localeCompare(b.file));
 }

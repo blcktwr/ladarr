@@ -285,32 +285,35 @@ describe('the subtitles in the details of a file', () => {
     expect(await subtitlesOf([...others, `${STEM}.es.srt`])).toEqual([...TRACKS, external('es.srt', 'srt', 'es')]);
   });
 
-  it('does not repeat a file that the record holds when the title has a language profile', async () => {
+  it('lists the files that the record holds too, with the source of the files that ladarr wrote, with or without a language profile', async () => {
     const names = ['en.ass', 'en.srt', 'es.forced.srt', 'es.srt'].map((suffix) => `${STEM}.${suffix}`);
     const record: Partial<MediaFile> = {
       subtitles: [
         { language: 'es', source: 'opensubtitlescom', path: `Subbed/${STEM}.es.srt`, sync: 'match' },
+        { language: 'es', source: 'subdl', path: `Subbed/${STEM}.es.forced.srt` },
         { language: 'en', source: 'file', path: `Subbed/${STEM}.en.srt` },
-        { language: 'en', source: 'embedded' },
+        // The same name in another folder is not the same file.
+        { language: 'en', source: 'opensubtitlescom', path: `Other/${STEM}.en.ass` },
+        // A file that is not on the disk, and a track that ffprobe does not find. Neither makes an item.
+        { language: 'de', source: 'opensubtitlescom', path: `Subbed/${STEM}.de.srt` },
+        { language: 'fr', source: 'embedded' },
       ],
     };
-    const all = [...TRACKS, external('en.ass', 'ass', 'en'), external('en.srt', 'srt', 'en'), external('es.forced.srt', 'srt', 'es'), external('es.srt', 'srt', 'es')];
-    const notHeld = [...TRACKS, external('en.ass', 'ass', 'en'), external('es.forced.srt', 'srt', 'es')];
+    const all = [
+      ...TRACKS,
+      external('en.ass', 'ass', 'en'),
+      external('en.srt', 'srt', 'en'),
+      { ...external('es.forced.srt', 'srt', 'es'), source: 'subdl' },
+      { ...external('es.srt', 'srt', 'es'), source: 'opensubtitlescom' },
+    ];
     const show = db.data.titles['tv:1']!;
-    const defaults = db.data.settings.subtitles.defaultProfiles;
-    db.data.languageProfiles.demo = { id: 'demo', name: 'Demo', languages: ['es', 'en'] };
+    db.data.languageProfiles.demo = { id: 'demo', name: 'Demo', languages: ['es', 'en', 'ja'] };
     try {
       expect(await subtitlesOf(names, record)).toEqual(all);
-      // The profile of the title.
       show.languageProfile = 'demo';
-      expect(await subtitlesOf(names, record)).toEqual(notHeld);
-      // The default profile of the series.
-      delete show.languageProfile;
-      defaults.tv = 'demo';
-      expect(await subtitlesOf(names, record)).toEqual(notHeld);
+      expect(await subtitlesOf(names, record)).toEqual(all);
     } finally {
       delete show.languageProfile;
-      defaults.tv = null;
       delete db.data.languageProfiles.demo;
     }
   });

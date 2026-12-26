@@ -46,7 +46,12 @@ for (const mediaType of ['movie', 'tv'] as const) {
         { language: 'fr', source: 'opensubtitlescom', path: 'Library.File.1.1080p.WEB-DL.fr.srt', sync: 'synced' },
         { language: 'de', source: 'opensubtitlescom', path: 'Library.File.1.1080p.WEB-DL.de.srt', sync: 'none' },
         { language: 'it', source: 'embedded' },
+        // The badge names a language one time, and leaves out a subtitle with no language.
+        { language: 'es', source: 'file', path: 'Library.File.1.1080p.WEB-DL.es.forced.srt' },
+        { language: 'und', source: 'file', path: 'Library.File.1.1080p.WEB-DL.srt' },
       ];
+      // Only these files of the record are on the disk.
+      for (const language of ['es', 'en', 'fr']) writeFileSync(join(series ? stack.folders.tv : stack.folders.movies, `Library.File.1.1080p.WEB-DL.${language}.srt`), 'subtitle');
       writeFileSync(database, JSON.stringify(data));
       await stack.server.start();
 
@@ -58,6 +63,15 @@ for (const mediaType of ['movie', 'tv'] as const) {
       await expect(web).toHaveText(`WEB-DL 1080p (${series ? '10' : '5'} B)`);
       await expect(other).toHaveText(`${otherQuality} (5 B)`);
       await expect(page.getByRole('button', { name: /^Show details of / })).toHaveCount(2);
+
+      // The subtitle badge names the languages that the title has, sorted by name. Japanese is missing, so it does not show.
+      const subtitleBadge = page.getByText('English, French, German, Italian, Spanish', { exact: true });
+      await expect(subtitleBadge).toBeVisible();
+      // It is text only, with the neutral tone of the quality badges, and a click opens no dialog.
+      await expect(page.getByRole('button').filter({ hasText: 'English, French' })).toHaveCount(0);
+      await expect(subtitleBadge).toHaveCSS('background-color', await web.evaluate((element) => getComputedStyle(element).backgroundColor));
+      await subtitleBadge.click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
 
       await web.click();
       const dialog = page.getByRole('dialog', { name: 'Downloaded file 1080p', exact: true });
@@ -82,14 +96,14 @@ for (const mediaType of ['movie', 'tv'] as const) {
         await expect(panel.getByText('release/other.mkv', { exact: true })).toBeVisible();
       }
 
-      // The tab Subtitles has the file picker for a series, and a table of the languages for the file that the search read.
+      // The tab Subtitles has the file picker for a series, and a table of the subtitles that exist for the file.
       const subtitles = dialog.getByRole('tab', { name: 'Subtitles', exact: true });
       const subtitlesPanel = dialog.getByRole('tabpanel', { name: 'Subtitles' });
       const empty = subtitlesPanel.getByText('No subtitle was read for this file.', { exact: true });
       const table = subtitlesPanel.getByRole('table', { name: 'Subtitles' });
       await subtitles.click();
       if (series) {
-        // The file of S01E02 is the one that is chosen, and the search did not read it.
+        // The file of S01E02 is the one that is chosen, and it has no subtitle.
         await expect(picker).toBeVisible();
         await expect(empty).toBeVisible();
         await expect(table).toHaveCount(0);
@@ -102,16 +116,13 @@ for (const mediaType of ['movie', 'tv'] as const) {
       // The client of the torrent of this file is gone, so its file list cannot be read.
       const noList = subtitlesPanel.getByText('The file list of the torrent is not available.', { exact: true });
       await expect(noList).toBeVisible();
-      await expect(table.getByRole('columnheader')).toHaveText(['Language', 'Source', 'Sync']);
-      // The rows are sorted by the name of the language, not by its flag. A missing source and a sync that is not known show as Missing
-      // and as an empty cell.
+      await expect(table.getByRole('columnheader')).toHaveText(['Language', 'Source']);
+      // The rows are sorted by the name of the language, not by its flag. Only the files on the disk show: no row comes from
+      // the record or the profile alone. A file that ladarr did not write has its name as its source.
       await expect(table.getByRole('cell')).toHaveText([
-        '🇺🇸 English', 'File', '',
-        '🇫🇷 French', 'OpenSubtitles.com', 'Synced',
-        '🇩🇪 German', 'OpenSubtitles.com', 'Not synced',
-        '🇮🇹 Italian', 'In the video', '',
-        '🇯🇵 Japanese', 'Missing', '',
-        '🇪🇸 Spanish', 'OpenSubtitles.com', 'Hash match',
+        '🇺🇸 English', 'Library.File.1.1080p.WEB-DL.en.srt',
+        '🇫🇷 French', 'OpenSubtitles.com',
+        '🇪🇸 Spanish', 'OpenSubtitles.com',
       ]);
 
       await dialog.getByText('Close', { exact: true }).click();
@@ -200,13 +211,17 @@ esac
       // The client of the other file is gone, so its torrent cannot be read.
       record('other', otherVideo, 'retired');
       data.titles['movie:2']!.fileId = 'main';
+      // The record holds a file that ladarr wrote, a file that is not on the disk, and a track that the search read.
+      data.files.main!.subtitles = [
+        { language: 'es', source: 'opensubtitlescom', path: `${stem}.es.srt`, sync: 'match' },
+        { language: 'de', source: 'opensubtitlescom', path: `${stem}.de.srt`, sync: 'match' },
+        { language: 'en', source: 'embedded' },
+      ];
+      // The search read the other file, and it found nothing.
+      data.files.other!.subtitles = [];
       if (profile) {
         data.languageProfiles.demo = { id: 'demo', name: 'Demo', languages: ['es', 'en', 'fr', 'de'] };
         data.titles['movie:2']!.languageProfile = 'demo';
-        data.files.main!.subtitles = [
-          { language: 'es', source: 'opensubtitlescom', path: `${stem}.es.srt`, sync: 'match' },
-          { language: 'en', source: 'embedded' },
-        ];
       }
       writeFileSync(database, JSON.stringify(data));
       await stack.server.start();
@@ -233,32 +248,21 @@ esac
       await dialog.getByRole('tab', { name: 'Subtitles', exact: true }).click();
       const panel = dialog.getByRole('tabpanel', { name: 'Subtitles' });
       const table = panel.getByRole('table', { name: 'Subtitles' });
-      await expect(table.getByRole('columnheader')).toHaveText(['Language', 'Source', 'Sync']);
-      // The rows are sorted by the name of the language, with no name first. For one name, the order is: the profile, the
-      // tracks of the video, the files next to the video, and the files of the torrent.
+      await expect(table.getByRole('columnheader')).toHaveText(['Language', 'Source']);
+      // The rows are sorted by the name of the language, with no name first. For one name, the order is: the tracks of the
+      // video, the files next to the video, and the files of the torrent. The language profile does not change the rows.
       const unnamed = [
-        ['', 'In the video', ''],
-        ['', `${stem}.srt`, ''],
-        ...inTorrent.map((path) => ['', path, '']),
+        ['', 'In the video'],
+        ['', `${stem}.srt`],
+        ...inTorrent.map((path) => ['', path]),
       ];
-      // With the profile, the track in English and the file that the record holds show only in the rows of the profile.
-      const named = profile
-        ? [
-            ['🇺🇸 English', 'In the video', ''],
-            ['🇫🇷 French', 'Missing', ''],
-            ['🇫🇷 French', `${stem}.fr.ass`, ''],
-            ['🇩🇪 German', 'Missing', ''],
-            ['🇪🇸 Spanish', 'OpenSubtitles.com', 'Hash match'],
-            ['🇪🇸 Spanish', 'In the video', ''],
-            ['🇪🇸 Spanish', `${stem}.es.forced.srt`, ''],
-          ]
-        : [
-            ['🇺🇸 English', 'In the video', ''],
-            ['🇫🇷 French', `${stem}.fr.ass`, ''],
-            ['🇪🇸 Spanish', 'In the video', ''],
-            ['🇪🇸 Spanish', `${stem}.es.forced.srt`, ''],
-            ['🇪🇸 Spanish', `${stem}.es.srt`, ''],
-          ];
+      const named = [
+        ['🇺🇸 English', 'In the video'],
+        ['🇫🇷 French', `${stem}.fr.ass`],
+        ['🇪🇸 Spanish', 'In the video'],
+        ['🇪🇸 Spanish', `${stem}.es.forced.srt`],
+        ['🇪🇸 Spanish', 'OpenSubtitles.com'],
+      ];
       await expect(table.getByRole('cell')).toHaveText([...unnamed, ...named].flat());
       await expect(panel.getByText('No subtitle was read for this file.', { exact: true })).toHaveCount(0);
       await expect(panel.getByText('The file list of the torrent is not available.', { exact: true })).toHaveCount(0);
@@ -270,7 +274,7 @@ esac
       await otherDialog.getByRole('tab', { name: 'Subtitles', exact: true }).click();
       const otherPanel = otherDialog.getByRole('tabpanel', { name: 'Subtitles' });
       await expect(otherPanel.getByText('The file list of the torrent is not available.', { exact: true })).toBeVisible();
-      // The search did not read this file, so the profile gives no row either.
+      // The profile gives no row for the languages that this file lacks.
       await expect(otherPanel.getByText('No subtitle was read for this file.', { exact: true })).toBeVisible();
       await expect(otherPanel.getByRole('table')).toHaveCount(0);
     } finally {

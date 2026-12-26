@@ -1196,13 +1196,8 @@ export const es: Record<string, string> = {
   'Include the subtitles that a machine translated.': 'Incluye los subtítulos con traducción automática.',
   'Accept only a valid certificate from the site.': 'Acepta solo un certificado válido del sitio.',
   'Language profile': 'Perfil de idioma',
-  'Show the subtitles': 'Ver los subtítulos',
   'Episode': 'Episodio',
   'In the video': 'En el video',
-  'Sync': 'Sincronización',
-  'Hash match': 'Coincidencia de hash',
-  'Synced': 'Sincronizado',
-  'Not synced': 'Sin sincronizar',
   'The sync tool {name} is not installed.': 'La herramienta de sincronización {name} no está instalada.',
   'Select a different sync tool in Settings.': 'Elige otra herramienta de sincronización en Configuración.',
 };

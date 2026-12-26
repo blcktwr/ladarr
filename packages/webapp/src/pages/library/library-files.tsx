@@ -82,17 +82,7 @@ function FileInfo({ titleKey, fileId }: { titleKey: string; fileId: string }) {
   );
 }
 
-// The two-letter code of the tag of a track, such as `en` for `eng`.
-function shortCode(tag: string) {
-  try {
-    return new Intl.Locale(tag).language;
-  } catch {
-    return tag;
-  }
-}
-
-// Each subtitle of the download: the rows of the language profile, the tracks of the video, the files next to it, and
-// the files of its torrent.
+// Each subtitle that the download has: the tracks of the video, the files next to it, and the files of its torrent.
 function FileSubtitles({ titleKey, file }: { titleKey: string; file: FileRow }) {
   const info = useQuery<{ file: FileRow; details: FileDetails }>({ queryKey: [`/library/${titleKey}/files/${file.id}`] });
   const torrent = useTorrent(`/library/${titleKey}/files/${file.id}/torrent`, file.torrent !== null);
@@ -104,20 +94,17 @@ function FileSubtitles({ titleKey, file }: { titleKey: string; file: FileRow }) 
       <LoadFailed onRetry={() => void info.refetch()} />
     );
   }
-  const profile = file.subtitles ?? [];
   const inVideo = info.data.details.state === 'ok' ? info.data.details.subtitles : [];
-  const found = inVideo
-    .filter((item) => item.file !== undefined || !profile.some((row) => row.source === 'embedded' && row.language === shortCode(item.language)))
-    .map((item) => ({ language: item.language, source: item.file ?? 'embedded', sync: null }));
+  const found = inVideo.map((item) => ({ language: item.language, source: item.source ?? item.file ?? 'embedded' }));
   const folder = `${torrent.data?.name}/`;
   const inTorrent = (torrent.data?.files ?? [])
     .filter(({ path }) => SUBTITLE_FILE.test(path))
-    .map(({ path }) => ({ language: 'und', source: path.startsWith(folder) ? path.slice(folder.length) : path, sync: null }));
-  const rows = [...profile, ...found, ...inTorrent];
+    .map(({ path }) => ({ language: 'und', source: path.startsWith(folder) ? path.slice(folder.length) : path }));
+  const rows = [...found, ...inTorrent];
   return (
     <>
       {torrent.error && <p role="alert">{t('The file list of the torrent is not available.')}</p>}
-      {rows.length > 0 ? <SubtitleTable rows={rows} series={false} /> : <EmptyState>{t('No subtitle was read for this file.')}</EmptyState>}
+      {rows.length > 0 ? <SubtitleTable rows={rows} /> : <EmptyState>{t('No subtitle was read for this file.')}</EmptyState>}
     </>
   );
 }

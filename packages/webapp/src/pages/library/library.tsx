@@ -460,7 +460,7 @@ function TitleHeader({ header, posterSize = 'w342', mediaType, tmdbId, subtitles
                 <div className="flex flex-wrap items-center gap-2">
                   {facts.length > 0 && <Text>{facts.join(' | ')}</Text>}
                   {header.originalLanguage && <LanguageBadge code={header.originalLanguage} />}
-                  {subtitles && <SubtitleBadge subtitles={subtitles} series={mediaType === 'tv'} />}
+                  {subtitles && <SubtitleBadge subtitles={subtitles} />}
                 </div>
               )}
             </div>

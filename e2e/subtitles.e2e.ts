@@ -187,8 +187,10 @@ test('a language profile gets the subtitle of a new download, and the title page
 
   // The title page. The language profile is in the menu More actions, and it is not in the header.
   await page.goto(`${URL_BASE}/catalog/movie/2`);
-  const badge = page.getByRole('button', { name: 'Show the subtitles' });
-  await expect(badge).toContainText('Spanish, English');
+  // The badge names the subtitles that the title has, so the missing English one does not show. It is not a button.
+  const badge = page.getByText('Spanish', { exact: true });
+  await expect(badge).toBeVisible();
+  await expect(page.getByRole('button').filter({ hasText: 'Spanish' })).toHaveCount(0);
   await page.getByRole('button', { name: 'More actions', exact: true }).click();
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem').last()).toHaveText('Subtitles');
@@ -221,22 +223,17 @@ test('a language profile gets the subtitle of a new download, and the title page
   await expect(profileDialog).toBeHidden();
   await expect(page.getByRole('combobox', { name: 'Language profile' })).toHaveCount(0);
 
+  // A click on the badge opens no dialog.
   await badge.click();
-  const details = page.getByRole('dialog', { name: 'Subtitles' });
-  // Each language has its flag.
-  const rows = ['🇺🇸 English', 'Missing', '', '🇪🇸 Spanish', 'OpenSubtitles.com', 'Hash match'];
-  await expect(details.getByRole('cell')).toHaveText(rows);
-  await expect(details.getByRole('columnheader', { name: 'Episode' })).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(details).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'Subtitles' })).toHaveCount(0);
 
-  // The tab Subtitles of the downloaded file has the same rows, sorted by language.
+  // The tab Subtitles of the downloaded file lists the subtitles that exist, so it has no row for English.
   await page.getByRole('button', { name: /^Show details of / }).click();
   const fileDialog = page.getByRole('dialog', { name: 'Downloaded file 1080p', exact: true });
   await fileDialog.getByRole('tab', { name: 'Subtitles', exact: true }).click();
   const table = fileDialog.getByRole('tabpanel', { name: 'Subtitles' }).getByRole('table', { name: 'Subtitles' });
-  await expect(table.getByRole('columnheader')).toHaveText(['Language', 'Source', 'Sync']);
-  await expect(table.getByRole('cell')).toHaveText(rows);
+  await expect(table.getByRole('columnheader')).toHaveText(['Language', 'Source']);
+  await expect(table.getByRole('cell')).toHaveText(['🇪🇸 Spanish', 'OpenSubtitles.com']);
   await page.keyboard.press('Escape');
   await expect(fileDialog).toBeHidden();
 
@@ -350,6 +347,13 @@ test('a subtitle search is a row of the Queue, which ends in Not found, or leave
   const row = queueRow(page, 'Bench Movie Bravo');
   await expect(row).toContainText('Subtitles');
   await expect(row).toContainText('Not found');
+
+  // The search found no subtitle, so the title has no subtitle badge: a missing language does not show.
+  await page.goto(`${URL_BASE}/catalog/movie/900002`);
+  await expect(page.getByRole('button', { name: 'More actions', exact: true })).toBeVisible();
+  await expect(page.getByText('French', { exact: true })).toHaveCount(0);
+  await expect(page.locator('svg.lucide-captions')).toHaveCount(0);
+  await page.goto(`${URL_BASE}/activity`);
 
   // The inspector has the title as a link, the same badge, and the status with its hint. The row has no menu.
   await row.getByRole('button', { name: 'Inspect Bench Movie Bravo (2019)' }).click();
