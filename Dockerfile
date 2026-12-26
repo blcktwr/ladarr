@@ -11,14 +11,10 @@ RUN npm ci
 COPY packages packages
 RUN npm run build
 
-# The tools that adjust the timing of the subtitles. Their releases are x86_64, as this image is.
+# The tools that adjust the timing of the subtitles. The `update` command installs them with the same script.
 FROM node:${NODE_VERSION}-alpine3.24 AS sync
-RUN apk add --no-cache python3 \
- && python3 -m venv /opt/ffsubsync \
- && /opt/ffsubsync/bin/pip install --no-cache-dir ffsubsync==0.5.1
-ADD --checksum=sha256:7bd0b9ae7e035d3ba940eacffb21243614df36231d47f21f0b4ce42001ab7fcd --chmod=755 https://github.com/kaegi/alass/releases/download/v2.0.0/alass-linux64 /usr/local/bin/alass
-ADD --checksum=sha256:7950052c700fc51435ad7a89aa07f2e9d798874be044489338df588d768a2403 https://github.com/Schwponaco-org/lapse/releases/download/v2.6.0/lapse-linux-musl-amd64.tar.gz /tmp/lapse.tar.gz
-RUN mkdir /opt/lapse && tar -xzf /tmp/lapse.tar.gz -C /opt/lapse --strip-components=1
+COPY packages/server/bin/tools.sh /tmp/tools.sh
+RUN sh /tmp/tools.sh
 
 FROM node:${NODE_VERSION}-alpine3.24
 RUN apk add --no-cache ffmpeg tini python3 \
@@ -27,7 +23,8 @@ RUN apk add --no-cache ffmpeg tini python3 \
 COPY --from=sync /usr/local/bin/alass /usr/local/bin/alass
 COPY --from=sync /opt/lapse /opt/lapse
 COPY --from=sync /opt/ffsubsync /opt/ffsubsync
-RUN ln -s /opt/lapse/lapse /usr/local/bin/lapse && ln -s /opt/ffsubsync/bin/ffs /usr/local/bin/ffs
+RUN ln -s /opt/lapse/lapse /usr/local/bin/lapse && ln -s /opt/ffsubsync/bin/ffs /usr/local/bin/ffs \
+ && ln -s /app/packages/server/bin/update /usr/local/bin/update
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 COPY packages/shared/package.json packages/shared/

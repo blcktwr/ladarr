@@ -1,0 +1,24 @@
+#!/bin/sh
+# Updates ladarr and its subtitle tools from the console of the container.
+set -eu
+
+if [ "$(id -u)" != 0 ]; then
+  echo 'Run this command as root.' >&2
+  exit 1
+fi
+
+bin=$(dirname "$(readlink -f "$0")")
+
+# The user of the server owns the files of the app, so this user replaces them.
+version=$(su node -s /bin/sh -c "node '$bin/../src/system/update.ts'")
+if [ -n "$version" ]; then
+  # The server stops cleanly, and the supervisor starts the new version.
+  pkill -HUP -f 'server/src/index\.ts'
+  echo "ladarr $version is installed."
+else
+  echo 'ladarr is up to date.'
+fi
+
+# From here on, the tools of the installed version.
+sh "$bin/tools.sh"
+ln -sf "$bin/update" /usr/local/bin/update

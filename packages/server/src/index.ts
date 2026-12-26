@@ -222,3 +222,5 @@ process.on('uncaughtException', (error) => {
 });
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('SIGINT', () => void shutdown('SIGINT'));
+// The `update` command replaced the files. The supervisor starts the server again.
+process.on('SIGHUP', () => void shutdown('SIGHUP', UPDATE_EXIT_CODE));

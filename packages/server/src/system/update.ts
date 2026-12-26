@@ -133,3 +133,17 @@ async function replace(appDir: string, extracted: string, backup: string) {
     throw new UpdateError('extract_failed', `The files did not change: ${(error as Error).message}`);
   }
 }
+
+// The `update` command of the console runs this file. It prints the new version, or nothing when there is none.
+// shortcut: the lock of installUpdate is per process, so this run does not see an install from the settings;
+// add a lock file if the two ever run at the same time.
+if (import.meta.main) {
+  try {
+    console.log((await installUpdate()).version);
+  } catch (error) {
+    if (!(error instanceof UpdateError && error.code === 'no_update')) {
+      console.error((error as Error).message);
+      process.exitCode = 1;
+    }
+  }
+}
