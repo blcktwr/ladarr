@@ -202,12 +202,14 @@ test('the tab Trackers shows the state, ratio, downloads, and buffer of each tra
     ['osprey.example', 'Near the limit', '1.01', '1 torrent'],
     ['merlin.example', 'Paused', '2.00', '1 torrent'],
     ['falcon.example', 'Freeleech', '2.00', '1 torrent'],
-    ['wren.example', 'No rule', '1.50', '1 torrent'],
-    ['robin.example', 'No rule', '0.00', '1 torrent'],
-    ['lark.example', 'No rule', 'No limit', '1 torrent'],
+    ['wren.example', null, '1.50', '1 torrent'],
+    ['robin.example', null, '0.00', '1 torrent'],
+    ['lark.example', null, 'No limit', '1 torrent'],
   ] as const;
   for (const [domain, state, ratio, torrents] of expected) {
-    await expect(rowOf(page, domain).getByText(state, { exact: true })).toBeVisible();
+    // A tracker with no rule has no state and no limit.
+    if (state) await expect(rowOf(page, domain).getByText(state, { exact: true })).toBeVisible();
+    else await expect((await cellOf(page, domain, 'Buffer')).getByRole('img', { name: 'No limit' })).toBeVisible();
     await expect(rowOf(page, domain)).toContainText(torrents);
     await expect(await cellOf(page, domain, 'Ratio')).toHaveText(ratio);
   }
@@ -289,7 +291,7 @@ test('the row menu pauses, resumes, and deletes a rule', async ({ page }) => {
   expect(saved().rules).toHaveLength(2);
   await choose(page, 'heron.example', 'Delete rule');
   await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(heron.getByText('No rule', { exact: true })).toBeVisible();
+  await expect(heron.getByRole('img', { name: 'No limit' })).toBeVisible();
   // Only that rule goes, and the rule with no torrents has no row.
   await expect.poll(() => saved().rules.map((item) => item.id)).toEqual(['dodo']);
   await expect(rowOf(page, 'dodo.example')).toHaveCount(0);
@@ -664,7 +666,7 @@ test('the page shows its texts in Spanish', async ({ page }) => {
   await expect(page.getByRole('tab')).toHaveText(['Trackers', 'Reglas']);
   await expect(page.getByRole('searchbox', { name: 'Buscar trackers' })).toBeVisible();
   for (const column of ['Ratio', 'Descargado']) await expect(trackersTable(page).getByRole('columnheader', { name: column, exact: true })).toBeVisible();
-  const states = { kestrel: 'Retenido', heron: 'OK', osprey: 'Cerca del límite', merlin: 'En pausa', falcon: 'Freeleech', wren: 'Sin regla' };
+  const states = { kestrel: 'Retenido', heron: 'OK', osprey: 'Cerca del límite', merlin: 'En pausa', falcon: 'Freeleech' };
   for (const [tracker, state] of Object.entries(states)) await expect(rowOf(page, `${tracker}.example`).getByText(state, { exact: true })).toBeVisible();
   await expect(rowOf(page, 'lark.example').getByText('Sin límite', { exact: true })).toBeVisible();
   const search = page.getByRole('searchbox', { name: 'Buscar trackers' });

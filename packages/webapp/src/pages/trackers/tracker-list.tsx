@@ -1,6 +1,6 @@
 import type { RatioRuleView, RatioTrackerView, RatioView } from '@ladarr/shared/types';
 import { BUFFER } from '@ladarr/shared/ratio';
-import { Ban, Check, Gift, Pause, RadioTower, TriangleAlert } from 'lucide-react';
+import { Ban, Check, Gift, InfinityIcon, Pause, RadioTower, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { ActionMenu, Badge, Modal, Progress, SearchField, Table, Text } from 'nebula';
 import { t } from '../../i18n/index.ts';
@@ -22,7 +22,7 @@ const itemsOf = ({ trackers, rules }: RatioView): Item[] =>
 function numbers({ tracker, rule }: Item) {
   const { uploaded, downloaded } = rule ?? tracker;
   const freeleech = Boolean(tracker.freeleech && tracker.freeleech.until > Date.now());
-  if (!rule) return { uploaded, downloaded, state: freeleech ? ('freeleech' as const) : ('none' as const) };
+  if (!rule) return { uploaded, downloaded, state: freeleech ? ('freeleech' as const) : undefined };
   const { holdBelow, releaseAbove } = rule.byBuffer ? BUFFER : rule;
   const held = rule.enabled && rule.state === 'held' && !freeleech;
   const limit = uploaded / holdBelow;
@@ -39,7 +39,6 @@ const badges = {
   held: { tone: 'danger', label: 'Held', icon: <Ban /> },
   paused: { tone: 'neutral', label: 'Paused', icon: <Pause /> },
   freeleech: { tone: 'accent', label: 'Freeleech', icon: <Gift /> },
-  none: { tone: 'neutral', label: 'No rule', icon: null },
 } as const;
 
 type TrackerListProps = {
@@ -75,19 +74,23 @@ export function TrackerList({ data, run, onSaved }: TrackerListProps) {
       const { uploaded, downloaded, limit, percent, buffer, state } = numbers(item);
       // A client that never answered and a tracker with no saved bytes give no ratio.
       const unknown = !answered && !uploaded && !downloaded;
-      const badge = badges[state];
+      const badge = state && badges[state];
       const quotaItem = { label: t('Change quota'), onClick: () => setQuota(domain) };
       return {
         key: domain,
         cells: [
           <div className="grid gap-0.5">
-            <span>{domain}</span>
+            <div className="flex items-center gap-2.5">
+              <span>{domain}</span>
+              {badge && (
+                <Badge tone={badge.tone}>
+                  {badge.icon}
+                  {t(badge.label)}
+                </Badge>
+              )}
+            </div>
             <Text variant="small">{torrentsText(tracker.torrents)}</Text>
           </div>,
-          <Badge tone={badge.tone}>
-            {badge.icon}
-            {t(badge.label)}
-          </Badge>,
           unknown ? t('No data') : ratioText(uploaded, downloaded),
           unknown ? (
             ''
@@ -101,7 +104,7 @@ export function TrackerList({ data, run, onSaved }: TrackerListProps) {
               <Progress value={percent} label={`${domain} ${t('Downloaded')}`} />
             </div>
           ),
-          unknown || buffer === undefined ? '' : sizeText(buffer),
+          unknown ? '' : buffer === undefined ? <InfinityIcon className="size-4.5" role="img" aria-label={t('No limit')} /> : sizeText(buffer),
           <ActionMenu
             label={t('Actions for {name}', { name: domain })}
             items={
@@ -131,7 +134,7 @@ export function TrackerList({ data, run, onSaved }: TrackerListProps) {
           aria-label={t('Trackers')}
           loading={!data}
           minWidth="48rem"
-          columns={[{ label: t('Tracker') }, { label: t('State') }, { label: t('Ratio') }, { label: t('Downloaded') }, { label: t('Buffer') }, { label: t('Actions'), hideLabel: true, align: 'end' }]}
+          columns={[{ label: t('Tracker') }, { label: t('Ratio') }, { label: t('Downloaded') }, { label: t('Buffer') }, { label: t('Actions'), hideLabel: true, align: 'end' }]}
           rows={rows}
         />
       )}
