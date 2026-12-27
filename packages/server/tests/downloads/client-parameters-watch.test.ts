@@ -128,7 +128,7 @@ describe('rereadMinutes of the client', () => {
 });
 
 describe('replaceDeleted of the client', () => {
-  it('reads nothing from a client with the setting off, and gives no search', async () => {
+  it('reads a client with the setting off, and gives no search', async () => {
     pipe = await startPipeline();
     const { entry, hash } = await importMovie(pipe);
     pipe.db.data.queuePaused = true;
@@ -139,14 +139,14 @@ describe('replaceDeleted of the client', () => {
     await pipe.watch.tick();
     await pipe.watch.tick();
 
-    expect(maindataCalls(pipe.qbit)).toBe(reads);
+    expect(maindataCalls(pipe.qbit)).toBe(reads + 2);
     expect(trackerCalls(pipe.qbit)).toBe(0);
     expect(requests(entry)).toBe(0);
     expect(entry.deleted).toBeUndefined();
     expect(searchJobs(pipe)).toHaveLength(0);
   });
 
-  it('does not read the client in the loop of the watch either', async () => {
+  it('reads the client in the loop of the watch too, and gives no search', async () => {
     pipe = await startPipeline();
     const { entry, hash } = await importMovie(pipe);
     pipe.db.data.queuePaused = true;
@@ -157,7 +157,7 @@ describe('replaceDeleted of the client', () => {
     pipe.watch.start();
     await new Promise((resolve) => setTimeout(resolve, 700));
 
-    expect(maindataCalls(pipe.qbit)).toBe(reads);
+    expect(maindataCalls(pipe.qbit)).toBe(reads + 1);
     expect(requests(entry)).toBe(0);
   });
 
@@ -170,7 +170,7 @@ describe('replaceDeleted of the client', () => {
 
     await pipe.watch.tick();
 
-    expect(maindataCalls(pipe.qbit)).toBe(reads);
+    expect(maindataCalls(pipe.qbit)).toBe(reads + 1);
     expect(removals(pipe)).toEqual([{ hashes: found.hash, deleteFiles: 'true' }]);
     expect(pipe.qbit.torrents.has(found.hash)).toBe(false);
     expect(pipe.db.data.sentTorrents[found.hash]).toBeUndefined();

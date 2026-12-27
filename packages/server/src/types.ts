@@ -49,6 +49,49 @@ export type Settings = {
 // One language that a video file has. `embedded` is a track of the video, `file` is a file that ladarr did not write,
 // and every other source is the id of the provider that gave the file.
 export type FileSubtitle = { language: string; source: string; path?: string; sync?: TimingSync };
+// A rule holds the downloads of its trackers while their ratio is low. It releases them above the release ratio.
+export type RatioRule = {
+  id: string;
+  name: string;
+  domains: string[];
+  holdBelow: number;
+  releaseAbove: number;
+  // Holds below 1.00 and releases above 1.10, and keeps the two ratios above for later.
+  byBuffer: boolean;
+  action: 'throttle' | 'stop';
+  enabled: boolean;
+  state: 'ok' | 'held';
+};
+// A torrent that a rule holds, with what is necessary to undo the hold.
+export type RatioHold = { ruleId: string; name: string; action: RatioRule['action']; dlLimit: number; at: number; userPaused: boolean; recovered: boolean };
+// What a torrent uploaded and downloaded for some domains. `downloaded` has no free part.
+export type RatioPeriod = { domains: string[]; uploaded: number; downloaded: number };
+// The counters of the client for one torrent. `base` is the part of them that `past` has, and `free` the part of the
+// download that does not count.
+export type RatioTotal = {
+  domains: string[];
+  addedOn: number;
+  removed: boolean;
+  uploaded: number;
+  downloaded: number;
+  free: number;
+  base: { uploaded: number; downloaded: number };
+  past: RatioPeriod[];
+};
+export type RatioTracker = { purchases: { id: string; bytes: number; at: number | null }[]; freeleech: { from: number; until: number } | null };
+export type Ratio = {
+  // The ratio calculates and reports, and changes nothing in the clients.
+  testMode: boolean;
+  rules: RatioRule[];
+  // Keyed by domain.
+  trackers: Record<string, RatioTracker>;
+  // Keyed by the ID of the client and the info hash, as `totals`.
+  held: Record<string, RatioHold>;
+  totals: Record<string, RatioTotal>;
+};
+// What the ratio gets from one read of a client. The address of a tracker is not here, only its domain.
+export type RatioTorrent = { name: string; tags: string; uploaded: number; downloaded: number; dlLimit: number; state: string; progress: number; addedOn: number; domains: string[] };
+export type ClientRead = { clientId: string; address: string; torrents: Map<string, RatioTorrent> };
 // One title from a Sonarr or Radarr import. The ledger keeps the result, so a second import skips what is done.
 export type LedgerEntry = {
   status: 'pending' | 'imported' | 'matched' | 'failed';
@@ -136,6 +179,8 @@ export type Data = {
   titles: Record<string, Title>;
   // Keyed by the namespace of the source and the ID in the source, for example "sonarr:1a2b3c4d:57".
   ledger: Record<string, LedgerEntry>;
+  // The rules, the trackers, and the totals of the ratio. See library/ratio.
+  ratio: Ratio;
   // The ID of the import whose titles are going into the library now. The status counts only its entries.
   migrationBatch: string | null;
   // The verification of each imported title, keyed by the title key. See library/verification.ts.
@@ -193,6 +238,8 @@ export type HttpOptions = {
   query?: boolean;
   // Ties the entry to the log line that caused the request.
   requestId?: string;
+  // False leaves the body of the answer out of the log.
+  answer?: boolean;
 };
 export type ErrorKind = 'invalid_input' | 'outage' | 'uncertain';
 export type Job = {

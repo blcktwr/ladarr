@@ -17,6 +17,10 @@ export type FakeTorrent = {
   num_seeds: number;
   num_leechs: number;
   added_on: number;
+  // The counters of the client, and the download limit of the torrent. -1 is no limit.
+  uploaded?: number;
+  downloaded?: number;
+  dl_limit?: number;
   ratio?: number;
   seeding_time?: number;
   tracker?: string;
@@ -45,7 +49,8 @@ type Options = {
 };
 
 // What the client remembers about the last /sync/maindata answer of one session.
-type Session = { rid: number; sent: Map<string, Record<string, unknown>> };
+// `trackers` has the torrents of each tracker address in that answer.
+type Session = { rid: number; sent: Map<string, Record<string, unknown>>; trackers?: Map<string, string> };
 
 // A small qBittorrent for tests. It speaks the part of the WebUI API that ladarr uses.
 export async function startFakeQbit({ flavor = '5', username = 'admin', password = 'secret', apiKey, savePath = '/downloads', onAcquisition, cookie = 'SID', bypassAuth = false }: Options = {}) {
@@ -75,6 +80,8 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
     loginFails: 0,
     // Waits before it answers /torrents/info, like a slow client.
     delayInfoMs: 0,
+    // Waits before it answers /sync/maindata.
+    delayMaindataMs: 0,
     // Waits after the answer to /torrents/add before the new torrent shows in /torrents/info, like a real client.
     listDelayMs: 0,
     // The number of /torrents/delete requests that fail with status 500, and keep the torrent.
@@ -137,16 +144,20 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
     } else return send(403, 'Forbidden');
 
     if (path === 'sync/maindata') {
+      if (control.delayMaindataMs) await new Promise((resolve) => setTimeout(resolve, control.delayMaindataMs));
       const requested = Number(url.searchParams.get('rid') ?? 0);
       const view = new Map<string, Record<string, unknown>>();
       for (const { hash, ...fields } of torrents.values()) {
         if ((hiddenUntil.get(hash) ?? 0) > Date.now()) continue;
-        view.set(hash, { ...fields, total_size: fields.size, amount_left: Math.round(fields.size * (1 - fields.progress)), upspeed: 0, has_tracker_error: (trackers.get(hash) ?? []).some((row) => row.status === 5) });
+        view.set(hash, { uploaded: 0, downloaded: 0, dl_limit: -1, ...fields, total_size: fields.size, amount_left: Math.round(fields.size * (1 - fields.progress)), upspeed: 0, has_tracker_error: (trackers.get(hash) ?? []).some((row) => row.status === 5) });
       }
+      // The client lists each tracker address once, with all its torrents.
+      const addresses = new Map<string, string[]>();
+      for (const hash of view.keys()) for (const { url } of trackers.get(hash) ?? []) addresses.set(url, [...(addresses.get(url) ?? []), hash]);
       // A session sends the changes only when the call has the rid of its last answer.
       const full = requested === 0 || requested !== session!.rid;
       let answer: Record<string, unknown>;
-      if (full) answer = { full_update: true, torrents: Object.fromEntries(view), categories: Object.fromEntries(categories), server_state: {} };
+      if (full) answer = { full_update: true, torrents: Object.fromEntries(view), trackers: Object.fromEntries(addresses), categories: Object.fromEntries(categories), server_state: {} };
       else {
         const changed: Record<string, Record<string, unknown>> = {};
         for (const [hash, fields] of view) {
@@ -155,10 +166,19 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
           if (Object.keys(diff).length) changed[hash] = diff;
         }
         const removed = [...session!.sent.keys()].filter((hash) => !view.has(hash));
-        answer = { ...(Object.keys(changed).length ? { torrents: changed } : {}), ...(removed.length ? { torrents_removed: removed } : {}) };
+        // A tracker that changed comes with all its torrents, not with the difference.
+        const moved = [...addresses].filter(([url, hashes]) => session!.trackers?.get(url) !== hashes.join('|'));
+        const gone = [...(session!.trackers?.keys() ?? [])].filter((url) => !addresses.has(url));
+        answer = {
+          ...(Object.keys(changed).length ? { torrents: changed } : {}),
+          ...(removed.length ? { torrents_removed: removed } : {}),
+          ...(moved.length ? { trackers: Object.fromEntries(moved) } : {}),
+          ...(gone.length ? { trackers_removed: gone } : {}),
+        };
       }
       session!.rid++;
       session!.sent = new Map([...view].map(([hash, fields]) => [hash, { ...fields }]));
+      session!.trackers = new Map([...addresses].map(([url, hashes]) => [url, hashes.join('|')]));
       syncs.push({ requested, rid: session!.rid, full });
       return send(200, { rid: session!.rid, ...answer });
     }
@@ -207,7 +227,7 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
             name: file.path, size: file.length, progress: manifest.length === 1 ? undefined : 0,
           })));
         }
-        torrents.set(hash, { hash, name, size: 1_000_000, progress: 0, state: 'metaDL', category: form.category ?? '', tags: form.tags ?? '', save_path: form.savepath ?? savePath, content_path: `${form.savepath ?? savePath}/${name}`, dlspeed: 0, eta: 8640000, num_seeds: 0, num_leechs: 0, added_on: Math.floor(Date.now() / 1000) });
+        torrents.set(hash, { hash, name, size: 1_000_000, uploaded: 0, downloaded: 0, dl_limit: -1, progress: 0, state: 'metaDL', category: form.category ?? '', tags: form.tags ?? '', save_path: form.savepath ?? savePath, content_path: `${form.savepath ?? savePath}/${name}`, dlspeed: 0, eta: 8640000, num_seeds: 0, num_leechs: 0, added_on: Math.floor(Date.now() / 1000) });
       }
       if (control.swallowAdds > 0) {
         control.swallowAdds--;
@@ -237,6 +257,22 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
         return send(500);
       }
       for (const hash of form.hashes!.split('|')) torrents.delete(hash);
+      return send(200);
+    }
+    if (path === 'torrents/setDownloadLimit' || path === 'torrents/addTags' || path === 'torrents/removeTags') {
+      for (const hash of form.hashes!.split('|')) {
+        const torrent = torrents.get(hash);
+        if (!torrent) continue;
+        if (path === 'torrents/setDownloadLimit') {
+          torrent.dl_limit = Number(form.limit) > 0 ? Number(form.limit) : -1;
+          continue;
+        }
+        const own = torrent.tags.split(',').map((tag) => tag.trim()).filter(Boolean);
+        const sent = (form.tags ?? '').split(',').map((tag) => tag.trim()).filter(Boolean);
+        // Like the real client, a removal with no tag removes all the tags.
+        const next = path === 'torrents/addTags' ? [...new Set([...own, ...sent])] : sent.length ? own.filter((tag) => !sent.includes(tag)) : [];
+        torrent.tags = next.join(', ');
+      }
       return send(200);
     }
     const pause = flavor === '5' ? 'stop' : 'pause';

@@ -11,6 +11,7 @@ import { unfinishedImports } from './library/imports/importer.ts';
 import { createLimiter } from './core/limiter.ts';
 import { createPoller } from './library/downloads/poller.ts';
 import { createWatch } from './library/downloads/watch.ts';
+import { createRatio } from './library/ratio/ratio.ts';
 import { createQueue } from './library/downloads/queue.ts';
 import { enqueueUpload, uploadHash } from './library/downloads/upload.ts';
 import { createIndexerService } from './library/grab/torznab.ts';
@@ -76,7 +77,8 @@ const limiter = createLimiter(persist);
 const indexers = createIndexerService(limiter, {}, persist);
 const finder = createFinder({ queue, indexers, enqueue: (input) => worker.enqueue(input), clients });
 const poller = createPoller({ queue, events, clients, enqueue: (input) => worker.enqueue(input) });
-const watch = createWatch({ queue, finder, clients, onDeleted: webhooks.onDeleted });
+const ratio = createRatio({ clients, save });
+const watch = createWatch({ queue, finder, clients, ratio, onDeleted: webhooks.onDeleted });
 const importStatus = createImportStatus(events);
 // The button and the daily job install with the same steps.
 const updates: UpdateDeps = {
@@ -105,6 +107,8 @@ for (const job of Object.values(db.data.jobs)) {
 worker.start();
 poller.start();
 watch.start();
+// A freeleech ends on time also before the first read.
+void ratio.evaluate().catch((error) => log.error('ratio evaluation failed', { error }));
 // An import that stopped in the middle runs again. Its journal says where to go on.
 for (const hash of unfinishedImports()) worker.enqueue({ type: 'import.run', payload: { hash }, dedupeKey: `import:${hash}` });
 // A local import has no journal. A target that stopped in one has no torrent to resume, so the folder is read again.
@@ -162,6 +166,7 @@ listen(
         await reset(config, save);
         poller.reset();
         watch.reset();
+        ratio.reset();
         importStatus.reset();
         migrationUploads.clear();
         events.reset();
@@ -201,6 +206,7 @@ async function shutdown(signal: string, code = 0) {
     }
     poller.stop();
     watch.stop();
+    ratio.stop();
     limiter.stop();
     // The worker aborts its jobs, waits for them, and saves the database.
     await worker.stop();

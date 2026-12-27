@@ -2,9 +2,10 @@ import { db } from '../../core/db.ts';
 import { log } from '../../core/log.ts';
 import { withOutboundRequests } from '../../core/outbound.ts';
 import { isBanned } from '../../helpers/banned.ts';
+import { clientUrl } from './qbittorrent.ts';
 import { removeTorrent } from '../tools/remove.ts';
 import { isActive, queueSeason } from './queue.ts';
-import type { ClientHandle, Clients, Finder, MediaFile, Queue, QueueEntry, Title } from '../../types.ts';
+import type { ClientHandle, ClientRead, Clients, Finder, MediaFile, Queue, QueueEntry, RatioTorrent, Title } from '../../types.ts';
 
 // What a tracker says when it deleted a torrent. Add a text only when a real tracker sends it.
 const DELETED = ['torrent has been deleted'];
@@ -13,14 +14,15 @@ const WAKE_MS = 250;
 
 type Fields = Record<string, unknown>;
 type Answer = Awaited<ReturnType<ClientHandle['api']['maindata']>>;
-export type WatchDeps = { queue: Queue; finder: Finder; clients: Clients; now?: () => number; onDeleted?: (entry: QueueEntry) => void };
+export type WatchDeps = { queue: Queue; finder: Finder; clients: Clients; ratio?: { read: (reads: ClientRead[]) => Promise<void> }; now?: () => number; onDeleted?: (entry: QueueEntry) => void };
 
-// Finds the torrents that the tracker deleted after the download. The client says in `sync/maindata` which torrent has a
-// tracker error. The tracker text says why. For such a torrent, the target searches again, and the old torrent leaves the
-// client when the new download is in the library.
-export function createWatch({ queue, finder, clients, now = Date.now, onDeleted }: WatchDeps) {
-  // The last `rid` of each client, and its torrents with the fields that the client sent. The key is the id of the client.
-  const states = new Map<string, { rid: number; torrents: Map<string, Fields> }>();
+// Reads `sync/maindata` of each client, and gives the reads of one cycle to the ratio. It also finds the torrents that the
+// tracker deleted after the download. The client says in `sync/maindata` which torrent has a tracker error. The tracker
+// text says why. For such a torrent, the target searches again, and the old torrent leaves the client when the new
+// download is in the library.
+export function createWatch({ queue, finder, clients, ratio, now = Date.now, onDeleted }: WatchDeps) {
+  // The last `rid` of each client, and its torrents and trackers with what the client sent. The key is the id of the client.
+  const states = new Map<string, { rid: number; address: string; torrents: Map<string, Fields>; trackers: Map<string, { domain: string; hashes: string[] }> }>();
   // When the trackers of a torrent were read last. The key is the client and the hash.
   const readAt = new Map<string, number>();
   // The torrents that stay in the client although the tracker deleted them, because a file or a download still uses them.
@@ -32,10 +34,17 @@ export function createWatch({ queue, finder, clients, now = Date.now, onDeleted 
 
   const keyOf = (clientId: string, hash: string) => `${clientId}\n${hash}`;
 
+  // What the client sent before. A change of its host or port starts again.
+  function known(handle: ClientHandle) {
+    const state = states.get(handle.id);
+    return state?.address === clientUrl(handle.config) ? state : undefined;
+  }
+
   // Merges the answer of the client into its torrents. Returns the hashes whose flag turned on.
   function merge(handle: ClientHandle, answer: Answer) {
-    const before = states.get(handle.id);
+    const before = known(handle);
     const torrents = answer.full || !before ? new Map<string, Fields>() : before.torrents;
+    const trackers = answer.full || !before ? new Map<string, { domain: string; hashes: string[] }>() : before.trackers;
     const turned = new Set<string>();
     for (const hash of answer.removed) {
       torrents.delete(hash);
@@ -47,8 +56,34 @@ export function createWatch({ queue, finder, clients, now = Date.now, onDeleted 
       if (merged.has_tracker_error === true && before?.torrents.get(hash)?.has_tracker_error !== true) turned.add(hash);
       torrents.set(hash, merged);
     }
-    states.set(handle.id, { rid: answer.rid, torrents });
+    for (const [key, tracker] of Object.entries(answer.trackers)) trackers.set(key, tracker);
+    for (const key of answer.removedTrackers) trackers.delete(key);
+    states.set(handle.id, { rid: answer.rid, address: clientUrl(handle.config)!, torrents, trackers });
     return turned;
+  }
+
+  // The torrents of a client for the ratio, each with the domains of its trackers.
+  function snapshot(handle: ClientHandle): ClientRead {
+    const { address, torrents, trackers } = states.get(handle.id)!;
+    const domains = new Map<string, Set<string>>();
+    for (const { domain, hashes } of trackers.values()) {
+      for (const hash of hashes) domains.set(hash, (domains.get(hash) ?? new Set()).add(domain));
+    }
+    const list = new Map<string, RatioTorrent>();
+    for (const [hash, fields] of torrents) {
+      list.set(hash, {
+        name: String(fields.name ?? ''),
+        tags: String(fields.tags ?? ''),
+        uploaded: Number(fields.uploaded ?? 0),
+        downloaded: Number(fields.downloaded ?? 0),
+        dlLimit: Number(fields.dl_limit ?? -1),
+        state: String(fields.state ?? ''),
+        progress: Number(fields.progress ?? 0),
+        addedOn: Number(fields.added_on ?? 0),
+        domains: [...(domains.get(hash) ?? [])],
+      });
+    }
+    return { clientId: handle.id, address, torrents: list };
   }
 
   // The tracker rows say that the tracker deleted the torrent.
@@ -119,15 +154,17 @@ export function createWatch({ queue, finder, clients, now = Date.now, onDeleted 
     }
   }
 
-  // Reads the changes of one client, and asks for a search for each torrent that the tracker deleted. False when the client does not answer.
+  // Reads the changes of one client. Returns the hashes whose flag turned on, or null when the client does not answer.
   async function read(handle: ClientHandle) {
-    let answer: Answer;
     try {
-      answer = await handle.api.maindata(states.get(handle.id)?.rid ?? 0);
+      return merge(handle, await handle.api.maindata(known(handle)?.rid ?? 0));
     } catch {
-      return false;
+      return null;
     }
-    const turned = merge(handle, answer);
+  }
+
+  // Asks for a search for each torrent that the tracker deleted.
+  async function replace(handle: ClientHandle, turned: Set<string>) {
     const flagged: string[] = [];
     for (const [hash, fields] of states.get(handle.id)!.torrents) {
       if (fields.has_tracker_error === true) flagged.push(hash);
@@ -136,7 +173,7 @@ export function createWatch({ queue, finder, clients, now = Date.now, onDeleted 
         kept.delete(keyOf(handle.id, hash));
       }
     }
-    if (!flagged.length) return true;
+    if (!flagged.length) return;
     await removeReplaced(handle, flagged, turned);
     const byHash = new Map<string, MediaFile[]>();
     for (const file of Object.values(db.data.files)) {
@@ -151,7 +188,6 @@ export function createWatch({ queue, finder, clients, now = Date.now, onDeleted 
     }
     // The requests go together, after the last read of the trackers. A search that starts at the first request then has all the targets of its season.
     for (const { hash, found } of deleted) request(handle, hash, found);
-    return true;
   }
 
   // Removes the old torrent of each target whose new download is in the library.
@@ -168,20 +204,37 @@ export function createWatch({ queue, finder, clients, now = Date.now, onDeleted 
     }
   }
 
-  // A client with `replaceDeleted` off is not read. A target that asked for a search before still gets its old torrent removed.
-  async function step(handle: ClientHandle) {
-    if (handle.config.replaceDeleted && !(await read(handle))) return;
+  // A client with `replaceDeleted` off gets no search. A target that asked for a search before still gets its old torrent removed.
+  async function step(handle: ClientHandle, reads: ClientRead[]) {
+    const turned = await read(handle);
+    if (turned && ratio) reads.push(snapshot(handle));
+    if (handle.config.replaceDeleted) {
+      if (!turned) return;
+      await replace(handle, turned);
+    }
     await remove(handle);
   }
 
+  // The ratio gets the reads of one cycle together, so the order of the answers does not change its result.
+  async function report(reads: ClientRead[]) {
+    if (!ratio || !reads.length) return;
+    try {
+      await withOutboundRequests(() => ratio.read(reads));
+    } catch (error) {
+      log.error('ratio of the clients failed', { error });
+    }
+  }
+
   async function tick() {
+    const reads: ClientRead[] = [];
     for (const handle of clients.all()) {
       try {
-        await withOutboundRequests(() => step(handle));
+        await withOutboundRequests(() => step(handle, reads));
       } catch (error) {
         log.error('watch of the client failed', { error });
       }
     }
+    await report(reads);
   }
 
   // Each client has its own interval. The loop reads the setting again at each wake.
@@ -189,16 +242,18 @@ export function createWatch({ queue, finder, clients, now = Date.now, onDeleted 
     // The clock does not go back, so a change of the system time does not stop the reads.
     const at = performance.now();
     const due = clients.all().filter((handle) => at - (startedAt.get(handle.id) ?? -Infinity) >= handle.config.trackerSeconds * 1000);
+    const reads: ClientRead[] = [];
     await Promise.all(
       due.map(async (handle) => {
         startedAt.set(handle.id, at);
         try {
-          await withOutboundRequests(() => step(handle));
+          await withOutboundRequests(() => step(handle, reads));
         } catch (error) {
           log.error('watch of the client failed', { error });
         }
       }),
     );
+    await report(reads);
   }
 
   function schedule() {

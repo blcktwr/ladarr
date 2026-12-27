@@ -1,4 +1,5 @@
 import type { TorrentStatus, TrackerStatus } from '@ladarr/shared/enums';
+import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { outboundFetch } from '../../core/http.ts';
 import { JobError } from '../../core/jobs.ts';
@@ -63,6 +64,22 @@ const known = (value: unknown) => (typeof value === 'number' && Number.isFinite(
 // qBittorrent sends 8640000 for an unknown ETA.
 const UNKNOWN_ETA = 8_640_000;
 
+// The fields of `sync/maindata` that ladarr reads. The other fields can hold the address of a tracker, with a passkey.
+const MAINDATA_FIELDS = ['has_tracker_error', 'progress', 'name', 'tags', 'uploaded', 'downloaded', 'dl_limit', 'state', 'added_on'];
+
+// The hash names a tracker without its address.
+const addressHash = (address: string) => createHash('sha256').update(address).digest('hex');
+
+function domainOf(address: string) {
+  try {
+    return new URL(address).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+const hashList = (value: unknown) => (Array.isArray(value) ? value.filter((hash): hash is string => typeof hash === 'string').map((hash) => hash.toLowerCase()) : []);
+
 function toTorrent(raw: Record<string, unknown>): Torrent | undefined {
   const hash = str(raw.hash).toLowerCase();
   if (!/^[0-9a-f]{40}$/.test(hash)) return;
@@ -102,6 +119,8 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
   const url = clientUrl(config);
   if (!url) throw new ClientError('unexpected', 'The address of the download client is not valid.');
   const sendRequest = outboundFetch(`Download client ${config.name}`, fetchImpl);
+  // The answer of `sync/maindata` has the address of each tracker, so the log does not keep it.
+  const sendSync = outboundFetch(`Download client ${config.name}`, fetchImpl, { answer: false });
   const base = `${url}/api/v2/`;
   const origin = new URL(url).origin;
   let cookie: string | null = null;
@@ -114,7 +133,7 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
     const url = new URL(path, base);
     for (const [key, value] of Object.entries(init.query ?? {})) url.searchParams.set(key, value);
     try {
-      const res = await sendRequest(url, {
+      const res = await (path === 'sync/maindata' ? sendSync : sendRequest)(url, {
         ...init,
         redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
@@ -272,10 +291,20 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
       if (!raw || typeof raw !== 'object' || typeof raw.rid !== 'number') throw new ClientError('unexpected', 'The download client sent an answer that cannot be read.');
       const torrents: Record<string, Record<string, unknown>> = {};
       if (raw.torrents && typeof raw.torrents === 'object') {
-        for (const [hash, fields] of Object.entries(raw.torrents)) if (fields && typeof fields === 'object') torrents[hash.toLowerCase()] = fields as Record<string, unknown>;
+        for (const [hash, fields] of Object.entries(raw.torrents)) {
+          if (fields && typeof fields === 'object') torrents[hash.toLowerCase()] = Object.fromEntries(Object.entries(fields).filter(([name]) => MAINDATA_FIELDS.includes(name)));
+        }
       }
-      const removed = Array.isArray(raw.torrents_removed) ? raw.torrents_removed.filter((hash): hash is string => typeof hash === 'string').map((hash) => hash.toLowerCase()) : [];
-      return { rid: raw.rid, full: raw.full_update === true, torrents, removed };
+      // A tracker that changed comes with all its torrents.
+      const trackers: Record<string, { domain: string; hashes: string[] }> = {};
+      if (raw.trackers && typeof raw.trackers === 'object') {
+        for (const [address, hashes] of Object.entries(raw.trackers)) {
+          const domain = domainOf(address);
+          if (domain) trackers[addressHash(address)] = { domain, hashes: hashList(hashes) };
+        }
+      }
+      const removedTrackers = Array.isArray(raw.trackers_removed) ? raw.trackers_removed.filter((address): address is string => typeof address === 'string').map(addressHash) : [];
+      return { rid: raw.rid, full: raw.full_update === true, torrents, removed: hashList(raw.torrents_removed), trackers, removedTrackers };
     },
 
     // The queue limits of the client. Only these fields leave this function: the rest of the preferences hold settings of the client.
@@ -307,6 +336,20 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
     // Removes one torrent. The data stays on the disk unless `deleteFiles` is true.
     async remove(hash: string, deleteFiles = false) {
       await call('torrents/delete', { method: 'POST', body: new URLSearchParams({ hashes: hash, deleteFiles: String(deleteFiles) }) });
+    },
+
+    // -1 removes the limit.
+    async setDownloadLimit(hash: string, limit: number) {
+      await call('torrents/setDownloadLimit', { method: 'POST', body: new URLSearchParams({ hashes: hash, limit: String(limit) }) });
+    },
+
+    async addTag(hash: string, tag: string) {
+      await call('torrents/addTags', { method: 'POST', body: new URLSearchParams({ hashes: hash, tags: tag }) });
+    },
+
+    // With no tag, the client removes all tags of the torrent, so the caller always gives one.
+    async removeTag(hash: string, tag: string) {
+      await call('torrents/removeTags', { method: 'POST', body: new URLSearchParams({ hashes: hash, tags: tag }) });
     },
 
     async setPaused(hash: string, paused: boolean) {

@@ -84,7 +84,7 @@ async function bodyReceived(response: Response): Promise<unknown> {
 // The system that a caller logs is the name that the user set, not the host, because the host says little.
 // The entry holds the request and the answer as they are. redact() hides a key, a token, a password, a magnet link, or a download link.
 // Every request has an id, so the log of the work that sent it can link to the entry of the request.
-export function outboundFetch(system: string, fetchImpl: typeof fetch = fetch, { path, query = true, requestId }: HttpOptions = {}): typeof fetch {
+export function outboundFetch(system: string, fetchImpl: typeof fetch = fetch, { path, query = true, requestId, answer = true }: HttpOptions = {}): typeof fetch {
   return async (input, init) => {
     const id = requestId ?? requestIdFor(system);
     recordOutboundRequest(system, id);
@@ -103,7 +103,7 @@ export function outboundFetch(system: string, fetchImpl: typeof fetch = fetch, {
         requestId: id,
         system,
         request,
-        response: { status: response.status, headers: Object.fromEntries(response.headers), body: await bodyReceived(response) },
+        response: { status: response.status, headers: Object.fromEntries(response.headers), body: answer ? await bodyReceived(response) : '[hidden]' },
       });
       return response;
     } catch (error) {

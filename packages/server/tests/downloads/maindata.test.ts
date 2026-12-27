@@ -99,12 +99,12 @@ describe('maindata of the client', () => {
     const body = JSON.stringify({ rid: 7, full_update: true, torrents: { [upper]: { has_tracker_error: true, progress: 1 } }, torrents_removed: [hashB.toUpperCase()] });
     const fetch = async (input: string | URL | Request) => new Response(String(input).includes('auth/login') ? 'Ok.' : body, { status: 200 });
     const answer = await createQbittorrent(config(), { fetch: fetch as typeof globalThis.fetch }).maindata(3);
-    expect(answer).toEqual({ rid: 7, full: true, torrents: { [hashA]: { has_tracker_error: true, progress: 1 } }, removed: [hashB] });
+    expect(answer).toEqual({ rid: 7, full: true, torrents: { [hashA]: { has_tracker_error: true, progress: 1 } }, removed: [hashB], trackers: {}, removedTrackers: [] });
   });
 
   it('has an empty map and an empty list, and full false, when the answer has no such field', async () => {
     const fetch = async (input: string | URL | Request) => new Response(String(input).includes('auth/login') ? 'Ok.' : JSON.stringify({ rid: 9 }), { status: 200 });
-    expect(await createQbittorrent(config(), { fetch: fetch as typeof globalThis.fetch }).maindata(8)).toEqual({ rid: 9, full: false, torrents: {}, removed: [] });
+    expect(await createQbittorrent(config(), { fetch: fetch as typeof globalThis.fetch }).maindata(8)).toEqual({ rid: 9, full: false, torrents: {}, removed: [], trackers: {}, removedTrackers: [] });
   });
 
   it('asks for sync/maindata with the rid in the query', async () => {
