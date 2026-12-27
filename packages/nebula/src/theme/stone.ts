@@ -74,6 +74,9 @@ export const on = 'bg-(image:--key) shadow-(--key-edge) text-ink pressed:bg-none
 // A line between two parts of a pane: a groove carved in the stone, deeper than the groove between the rows of a table.
 export const divider = 'box-border h-0.5 shrink-0 bg-(image:--divider) bg-[length:100%_1px,100%_1px] bg-[position:0_0,0_100%] bg-no-repeat';
 
+// The groove of a divider, upright, between the parts of a field.
+export const upright = 'w-0.5 shrink-0 bg-[linear-gradient(90deg,var(--divider-dark)_50%,var(--divider-light)_50%)]';
+
 // A thin line that joins a control to a setting that depends on it.
 export const branch = 'before:bg-fog/50 after:bg-fog/50';
 

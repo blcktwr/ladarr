@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
-import { ActionMenu, Activity, alert, Alerts, Backdrop, Background, Badge, Branches, Button, Checkbox, Confirm, Details, Divider, Dropdown, EmptyState, Field, Form, Gallery, Group, Hint, List, Loading, Modal, Navbar, Pagination, Pane, Panel, Progress, Row, Score, SearchField, Section, SideMenu, Slider, Spinner, SubMenu, Switch, Table, TagInput, Text, Thumbnail } from './index.ts';
+import { ActionMenu, Activity, alert, Alerts, Backdrop, Background, Badge, Branches, Button, Checkbox, Confirm, Details, Divider, Dropdown, EmptyState, Field, Form, Gallery, Group, Hint, List, Loading, Modal, Navbar, NumberField, Pagination, Pane, Panel, Progress, RadioGroup, Row, Score, SearchField, Section, SideMenu, Slider, Spinner, SubMenu, Switch, Table, TagInput, Text, Thumbnail } from './index.ts';
 import { BlockedIcon, DownloadIcon, ImportingIcon, PausedIcon, SearchingIcon, ValidatingIcon, WaitingIcon } from './index.ts';
 import { ArrowDown, Menu as MenuIcon, Play, Plus, SlidersHorizontal } from 'lucide-react';
 
@@ -406,6 +406,21 @@ const Sheet = () => {
             <h1 className={h1}>Checkbox</h1>
             <Pane>
               <Toggles of={Checkbox} />
+            </Pane>
+          </section>
+          <section className={card}>
+            <h1 className={h1}>Radio group</h1>
+            <Pane>
+              <RadioGroup label="Label" value="one" onValueChange={() => {}} options={[{ value: 'one', label: 'Label', description: 'Description' }, { value: 'two', label: 'Label', description: 'Description' }]} />
+              <RadioGroup label="Disabled" value="one" disabled onValueChange={() => {}} options={[{ value: 'one', label: 'Label' }, { value: 'two', label: 'Label' }]} />
+            </Pane>
+          </section>
+          <section className={card}>
+            <h1 className={h1}>Number field</h1>
+            <Pane>
+              <NumberField label="Label" value={1.1} step={0.01} format={{ minimumFractionDigits: 2 }} onValueChange={() => {}} />
+              <NumberField label="Label" value={null} error="Error message" onValueChange={() => {}} />
+              <NumberField label="Deactivated" value={1} deactivated onValueChange={() => {}} />
             </Pane>
           </section>
           <section className={card}>
