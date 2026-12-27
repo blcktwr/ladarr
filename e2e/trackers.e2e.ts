@@ -346,8 +346,6 @@ test('the rule modal adds a rule from an announce address, and refuses an overla
   await domains.fill(`https://wren.example/announce/${PASSKEY}`);
   await domains.press('Enter');
   await page.keyboard.press('Tab');
-  await expect(dialog).toContainText('1 torrent');
-  await expect(dialog).toContainText('1.50');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeHidden();
 

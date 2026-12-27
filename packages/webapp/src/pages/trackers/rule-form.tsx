@@ -1,15 +1,11 @@
 import type { RatioRuleView } from '@ladarr/shared/types';
 import { BUFFER, overlaps, toDomain } from '@ladarr/shared/ratio';
-import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Button, Checkbox, Confirm, Form, Modal, NumberField, RadioGroup, TagInput, Text } from 'nebula';
+import { Button, Checkbox, Confirm, Divider, Form, Modal, NumberField, RadioGroup, TagInput } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { ModalActions } from '../../components/modal-actions.tsx';
 import { api } from '../../lib/api.ts';
 import { t } from '../../i18n/index.ts';
-import { ratioText, torrentsText } from './format.ts';
-
-type Preview = { torrents: number; uploaded: number; downloaded: number };
 
 // A ratio has two decimals, and a point in every language, as the other ratios of the page.
 const ratioField = { step: 0.01, min: 0, format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }, locale: 'en-US', width: 'full' } as const;
@@ -84,12 +80,6 @@ function RuleForm({ rule, domain, rules, trackers, onDone }: RuleFormProps) {
         ? t('A different rule has this domain.')
         : undefined;
 
-  const preview = useQuery<Preview>({
-    queryKey: ['/ratio/rules/preview', domains],
-    queryFn: () => api<Preview>('/ratio/rules/preview', { method: 'POST', body: { domains } }),
-    enabled: valid,
-  });
-
   async function save() {
     setSubmitted(true);
     if (domainsError || (!byBuffer && (holdError || releaseError))) return;
@@ -134,11 +124,7 @@ function RuleForm({ rule, domain, rules, trackers, onDone }: RuleFormProps) {
         onValueChange={(next) => setDomains([...new Set(next.map((item) => toDomain(item) ?? item))])}
         error={domains.length || submitted ? domainsError : undefined}
       />
-      {valid && preview.data && (
-        <Text variant="small">
-          {torrentsText(preview.data.torrents)} · {t('Ratio')}: {ratioText(preview.data.uploaded, preview.data.downloaded)}
-        </Text>
-      )}
+      <Divider />
       <RadioGroup
         label={t('When held')}
         value={action}
