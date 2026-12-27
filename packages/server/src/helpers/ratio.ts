@@ -1,25 +1,13 @@
+import { overlaps, toDomain } from '@ladarr/shared/ratio';
 import type { RatioPurchase } from '@ladarr/shared/types';
 import type { RatioRule } from '../types.ts';
 
-const DOMAIN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 const MAX_NAME = 100;
 const MAX_FREELEECH_HOURS = 720;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-// A domain, or the domain of a pasted announce address, so a passkey is never stored. Null when the text is neither.
-export function toDomain(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  let text = value.trim().toLowerCase();
-  if (text.includes('/')) {
-    try {
-      text = new URL(text).hostname;
-    } catch {
-      return null;
-    }
-  }
-  return DOMAIN.test(text) ? text : null;
-}
+export { toDomain };
 
 export function parseDomains(value: unknown): string[] | null {
   if (!Array.isArray(value) || !value.length) return null;
@@ -46,7 +34,7 @@ export function parseRule(body: unknown, existing?: RatioRule): { rule: Omit<Rat
 
 // The first domain that is equal to, under, or over a domain of one of the rules.
 export const takenDomain = (domains: string[], rules: RatioRule[]) =>
-  domains.find((domain) => rules.some((rule) => rule.domains.some((own) => domain === own || domain.endsWith(`.${own}`) || own.endsWith(`.${domain}`))));
+  domains.find((domain) => rules.some((rule) => rule.domains.some((own) => overlaps(domain, own))));
 
 export type QuotaChange = { addPurchases: Omit<RatioPurchase, 'at'>[]; deletePurchases: string[]; freeleechHours?: number | null };
 

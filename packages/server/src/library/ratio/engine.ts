@@ -1,10 +1,7 @@
+import { BUFFER } from '@ladarr/shared/ratio';
 import type { Ratio, RatioRule, RatioTorrent } from '../../types.ts';
 
 // The rule logic of the ratio, with no I/O.
-
-// A rule on the buffer holds as soon as the upload does not cover the download, and releases a little above, so it does
-// not change at each read.
-const BUFFER = { holdBelow: 1, releaseAbove: 1.1 };
 
 const DOWNLOADING = new Set(['downloading', 'stalledDL', 'metaDL', 'forcedMetaDL', 'queuedDL', 'forcedDL']);
 

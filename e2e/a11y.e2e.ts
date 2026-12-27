@@ -46,6 +46,8 @@ const settingsTab = (tab: string, ready: (page: Page) => Promise<unknown>): Open
   await item.click();
   await ready(page);
 };
+// Trackers, with the row of the tracker that has a rule.
+const trackersPage = open('/trackers', (page) => expect(page.getByRole('table', { name: 'Trackers', exact: true }).getByRole('row').filter({ hasText: 'tracker.example' })).toBeVisible());
 // The row of the series in the master list of the queue.
 const groupRow = (page: Page) => page.locator('[data-row="group:tv:1:1"]');
 
@@ -182,6 +184,35 @@ const PAGES: [string, Opener][] = [
   ],
   ['settings system', settingsTab('Backups', (page) => expect(page.getByRole('button', { name: 'Back up now' })).toBeVisible())],
   ['settings help', settingsTab('Help', (page) => expect(page.getByRole('region', { name: 'Items' })).toBeVisible())],
+  ['trackers', trackersPage],
+  [
+    'trackers downloads',
+    async (page) => {
+      await trackersPage(page);
+      await page.getByRole('tab', { name: 'Downloads' }).click();
+      await expect(page.getByRole('table', { name: 'Downloads', exact: true }).getByRole('row').filter({ hasText: 'Held.Movie' })).toBeVisible();
+    },
+  ],
+  [
+    'trackers rule form',
+    async (page) => {
+      await trackersPage(page);
+      await page.getByRole('button', { name: 'Add rule', exact: true }).click();
+      await expect(page.getByRole('dialog', { name: 'Add rule' })).toBeVisible();
+    },
+  ],
+  [
+    'trackers quota form',
+    // With a new purchase, so that its field shows too.
+    async (page) => {
+      await trackersPage(page);
+      await page.getByRole('button', { name: 'Actions for tracker.example', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Change quota' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Change quota' });
+      await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+      await expect(dialog.getByLabel('Upload (GiB)')).toBeVisible();
+    },
+  ],
 ];
 
 // --- Axe ---------------------------------------------------------------------------------------
@@ -361,10 +392,18 @@ test('setup page, then the seed for the other pages', async ({ page }) => {
 
   // The setup, the series, and the first report of its pack.
   await configure(stack);
+  // A rule of the ratio, so that both tabs of Trackers have a row.
+  await stack.editData((data) => {
+    data.ratio.rules = [{ id: 'tracker', name: 'Tracker', domains: ['tracker.example'], holdBelow: 1, releaseAbove: 1.2, byBuffer: false, action: 'throttle', enabled: true, state: 'ok' }];
+  });
   await stack.call('POST', '/library', { mediaType: 'tv', tmdbId: 1, add: 'all' });
   await expect.poll(() => stack.qbit.torrents.size, { timeout: 60_000 }).toBe(1);
   stack.qbit.progress(hashOf(SERIES_PACK), 0.4);
   await expect.poll(async () => (await stack.call('GET', '/queue/summary')).body.activeTransfers, { timeout: 70_000, intervals: [500] }).toBe(1);
+  // A torrent of the user on the tracker of the rule, with no upload. Test mode lists it as held.
+  const hash = 'f'.repeat(40);
+  stack.qbit.torrents.set(hash, { hash, name: 'Held.Movie', size: 1024 ** 3, progress: 0.4, state: 'downloading', category: '', tags: '', save_path: stack.folders.downloads, content_path: `${stack.folders.downloads}/Held.Movie`, dlspeed: 0, eta: 0, num_seeds: 0, num_leechs: 0, added_on: 1000, uploaded: 0, downloaded: 1024 ** 3 });
+  stack.qbit.trackers.set(hash, [{ url: 'https://tracker.example/announce', status: 2, tier: 0, num_peers: 0, num_seeds: 0, num_leeches: 0, num_downloaded: 0, msg: '' }]);
 });
 
 test('sign in page', async ({ page }) => {
@@ -397,7 +436,7 @@ test.describe('signed in', () => {
     });
   }
 
-  for (const [name, openPage] of PAGES.filter(([name]) => ['catalog', 'series', 'search results', 'activity queue', 'settings'].includes(name))) {
+  for (const [name, openPage] of PAGES.filter(([name]) => ['catalog', 'series', 'search results', 'activity queue', 'settings', 'trackers'].includes(name))) {
     test(`Tab reaches every control with a visible focus ring: ${name}`, async ({ page }) => {
       await openPage(page);
       const stops = await tabStops(page);
@@ -412,6 +451,8 @@ test.describe('signed in', () => {
     await open('/discovery', (p) => expect(p.getByRole('link', { name: 'Discovery', exact: true })).toBeVisible())(page);
     const sections = page.getByRole('navigation', { name: 'Sections' });
     await sections.getByRole('link', { name: 'Discovery', exact: true }).focus();
+    await page.keyboard.press('Tab');
+    await expect(sections.getByRole('link', { name: 'Trackers', exact: true })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(sections.getByRole('link', { name: 'Settings', exact: true })).toBeFocused();
     await page.keyboard.press('Enter');

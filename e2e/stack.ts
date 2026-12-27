@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { startFakeQbit } from '../packages/server/tests/helpers/test-qbit.ts';
 import { hashOf, startFakeTracker } from '../packages/server/tests/helpers/test-pipeline.ts';
 import { startFakeTmdb } from './fake-tmdb.ts';
+import type { Data } from '../packages/server/src/types.ts';
 
 export const PORT = Number(process.env.LADARR_E2E_PORT ?? 3111);
 export const URL_BASE = `http://127.0.0.1:${PORT}`;
@@ -139,6 +140,16 @@ export async function startStack(env: NodeJS.ProcessEnv = {}) {
       await start();
     },
     server: { start, stop: stopServer, pid: () => child?.pid },
+
+    // Changes db.json while the server is down, for data that the tests cannot make through the API.
+    async editData(change: (data: Data) => void) {
+      await stopServer();
+      const file = join(folders.config, 'db.json');
+      const data = JSON.parse(readFileSync(file, 'utf8')) as Data;
+      change(data);
+      writeFileSync(file, JSON.stringify(data));
+      await start();
+    },
 
     // Creates the owner and keeps the session. Returns the session cookie for a browser.
     async createOwner() {

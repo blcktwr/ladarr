@@ -1,7 +1,7 @@
 import type { PresetRow, QueueRow, QueueSummary, RootRow, SettingsData } from '@ladarr/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { Activity as ActivityLine, Background, Navbar, Pane, SearchField, Spinner } from 'nebula';
-import { Check, Compass, Pause } from 'lucide-react';
+import { ArrowUpDown, Check, Compass, Pause } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useHref, useLocation, useNavigate } from 'react-router';
 import { AuthGate } from './pages/auth/auth.tsx';
@@ -10,6 +10,7 @@ import { Discovery } from './pages/discovery/discovery.tsx';
 import { Library } from './pages/library/library.tsx';
 import { Activity } from './pages/activity/activity.tsx';
 import { Settings } from './pages/settings/settings.tsx';
+import { Trackers } from './pages/trackers/trackers.tsx';
 import { Setup } from './pages/setup/setup.tsx';
 import { groupName, stageLabel } from './lib/format.ts';
 import { jobAction } from './lib/job.ts';
@@ -22,6 +23,7 @@ import logo from './assets/logo.svg';
 // opens on the titles of the library.
 const sections = [
   { path: '/discovery', to: '/discovery?catalog', label: 'Discovery', icon: <Compass />, page: <Discovery /> },
+  { path: '/trackers', to: '/trackers', label: 'Trackers', icon: <ArrowUpDown />, page: <Trackers /> },
   { path: '/settings', to: '/settings', label: 'Settings', icon: <SettingsIcon />, page: <Settings /> },
 ];
 
