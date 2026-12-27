@@ -10,15 +10,16 @@ const variants = {
   small: { Tag: 'p', style: 'text-fog text-[13px]/5', bar: 'h-3 my-1 w-16' },
 } as const;
 
-type TextProps = { variant?: keyof typeof variants; loading?: boolean; children?: ReactNode; className?: string };
+type TextProps = { variant?: keyof typeof variants; mono?: boolean; loading?: boolean; children?: ReactNode; className?: string };
 
 // A text of the type scale: the title of a page, the heading of a part of a page, body text, or small text such as a year.
 // While loading is on, a skeleton of one line shows in place of the text.
+// mono sets the text in the monospaced font, for a number such as a ratio.
 // className is for layout only, such as a margin.
-export function Text({ variant = 'body', loading = false, children, className = '' }: TextProps) {
+export function Text({ variant = 'body', mono = false, loading = false, children, className = '' }: TextProps) {
   const { Tag, style, bar } = variants[variant];
   return (
-    <Tag aria-busy={loading || undefined} className={`${style} ${className}`}>
+    <Tag aria-busy={loading || undefined} className={`${style} ${mono ? 'font-mono' : ''} ${className}`}>
       {loading ? <Skeleton className={`${bar} max-w-full`} /> : children}
     </Tag>
   );

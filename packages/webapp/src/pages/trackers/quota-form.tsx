@@ -141,7 +141,7 @@ export function QuotaForm({ domain, uploaded, downloaded, purchases, freeleech, 
       <ModalActions>
         {/* The ratio after Save: the saved ratio plus the difference of the changes. */}
         <div className="mr-auto">
-          <Text>
+          <Text mono>
             {t('Ratio')}: {ratioText(uploaded + sum(kept) - sum(purchases) + bought, downloaded)}
           </Text>
         </div>
