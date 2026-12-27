@@ -67,6 +67,7 @@ export function Rules({ data, run, onSaved }: RulesProps) {
         <RuleModal
           rule={form.rule}
           rules={data.rules}
+          trackers={data.trackers.map((tracker) => tracker.domain)}
           onClose={() => setForm(null)}
           onDone={() => {
             setForm(null);

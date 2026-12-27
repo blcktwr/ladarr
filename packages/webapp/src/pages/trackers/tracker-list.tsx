@@ -135,7 +135,7 @@ export function TrackerList({ data, run, onSaved }: TrackerListProps) {
           rows={rows}
         />
       )}
-      {form && data && <RuleModal rule={form.rule} domain={form.domain} rules={data.rules} onClose={() => setForm(null)} onDone={done} />}
+      {form && data && <RuleModal rule={form.rule} domain={form.domain} rules={data.rules} trackers={data.trackers.map((tracker) => tracker.domain)} onClose={() => setForm(null)} onDone={done} />}
       {editing && (
         <Modal open onOpenChange={(next) => !next && setQuota(null)} title={t('Change quota')}>
           <QuotaForm

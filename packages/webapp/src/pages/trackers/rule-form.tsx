@@ -20,6 +20,8 @@ type RuleFormProps = {
   // The domain that a new rule starts with.
   domain?: string;
   rules: RatioRuleView[];
+  // The domains of the trackers that ladarr knows.
+  trackers: string[];
   onDone: () => void;
 };
 
@@ -53,7 +55,7 @@ export function DeleteRule({ rule, run, onClose }: DeleteRuleProps) {
   );
 }
 
-function RuleForm({ rule, domain, rules, onDone }: RuleFormProps) {
+function RuleForm({ rule, domain, rules, trackers, onDone }: RuleFormProps) {
   // A new rule starts at the ratios of the buffer.
   const [hold, setHold] = useState<number | null>(rule?.holdBelow ?? BUFFER.holdBelow);
   const [release, setRelease] = useState<number | null>(rule?.releaseAbove ?? BUFFER.releaseAbove);
@@ -126,6 +128,8 @@ function RuleForm({ rule, domain, rules, onDone }: RuleFormProps) {
         label={t('Tracker domains')}
         width="full"
         value={domains}
+        options={trackers}
+        emptyText={t('No options.')}
         // A pasted announce address becomes its domain at once, so a passkey does not stay on the screen.
         onValueChange={(next) => setDomains([...new Set(next.map((item) => toDomain(item) ?? item))])}
         error={domains.length || submitted ? domainsError : undefined}

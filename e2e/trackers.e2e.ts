@@ -392,6 +392,37 @@ test('the rule modal edits a rule, and Add rule of a row starts with its domain'
   expect(saved().rules).toHaveLength(1);
 });
 
+test('the rule modal lists the domains of the trackers, and saves the selected ones', async ({ page }) => {
+  await seed(
+    [{ name: 'Seed.Six', domain: 'wren.example' }, { name: 'Seed.Two', domain: 'heron.example' }, { name: 'Seed.Eight', domain: 'lark.example' }],
+    // A rule with no torrents is not a tracker, so its domain is not in the list.
+    (ratio) => (ratio.rules = [rule('dodo.example')]),
+  );
+  await openRules(page);
+  await page.getByRole('button', { name: 'Add rule', exact: true }).click();
+  const add = page.getByRole('dialog', { name: 'Add rule' });
+  const domains = add.getByRole('combobox', { name: 'Tracker domains', exact: true });
+  // The list is outside of the dialog in the document.
+  const options = page.getByRole('option');
+  const listed = ['heron.example', 'lark.example', 'wren.example'];
+  await domains.focus();
+  await expect(options).toHaveText(listed);
+  await options.filter({ hasText: 'wren.example' }).click();
+  await domains.click();
+  await options.filter({ hasText: 'heron.example' }).click();
+  for (const domain of ['wren.example', 'heron.example']) await expect(add.getByRole('button', { name: `Delete ${domain}` })).toBeVisible();
+  await page.keyboard.press('Tab');
+  await add.getByRole('button', { name: 'Save' }).click();
+  await expect(add).toBeHidden();
+  await expect.poll(() => saved().rules.find((item) => item.id !== 'dodo')?.domains).toEqual(['wren.example', 'heron.example']);
+
+  // The tab Trackers opens its own modal.
+  await page.getByRole('tab', { name: 'Trackers' }).click();
+  await choose(page, 'heron.example', 'Edit rule');
+  await page.getByRole('dialog', { name: 'Edit rule' }).getByRole('combobox', { name: 'Tracker domains', exact: true }).click();
+  await expect(options).toHaveText(listed);
+});
+
 test('the quota modal adds and deletes purchases at Save only, and shows the ratio after Save', async ({ page }) => {
   await seed([{ name: 'Seed.One', domain: 'kestrel.example', up: 1, down: 4 }], (ratio) => (ratio.rules = [rule('kestrel.example', { state: 'held' })]));
   await open(page);
@@ -671,6 +702,9 @@ test('the page shows its texts in Spanish', async ({ page }) => {
   const whenHeld = edit.getByRole('radiogroup', { name: 'Al retener', exact: true });
   await expect(whenHeld.getByRole('radio', { name: 'Limitar', exact: true })).toHaveAccessibleDescription('Lo limita a 1 KiB/s, sigue sembrando');
   await expect(whenHeld.getByRole('radio', { name: 'Detener', exact: true })).toHaveAccessibleDescription('Detiene la descarga');
+  await edit.getByRole('combobox', { name: 'Dominios de trackers', exact: true }).fill('nothing');
+  await expect(page.getByText('No hay opciones.', { exact: true })).toBeVisible();
+  await page.keyboard.press('Tab');
   await edit.getByRole('button', { name: 'Close' }).click();
   await expect(edit).toBeHidden();
 
