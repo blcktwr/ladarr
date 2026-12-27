@@ -71,6 +71,5 @@ for (const row of ledger) {
   };
 }
 
-db.data.ratio.testMode = true;
 await db.write();
-console.log(`Imported ${rules.length} rules and ${ledger.length} torrents. Test mode is on.`);
+console.log(`Imported ${rules.length} rules and ${ledger.length} torrents.`);

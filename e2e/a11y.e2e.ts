@@ -279,7 +279,10 @@ async function expectNoOverflow(page: Page, name: string) {
 async function tabStops(page: Page, max = 120) {
   await page.addStyleTag({ content: 'html{scroll-behavior:auto!important}' });
   await page.evaluate(() => {
-    (document.activeElement as HTMLElement | null)?.blur();
+    // Tab starts at the top of the page. A blur would leave it at the tab that the opener clicked.
+    document.body.tabIndex = -1;
+    document.body.focus();
+    document.body.removeAttribute('tabindex');
     (window as any).__look = (el: Element) =>
       [el, el.parentElement, el.parentElement?.parentElement, ...el.querySelectorAll('td, th')]
         .filter(Boolean)

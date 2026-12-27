@@ -78,13 +78,10 @@ function close(total: RatioTotal) {
 export function createRatio({ clients, save, now = Date.now, events, enqueue }: RatioDeps) {
   // The last read of each client, and its time.
   const reads = new Map<string, ClientRead & { at: number }>();
-  // What test mode would hold. Only in memory, because ladarr changes nothing.
-  const tested = new Map<string, RatioHold>();
   // The torrents whose change failed. The log says it one time.
   const failing = new Set<string>();
   // The last work on each torrent, so two changes of one torrent do not overlap.
   const locks = new Map<string, Promise<unknown>>();
-  let wasTest = false;
   // The torrents that ladarr holds for the first time, with no event yet.
   const fresh = new Set<string>();
   // What the next events tell.
@@ -244,14 +241,11 @@ export function createRatio({ clients, save, now = Date.now, events, enqueue }: 
   // The domains of each release that the queue asked about, so a wait does not decode the torrent at each check.
   const sources = new WeakMap<object, string[]>();
 
-  // The name of the rule that makes the add of a source wait. It works from the saved state, with no read. In test
-  // mode, the add only goes to the log.
+  // The name of the rule that makes the add of a source wait. It works from the saved state, with no read.
   function gate(release: object, hash: string, magnet?: string | null) {
     let domains = sources.get(release);
     if (!domains) sources.set(release, (domains = sourceDomains(hash, magnet)));
-    const rule = heldBy(domains);
-    if (!rule || !db.data.ratio.testMode) return rule?.name;
-    log.info('ratio would make a download wait', { hash, rule: rule.name });
+    return heldBy(domains)?.name;
   }
 
   // The hold that starts now on a torrent. A torrent that does not download stays as it is.
@@ -270,30 +264,6 @@ export function createRatio({ clients, save, now = Date.now, events, enqueue }: 
       changed = true;
     }
     return changed;
-  }
-
-  // Test mode: reports what the rules hold and release, and changes nothing in the client.
-  function report(on: Map<string, string>) {
-    for (const [key, record] of tested) {
-      const [clientId, hash] = partsOf(key);
-      const torrent = reads.get(clientId)?.torrents.get(hash);
-      // A client that did not answer since its change of address keeps its holds until it does.
-      if (!torrent) {
-        if (!on.has(clientId) || reads.has(clientId)) tested.delete(key);
-      } else if (!heldBy(torrent.domains)) {
-        tested.delete(key);
-        log.info('ratio would release a torrent', { clientId, hash, name: record.name });
-      }
-    }
-    for (const [clientId, { torrents }] of reads) {
-      for (const [hash, torrent] of torrents) {
-        const key = keyOf(clientId, hash);
-        const hold = tested.has(key) ? undefined : holdOf(torrent);
-        if (!hold) continue;
-        tested.set(key, hold);
-        log.info('ratio would hold a torrent', { clientId, hash, name: hold.name, rule: ruleName(hold.ruleId), action: hold.action });
-      }
-    }
   }
 
   const ruleName = (id: string) => db.data.ratio.rules.find((rule) => rule.id === id)?.name;
@@ -421,8 +391,6 @@ export function createRatio({ clients, save, now = Date.now, events, enqueue }: 
       const torrent = reads.get(clientId)?.torrents.get(hash);
       if (!torrent) continue;
       const done = await change(key, down, async (handle, _hash, record) => {
-        // Test mode can start while an action waits.
-        if (db.data.ratio.testMode) return false;
         if (heldBy(torrent.domains)) return apply(handle, hash, record, torrent);
         // A stopped download of the queue takes a slot again at its start, so it waits while the client has none free.
         if (record.action === 'stop' && !record.userPaused && usesSlot(clientId, hash) && !hasFreeSlot(clients, clientId, new Set())) return false;
@@ -463,19 +431,7 @@ export function createRatio({ clients, save, now = Date.now, events, enqueue }: 
     const on = counted();
     for (const [id, read] of reads) if (on.get(id) !== read.address) reads.delete(id);
     changed = forget() || changed;
-    let added: string[] = [];
-    if (data.testMode) {
-      // Test mode starts from what is really held, so it does not report it as new.
-      if (!wasTest) {
-        tested.clear();
-        for (const [key, record] of Object.entries(data.held)) tested.set(key, { ...record });
-      }
-      report(on);
-    } else {
-      tested.clear();
-      added = await plan();
-    }
-    wasTest = data.testMode;
+    const added = await plan();
     arm();
     try {
       // A hold is saved before the client changes.
@@ -487,14 +443,14 @@ export function createRatio({ clients, save, now = Date.now, events, enqueue }: 
       }
       throw error;
     }
-    if (!data.testMode && (await act())) {
+    if (await act()) {
       changed = true;
       await write(true);
     }
     return changed || added.length > 0;
   }
 
-  // Evaluates from the last reads, after a change of the rules, of the trackers, or of test mode.
+  // Evaluates from the last reads, after a change of the rules or of the trackers.
   const evaluate = () =>
     serial(async () => {
       await settle(false);
@@ -519,7 +475,6 @@ export function createRatio({ clients, save, now = Date.now, events, enqueue }: 
       announce();
       for (const id of silent) if (!clientId || id === clientId) silent.delete(id);
       for (const id of reads.keys()) if (!clientId || id === clientId) reads.delete(id);
-      for (const key of tested.keys()) if (of(clientId, key)) tested.delete(key);
       await apply();
       publish();
     });
@@ -537,14 +492,14 @@ export function createRatio({ clients, save, now = Date.now, events, enqueue }: 
     });
   }
 
-  const held = () => (db.data.ratio.testMode ? Object.fromEntries(tested) : db.data.ratio.held);
-
   // What a list of domains reaches: the torrents that are in the clients now, and the bytes of all torrents.
   function preview(domains: string[]) {
     let count = 0;
     for (const { torrents } of reads.values()) for (const torrent of torrents.values()) if (matches({ domains }, torrent.domains)) count++;
     return { torrents: count, ...totals({ domains }, db.data.ratio) };
   }
+
+  const held = () => db.data.ratio.held;
 
   const windowOf = (freeleech: { from: number; until: number } | null | undefined) => (freeleech ? { from: freeleech.from, until: freeleech.until } : null);
 
@@ -558,7 +513,6 @@ export function createRatio({ clients, save, now = Date.now, events, enqueue }: 
       if (!own.has(clientId)) gone.set(clientId, (gone.get(clientId) ?? 0) + 1);
     }
     return {
-      testMode: data.testMode,
       rules: data.rules.map((rule) => ({ ...rule, ...preview(rule.domains) })),
       // A domain with a saved quota has a row too, with no torrents, so its quota does not hide.
       trackers: [...new Set([...announced, ...Object.keys(data.trackers).filter((domain) => data.trackers[domain]!.purchases.length || data.trackers[domain]!.freeleech)])].sort().map((domain) => ({
@@ -645,12 +599,10 @@ export function createRatio({ clients, save, now = Date.now, events, enqueue }: 
     reset() {
       clearTimeout(timer);
       reads.clear();
-      tested.clear();
       failing.clear();
       fresh.clear();
       silent.clear();
       news = [];
-      wasTest = false;
       dirty = false;
       savedAt = -Infinity;
     },

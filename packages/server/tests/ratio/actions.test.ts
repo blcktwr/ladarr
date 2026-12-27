@@ -1,4 +1,4 @@
-// With test mode off, the ratio holds and releases torrents in fake qBittorrent clients.
+// The ratio holds and releases torrents in fake qBittorrent clients.
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db, open } from '../../src/core/db.ts';
@@ -12,7 +12,6 @@ let logs: ReturnType<typeof startLogs>;
 beforeEach(async () => {
   logs = startLogs();
   await open('unused.json');
-  db.data.ratio.testMode = false;
   db.data.ratio.rules = [structuredClone(KESTREL)];
 });
 
@@ -36,7 +35,7 @@ async function holding(options: { action?: 'throttle' | 'stop'; download?: Param
   const services = start();
   await services.watch.tick();
   // Without this, a test of a release would pass with no hold.
-  if (!db.data.ratio.testMode) expect(tagsOf(qbit)).toContain(TAG);
+  expect(tagsOf(qbit)).toContain(TAG);
   return { qbit, ...services };
 }
 
@@ -355,22 +354,6 @@ describe('a release', () => {
     await watch.tick();
 
     expect(qbit.torrents.get(DL)).toMatchObject({ dl_limit: 1024, tags: TAG });
-  });
-});
-
-describe('test mode', () => {
-  it('that goes off holds at once, from the last read', async () => {
-    db.data.ratio.testMode = true;
-    const { qbit, ratio } = await holding();
-    expect(changes(qbit)).toEqual([]);
-    const reads = qbit.syncs.length;
-
-    db.data.ratio.testMode = false;
-    await ratio.evaluate();
-
-    expect(qbit.torrents.get(DL)).toMatchObject({ dl_limit: 1024, tags: TAG });
-    expect(Object.keys(held())).toEqual([key(DL)]);
-    expect(qbit.syncs).toHaveLength(reads);
   });
 });
 

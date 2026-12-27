@@ -1,7 +1,6 @@
 // The queue does not add a download of a held tracker, and a stopped torrent uses no slot. The whole path runs with the
 // fake indexer and the fake qBittorrent.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { recentLogs } from '../../src/core/log.ts';
 import { queueGrabHandler } from '../../src/jobs/queue-grab.ts';
 import { queueSendHandler } from '../../src/jobs/queue-send.ts';
 import { createWatch } from '../../src/library/downloads/watch.ts';
@@ -80,7 +79,6 @@ beforeEach(async () => {
       return { 'queue.grab': queueGrabHandler(deps), 'queue.send': queueSendHandler(deps) };
     },
   });
-  pipe.db.data.ratio.testMode = false;
   // The saved state is enough: no client was read.
   pipe.db.data.ratio.rules = [{ ...structuredClone(KESTREL), state: 'held' }];
   for (const title of [film(2, 'Movie Name'), film(3, 'Other Movie'), film(4, 'Third Movie')]) pipe.db.data.titles[title.key] = title;
@@ -148,16 +146,6 @@ describe.each(PATHS)('the queue gate of a %s send', { timeout: 15_000 }, (path) 
 
     await until(() => kind() === 'downloading');
     expect(adds()).toHaveLength(1);
-  });
-
-  it('only writes to the log in test mode', async () => {
-    pipe.db.data.ratio.testMode = true;
-
-    await send(path, { torrent: tracked(FIRST, ANNOUNCE) });
-
-    await until(() => kind() === 'downloading');
-    expect(adds()).toHaveLength(1);
-    await expect.poll(async () => (await recentLogs(1000)).filter((line) => /kestrel/i.test(JSON.stringify(line)))).not.toEqual([]);
   });
 
   it('does not add when the hold starts while the send reads the client', async () => {

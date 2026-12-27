@@ -14,7 +14,6 @@ let api: Awaited<ReturnType<typeof startTestApp>> | undefined;
 beforeEach(async () => {
   logs = startLogs();
   database = await open('unused.json');
-  db.data.ratio.testMode = false;
   db.data.ratio.rules = [structuredClone(KESTREL)];
 });
 
@@ -95,16 +94,6 @@ describe('a change of a client', () => {
 
     expect(qbit.calls.filter(({ path }) => path.startsWith('torrents/'))).toEqual([]);
     expect(Object.keys(held())).toEqual([key(DL)]);
-  });
-
-  it('releases also in test mode', async () => {
-    const { qbit, client } = await setup();
-    db.data.ratio.testMode = true;
-
-    expect((await client.del('/clients/a')).status).toBe(204);
-
-    expect(qbit.torrents.get(DL)).toMatchObject(released);
-    expect(held()).toEqual({});
   });
 
   it.each([

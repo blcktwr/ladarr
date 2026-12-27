@@ -186,14 +186,17 @@ describe('the import from trakarr', () => {
     expect(ratio.totals[key(C)]).toMatchObject({ removed: true, uploaded: 0, downloaded: 0, free: 0, past: [{ domains: ['kestrel.example'], uploaded: 400, downloaded: 700 }] });
   });
 
-  it('sets test mode on, and keeps the other data of ladarr', () => {
+  it('keeps the other data of ladarr, and says what it imported', () => {
     writeCopy();
     const other = { domains: [TRACKER], addedOn: 1, removed: false, uploaded: 3, downloaded: 4, free: 0, base: { uploaded: 0, downloaded: 0 }, past: [] };
-    writeData(1, { testMode: false, totals: { [key(A, 'b')]: other } });
+    writeData(1, { totals: { [key(A, 'b')]: other } });
 
-    const data = imported();
+    const result = run();
 
-    expect(data.ratio.testMode).toBe(true);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim().split('\n').at(-1)).toBe('Imported 3 rules and 6 torrents.');
+    const data = saved();
+    expect(data.ratio).not.toHaveProperty('testMode');
     expect(data.ratio.held).toEqual({});
     expect(data.ratio.totals[key(A, 'b')]).toEqual(other);
     expect(data.apiKey).toBe('api-key');

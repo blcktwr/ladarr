@@ -19,7 +19,6 @@ let api: Awaited<ReturnType<typeof startTestApp>> | undefined;
 beforeEach(async () => {
   logs = startLogs();
   database = await open('unused.json');
-  db.data.ratio.testMode = false;
   db.data.ratio.rules = [{ ...structuredClone(KESTREL), action: 'stop' }];
   db.data.titles['movie:2'] = movie({ rootId: 'root' });
 });
@@ -138,19 +137,6 @@ describe('a pause and a resume in ladarr', () => {
     expect(answer.status).toBe(200);
     // The pause is the last thing that the user asked for.
     expect(stateOf(qbit)).toBe('stoppedDL');
-  });
-
-  it('starts a torrent that test mode only reports', async () => {
-    db.data.ratio.testMode = true;
-    const services = await setup();
-    const { qbit } = services;
-    target();
-    const client = await app(services);
-
-    expect((await client.post('/queue/actions', { action: 'pause', ids: ['movie:2'] })).status).toBe(200);
-    expect((await client.post('/queue/actions', { action: 'resume', ids: ['movie:2'] })).status).toBe(200);
-
-    expect(stateOf(qbit)).toBe('downloading');
   });
 });
 

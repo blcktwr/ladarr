@@ -1000,7 +1000,6 @@ export type RatioTrackerView = {
 };
 export type RatioHeldView = { clientId: string; hash: string; ruleId: string; name: string; progress: number | null; at: number; recovered: boolean };
 export type RatioView = {
-  testMode: boolean;
   rules: RatioRuleView[];
   trackers: RatioTrackerView[];
   held: RatioHeldView[];

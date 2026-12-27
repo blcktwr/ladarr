@@ -1,4 +1,4 @@
-// The watch reads fake qBittorrent clients and calls the ratio, which calculates in test mode.
+// The watch reads fake qBittorrent clients and calls the ratio.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -98,8 +98,6 @@ const meridian = () => sum('meridian.example');
 const freeleech = (domain: string, from: number, end: number) => {
   db.data.ratio.trackers[domain] = { purchases: [], freeleech: { from, until: end } };
 };
-// The changes that ladarr asked of the client.
-const changes = (qbit: Qbit) => qbit.calls.filter(({ path }) => /^torrents\/(setDownloadLimit|stop|start|pause|resume|addTags|removeTags|delete)$/.test(path));
 
 // Closes the log. Call it at the end of a test.
 async function lines(message: string) {
@@ -108,8 +106,8 @@ async function lines(message: string) {
 }
 
 describe('the data of the ratio', () => {
-  it('is empty and in test mode in a new installation', () => {
-    expect(emptyData().ratio).toEqual({ testMode: true, rules: [], trackers: {}, held: {}, totals: {} });
+  it('is empty in a new installation', () => {
+    expect(emptyData().ratio).toEqual({ rules: [], trackers: {}, held: {}, totals: {} });
   });
 
   it('is added to the file of an older version, and kept in a current file', () => {
@@ -118,50 +116,12 @@ describe('the data of the ratio', () => {
     expect(withDefaults(older).ratio).toEqual(emptyData().ratio);
 
     const saved = emptyData();
-    Object.assign(saved.ratio, { testMode: false, rules: [structuredClone(KESTREL)] });
-    expect(withDefaults(saved).ratio).toEqual({ ...emptyData().ratio, testMode: false, rules: [KESTREL] });
+    saved.ratio.rules = [structuredClone(KESTREL)];
+    expect(withDefaults(saved).ratio).toEqual({ ...emptyData().ratio, rules: [KESTREL] });
   });
 });
 
-describe('test mode', () => {
-  it('reports a hold one time, and changes nothing in the client', async () => {
-    const qbit = await addClient();
-    seedBelowLimit(qbit);
-    set(qbit, DL, { dl_limit: 5000 });
-    const { ratio, watch } = start();
-
-    await watch.tick();
-    await watch.tick();
-
-    expect(state()).toBe('held');
-    expect(ratio.held()).toEqual({ [key(DL)]: expect.objectContaining({ ruleId: 'kestrel', name: 'Nosferatu.1922', action: 'throttle', dlLimit: 5000, at: T0 }) });
-    expect(changes(qbit)).toEqual([]);
-    expect(qbit.torrents.get(DL)).toMatchObject({ dl_limit: 5000, tags: '', state: 'downloading' });
-    // A hold of test mode is not a record to release later.
-    expect(db.data.ratio.held).toEqual({});
-    const reported = await lines('ratio would hold a torrent');
-    expect(reported).toHaveLength(1);
-    expect(reported[0]).toMatchObject({ clientId: 'a', hash: DL, name: 'Nosferatu.1922', rule: 'Kestrel', action: 'throttle' });
-  });
-
-  it('reports the release when the ratio passes the release ratio', async () => {
-    const qbit = await addClient();
-    seedBelowLimit(qbit);
-    const { ratio, watch } = start();
-    await watch.tick();
-
-    set(qbit, SEED, { uploaded: 2000 });
-    await watch.tick();
-    await watch.tick();
-
-    expect(state()).toBe('ok');
-    expect(held(ratio)).toEqual([]);
-    expect(changes(qbit)).toEqual([]);
-    const reported = await lines('ratio would release a torrent');
-    expect(reported).toHaveLength(1);
-    expect(reported[0]).toMatchObject({ clientId: 'a', hash: DL, name: 'Nosferatu.1922' });
-  });
-
+describe('a hold', () => {
   it('holds a download that arrives while the rule is held', async () => {
     const qbit = await addClient();
     seedBelowLimit(qbit);
@@ -172,7 +132,7 @@ describe('test mode', () => {
     await watch.tick();
 
     expect(held(ratio)).toEqual([key(DL), key(NEW)]);
-    expect(await lines('ratio would hold a torrent')).toHaveLength(2);
+    expect(await lines('ratio held a torrent')).toHaveLength(2);
   });
 
   it('holds only a torrent that downloads, of a tracker of the rule', async () => {
@@ -206,18 +166,6 @@ describe('test mode', () => {
     qbit.torrents.delete(DL);
     await watch.tick();
     expect(held(ratio)).toEqual([]);
-  });
-
-  it('gives the hold the action of the rule', async () => {
-    const qbit = await addClient();
-    seedBelowLimit(qbit);
-    db.data.ratio.rules[0]!.action = 'stop';
-    const { ratio, watch } = start();
-
-    await watch.tick();
-
-    expect(ratio.held()[key(DL)]).toMatchObject({ action: 'stop' });
-    expect(changes(qbit)).toEqual([]);
   });
 });
 
@@ -273,7 +221,7 @@ describe('a change of the rules', () => {
     db.data.ratio.rules[0]!.enabled = true;
     await ratio.evaluate();
     expect(state()).toBe('ok');
-    expect(await lines('ratio would release a torrent')).toHaveLength(1);
+    expect(await lines('ratio released a torrent')).toHaveLength(1);
   });
 
   it('releases what a deleted rule holds', async () => {
@@ -470,7 +418,7 @@ describe('the totals', () => {
 
     expect(kestrel()).toEqual({ uploaded: 400, downloaded: 1100 });
     expect(Object.keys(ratio.held())).toHaveLength(1);
-    expect(await lines('ratio would hold a torrent')).toHaveLength(1);
+    expect(await lines('ratio held a torrent')).toHaveLength(1);
   });
 
   // With one call of the ratio for each answer, the downloads alone would hold the rule, and 1.05 would not release it.
@@ -488,7 +436,7 @@ describe('the totals', () => {
 
     expect(kestrel()).toEqual({ uploaded: 1050, downloaded: 1000 });
     expect(state()).toBe('ok');
-    expect(await lines('ratio would hold a torrent')).toHaveLength(0);
+    expect(await lines('ratio held a torrent')).toHaveLength(0);
   });
 
   it('count a torrent as removed only for a client that answered', async () => {

@@ -1225,7 +1225,6 @@ export const es: Record<string, string> = {
   'Select a different sync tool in Settings.': 'Elige otra herramienta de sincronización en Configuración.',
   'Trackers': 'Trackers',
   'Tracker': 'Tracker',
-  'Test mode': 'Modo de prueba',
   'Search trackers': 'Buscar trackers',
   'Add rule': 'Agregar regla',
   'Ratio': 'Ratio',

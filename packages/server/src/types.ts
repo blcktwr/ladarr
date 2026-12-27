@@ -82,8 +82,6 @@ export type RatioTotal = {
 // `warned` says that the event of the end of the freeleech went out.
 export type RatioTracker = { purchases: { id: string; bytes: number; at: number | null }[]; freeleech: { from: number; until: number; warned?: true } | null };
 export type Ratio = {
-  // The ratio calculates and reports, and changes nothing in the clients.
-  testMode: boolean;
   rules: RatioRule[];
   // Keyed by domain.
   trackers: Record<string, RatioTracker>;

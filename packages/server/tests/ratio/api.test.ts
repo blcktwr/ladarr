@@ -27,8 +27,7 @@ afterEach(async () => {
 });
 
 // The app over one client with a seed of 400 / 1000 and a download of 100 from Kestrel.
-async function setup({ rules = [structuredClone(KESTREL)], testMode = false } = {}) {
-  db.data.ratio.testMode = testMode;
+async function setup({ rules = [structuredClone(KESTREL)] } = {}) {
   db.data.ratio.rules = rules;
   const qbit = await addClient();
   seedBelowLimit(qbit);
@@ -46,7 +45,6 @@ async function setup({ rules = [structuredClone(KESTREL)], testMode = false } = 
 }
 
 const view = async () => (await api!.get('/ratio')).body;
-const limit = (qbit: Awaited<ReturnType<typeof addClient>>) => qbit.torrents.get(DL)!.dl_limit;
 const holds = { dl_limit: 1024, tags: TAG };
 const releases = { dl_limit: -1, tags: '' };
 // The answer of a route does not have to wait for the client.
@@ -56,7 +54,6 @@ const NEW_RULE = { name: 'Meridian', domains: ['meridian.example'], holdBelow: 0
 describe('sign-in', () => {
   it.each([
     ['GET', '/ratio'],
-    ['PATCH', '/ratio'],
     ['POST', '/ratio/rules'],
     ['PATCH', '/ratio/rules/kestrel'],
     ['DELETE', '/ratio/rules/kestrel'],
@@ -67,7 +64,7 @@ describe('sign-in', () => {
     const { client } = await setup();
     const before = structuredClone(db.data.ratio);
 
-    const res = await fetch(`${client.base}${path}`, { method, headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify({ testMode: true, ...NEW_RULE }) });
+    const res = await fetch(`${client.base}${path}`, { method, headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(NEW_RULE) });
 
     expect(res.status).toBe(401);
     expect(db.data.ratio).toEqual(before);
@@ -81,7 +78,7 @@ describe('GET /ratio', () => {
     const res = await api.get('/ratio');
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ testMode: true, rules: [], trackers: [], held: [], clients: [], history: [] });
+    expect(res.body).toEqual({ rules: [], trackers: [], held: [], clients: [], history: [] });
   });
 
   it('gives the trackers, the rules, the held torrents, and the last read of each client, in bytes', async () => {
@@ -92,7 +89,6 @@ describe('GET /ratio', () => {
 
     const body = await view();
 
-    expect(body.testMode).toBe(false);
     expect(body.rules).toEqual([{ ...KESTREL, state: 'held', torrents: 2, uploaded: 400, downloaded: 1100 }]);
     expect(body.trackers).toHaveLength(2);
     expect(body.trackers).toEqual(expect.arrayContaining([
@@ -102,15 +98,6 @@ describe('GET /ratio', () => {
     expect(body.held).toEqual([{ clientId: 'a', hash: DL, ruleId: 'kestrel', name: 'Nosferatu.1922', progress: 0.4, at: T0, recovered: false }]);
     expect(body.clients).toEqual([{ id: 'a', readAt: T0 + 1000 }]);
     expect(body.history).toEqual([]);
-  });
-
-  it('gives the torrents that test mode would hold', async () => {
-    await setup({ testMode: true });
-
-    const body = await view();
-
-    expect(body.testMode).toBe(true);
-    expect(body.held).toEqual([expect.objectContaining({ clientId: 'a', hash: DL, ruleId: 'kestrel', recovered: false })]);
   });
 
   it('gives a rule with no torrents, and a client that did not answer yet', async () => {
@@ -175,28 +162,13 @@ describe('GET /ratio', () => {
 });
 
 describe('PATCH /ratio', () => {
-  it('sets test mode off, and holds at once from the last read', async () => {
-    const { qbit, client } = await setup({ testMode: true });
-    const reads = qbit.syncs.length;
-    expect(limit(qbit)).toBe(-1);
+  it('does not exist', async () => {
+    const { client } = await setup();
 
-    const res = await client.patch('/ratio', { testMode: false });
+    const res = await client.patch('/ratio', {});
 
-    expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ testMode: false });
-    expect(db.data.ratio.testMode).toBe(false);
-    await becomes(qbit, holds);
-    expect(qbit.syncs).toHaveLength(reads);
-  });
-
-  it.each([{}, { testMode: 'no' }, { testMode: 0 }])('refuses %j', async (body) => {
-    const { client } = await setup({ testMode: true });
-
-    const res = await client.patch('/ratio', body);
-
-    expect(res.status).toBe(400);
-    expect(res.body).toEqual({ error: 'invalid_setting', field: 'testMode' });
-    expect(db.data.ratio.testMode).toBe(true);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'not_found' });
   });
 });
 
@@ -486,7 +458,6 @@ describe('the history of a deleted client', () => {
   }
 
   async function moved({ answers = true } = {}) {
-    db.data.ratio.testMode = true;
     db.data.ratio.rules = [structuredClone(KESTREL)];
     gone();
     const qbit = await addClient('b');

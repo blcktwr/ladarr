@@ -1,7 +1,7 @@
 import type { RatioView } from '@ladarr/shared/types';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Pane, Switch, Tabs } from 'nebula';
+import { Pane, Tabs } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { LoadFailed } from '../../components/load-failed.tsx';
 import { pageWidth } from '../../components/page.ts';
@@ -44,18 +44,7 @@ export function Trackers() {
           flush
           items={[
             { value: 'trackers', label: t('Trackers'), content: <TrackerList data={data} run={run} onSaved={() => void refetch()} /> },
-            {
-              value: 'rules',
-              label: t('Rules'),
-              content: (
-                <div className="grid grid-cols-[minmax(0,1fr)] gap-5 w-full">
-                  <div className="justify-self-end">
-                    <Switch label={t('Test mode')} disabled={!data} checked={data?.testMode ?? true} onCheckedChange={(testMode) => void run('/ratio', 'PATCH', { testMode })} />
-                  </div>
-                  <Rules data={data} run={run} onSaved={() => void refetch()} />
-                </div>
-              ),
-            },
+            { value: 'rules', label: t('Rules'), content: <Rules data={data} run={run} onSaved={() => void refetch()} /> },
           ]}
         />
       </Pane>

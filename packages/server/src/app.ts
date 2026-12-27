@@ -138,7 +138,6 @@ import { libraryEpisodeUpdate } from './routes/library/[key]/episodes/[season]/[
 import { libraryEpisodeDiscard } from './routes/library/[key]/episodes/[season]/[number]/delete.ts';
 import { libraryToolsRouter } from './library/tools/tools.ts';
 import { ratioGet } from './routes/ratio/get.ts';
-import { ratioPatch } from './routes/ratio/patch.ts';
 import { ratioHistoryMove } from './routes/ratio/history/move/post.ts';
 import { ratioRuleCreate } from './routes/ratio/rules/post.ts';
 import { ratioRulePreview } from './routes/ratio/rules/preview/post.ts';
@@ -359,7 +358,6 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
     const { ratio } = services;
     if (ratio) {
       api.get('/ratio', ratioGet(ratio));
-      api.patch('/ratio', ratioPatch(ratio));
       api.post('/ratio/rules', ratioRuleCreate(ratio));
       api.post('/ratio/rules/preview', ratioRulePreview(ratio));
       api.patch('/ratio/rules/:id', ratioRuleUpdate(ratio));

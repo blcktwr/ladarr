@@ -63,7 +63,7 @@ export const emptyData = (): Data => ({
   subtitleProviders: {},
   titles: {},
   ledger: {},
-  ratio: { testMode: true, rules: [], trackers: {}, held: {}, totals: {} },
+  ratio: { rules: [], trackers: {}, held: {}, totals: {} },
   migrationBatch: null,
   verifications: {},
   files: {},

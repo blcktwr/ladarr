@@ -38,12 +38,12 @@ afterEach(async () => {
 });
 
 // Starts the server with Kestrel below its limit, and a download with a limit of 5000 in the client.
-async function install({ testMode }: { testMode: boolean }) {
+async function install({ enabled = true } = {}) {
   const qbit = await startQbit();
   seedBelowLimit(qbit, { dl_limit: 5000 });
   const saved = emptyData();
   saved.downloadClients = [config('a', qbit.port, { trackerSeconds: 1 })];
-  Object.assign(saved.ratio, { testMode, rules: [structuredClone(KESTREL)] });
+  saved.ratio.rules = [{ ...structuredClone(KESTREL), enabled }];
   writeFileSync(join(dir, 'db.json'), JSON.stringify(saved));
 
   const port = await freePort();
@@ -96,10 +96,10 @@ async function backup(call: Awaited<ReturnType<typeof install>>['call']) {
 
 describe('a restore', () => {
   it('releases all torrents first', async () => {
-    const { qbit, call } = await install({ testMode: true });
-    // The backup is in test mode, so nothing holds again after the restore.
+    const { qbit, call } = await install({ enabled: false });
+    // The backup has the rule paused, so nothing holds again after the restore.
     const name = await backup(call);
-    expect((await call('PATCH', '/ratio', { testMode: false })).status).toBe(200);
+    expect((await call('PATCH', '/ratio/rules/kestrel', { enabled: true })).status).toBe(200);
     await until(() => isHeld(qbit));
 
     const res = await call('POST', `/backups/${name}/restore`);
@@ -111,7 +111,7 @@ describe('a restore', () => {
   }, 30_000);
 
   it('compares each record of the backup with the client again', async () => {
-    const { qbit, call, data } = await install({ testMode: false });
+    const { qbit, call, data } = await install();
     await until(() => isHeld(qbit));
     await until(() => data().ratio.held[key(DL)]);
     const name = await backup(call);
@@ -128,7 +128,7 @@ describe('a restore', () => {
 
 describe('a factory reset', () => {
   it('releases all torrents first', async () => {
-    const { qbit, call, data } = await install({ testMode: false });
+    const { qbit, call, data } = await install();
     await until(() => isHeld(qbit));
 
     const res = await call('POST', '/system/reset', { confirm: true });
@@ -139,7 +139,7 @@ describe('a factory reset', () => {
   }, 30_000);
 
   it('continues when a client does not answer', async () => {
-    const { qbit, call, data } = await install({ testMode: false });
+    const { qbit, call, data } = await install();
     await until(() => isHeld(qbit));
     qbit.control.down = true;
 

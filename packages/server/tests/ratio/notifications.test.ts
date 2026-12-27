@@ -1,5 +1,4 @@
 // The events of the ratio, from fake qBittorrent clients to the delivery jobs, and to the service worker.
-// Test mode sends no hold and no release that it only reports. The other events are facts, so it sends them.
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import type { WebhookEventType } from '@ladarr/shared/enums';
@@ -23,7 +22,6 @@ let logs: ReturnType<typeof startLogs>;
 beforeEach(async () => {
   logs = startLogs();
   await open('unused.json');
-  db.data.ratio.testMode = false;
   db.data.ratio.rules = [structuredClone(KESTREL)];
   db.data.webhooks = TYPES.map((type) => ({ id: type, type, url: 'http://receiver.test/hook' }));
 });
@@ -153,36 +151,15 @@ describe('ratio_released', () => {
     expect(types()).toEqual(['ratio_held', 'ratio_released']);
   });
 
-  it('is sent for the release before a client goes off, also in test mode', async () => {
+  it('is sent for the release before a client goes off', async () => {
     const qbit = await addClient();
     seedBelowLimit(qbit);
     const { ratio, watch } = start();
     await watch.tick();
 
-    db.data.ratio.testMode = true;
     await ratio.suspend('a', async () => void (db.data.downloadClients[0]!.enabled = false));
 
     expect(types()).toEqual(['ratio_held', 'ratio_released']);
-  });
-});
-
-describe('test mode', () => {
-  it('sends no event for a hold or a release that it only reports', async () => {
-    db.data.ratio.testMode = true;
-    const qbit = await addClient();
-    seedBelowLimit(qbit);
-    const { ratio, watch } = start();
-    await watch.tick();
-    recover(qbit);
-    await watch.tick();
-    expect(types()).toEqual([]);
-
-    // With test mode off, the same rule holds for real.
-    Object.assign(db.data.ratio.rules[0]!, { holdBelow: 3, releaseAbove: 4 });
-    db.data.ratio.testMode = false;
-    await ratio.evaluate();
-
-    expect(types()).toEqual(['ratio_held']);
   });
 });
 
@@ -207,8 +184,7 @@ describe('ratio_error', () => {
     expect(sent('ratio_error')).toHaveLength(1);
   });
 
-  it.each([false, true])('is one event when a client stops to answer, and one when it answers again (test mode %s)', async (testMode) => {
-    db.data.ratio.testMode = testMode;
+  it('is one event when a client stops to answer, and one when it answers again', async () => {
     const qbit = await addClient();
     seedBelowLimit(qbit);
     const { watch } = start();
@@ -228,8 +204,7 @@ describe('ratio_error', () => {
 });
 
 describe('freeleech_ending', () => {
-  it.each([false, true])('is one event, one hour before the end, with no client (test mode %s)', async (testMode) => {
-    db.data.ratio.testMode = testMode;
+  it('is one event, one hour before the end, with no client', async () => {
     db.data.ratio.totals['gone:hash'] = { domains: [TRACKER], addedOn: 1, removed: true, uploaded: 400, downloaded: 1100, free: 0, base: { uploaded: 0, downloaded: 0 }, past: [] };
     db.data.ratio.trackers[TRACKER] = { purchases: [], freeleech: { from: Date.now() - HOUR, until: Date.now() + HOUR + 500 } };
     const { ratio } = start(Date.now);
