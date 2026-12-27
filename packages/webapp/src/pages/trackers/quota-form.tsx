@@ -29,7 +29,8 @@ type QuotaFormProps = {
 
 // Nothing changes before Save.
 export function QuotaForm({ domain, uploaded, downloaded, purchases, freeleech, onDone }: QuotaFormProps) {
-  const [added, setAdded] = useState<{ id: string; gib: string }[]>([]);
+  // `entered` is true after Enter in the field of the upload.
+  const [added, setAdded] = useState<{ id: string; gib: string; entered?: boolean }[]>([]);
   const [deleted, setDeleted] = useState<string[]>([]);
   // The freeleech as the person changed it, or null when there is no change.
   const [free, setFree] = useState<{ on: boolean; hours: number | null } | null>(null);
@@ -67,6 +68,9 @@ export function QuotaForm({ domain, uploaded, downloaded, purchases, freeleech, 
     }
   }
 
+  const update = (id: string, change: { gib?: string; entered: boolean }) =>
+    setAdded((items) => items.map((item) => (item.id === id ? { ...item, ...change } : item)));
+
   const remove = (onClick: () => void) => (
     <Button type="button" variant="ghost" iconOnly aria-label={t('Delete purchase')} onClick={onClick}>
       <Trash2 />
@@ -102,20 +106,30 @@ export function QuotaForm({ domain, uploaded, downloaded, purchases, freeleech, 
               ...added.map((item) => ({
                 key: item.id,
                 cells: [
-                  <div className="flex items-baseline gap-2 w-32">
-                    <Field
-                      size="sm"
-                      width="full"
-                      hideLabel
-                      label={t('Upload (GiB)')}
-                      type="number"
-                      step="any"
-                      value={item.gib}
-                      onValueChange={(gib) => setAdded((items) => items.map((other) => (other.id === item.id ? { ...other, gib } : other)))}
-                      error={submitted && !bytesOf(item.gib) ? t('Enter a number other than 0.') : undefined}
-                    />
-                    GiB
-                  </div>,
+                  item.entered && bytesOf(item.gib) ? (
+                    sizeText(bytesOf(item.gib))
+                  ) : (
+                    <div className="flex items-baseline gap-2 w-32">
+                      <Field
+                        size="sm"
+                        width="full"
+                        hideLabel
+                        label={t('Upload (GiB)')}
+                        type="number"
+                        step="any"
+                        value={item.gib}
+                        onValueChange={(gib) => update(item.id, { gib, entered: false })}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Enter') return;
+                          // Enter adds the upload to the list. It does not save the form.
+                          e.preventDefault();
+                          update(item.id, { entered: true });
+                        }}
+                        error={(submitted || item.entered) && !bytesOf(item.gib) ? t('Enter a number other than 0.') : undefined}
+                      />
+                      GiB
+                    </div>
+                  ),
                   remove(() => setAdded(added.filter((other) => other.id !== item.id))),
                 ],
               })),

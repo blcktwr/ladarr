@@ -507,6 +507,48 @@ test('the quota modal adds and deletes purchases at Save only, and shows the rat
   await expect(add).toBeVisible();
 });
 
+test('Enter in the quota modal adds the upload to the list, and only Save saves it', async ({ page }) => {
+  await seed([{ name: 'Seed.One', domain: 'kestrel.example', up: 1, down: 4 }], (ratio) => (ratio.rules = [rule('kestrel.example', { state: 'held' })]));
+  await open(page);
+  await choose(page, 'kestrel.example', 'Change quota');
+  const dialog = page.getByRole('dialog', { name: 'Change quota' });
+  const add = dialog.getByRole('button', { name: 'Add', exact: true });
+  const upload = dialog.getByLabel('Upload (GiB)');
+  const purchases = dialog.getByRole('table', { name: 'Upload', exact: true }).locator('tbody tr');
+  const bytes = () => (saved().trackers['kestrel.example']?.purchases ?? []).map((item) => item.bytes);
+  const enter = async (value: string) => {
+    await upload.fill(value);
+    await upload.press('Enter');
+    // A save that the page sends by mistake needs a moment to arrive.
+    await page.waitForTimeout(1000);
+    await expect(dialog).toBeVisible();
+    expect(bytes()).toEqual([]);
+  };
+
+  // An empty field and 0 stay a field, with their error.
+  await add.click();
+  for (const value of ['', '0']) {
+    await enter(value);
+    await expect(upload).toBeVisible();
+    await expect(dialog.getByText('Enter a number other than 0.', { exact: true })).toBeVisible();
+  }
+
+  // The field becomes a row as a saved one, and the ratio counts it.
+  await enter('2');
+  await expect(upload).toHaveCount(0);
+  await expect(purchases.getByRole('cell')).toHaveText(['2.0 GiB', '']);
+  await expect(dialog).toContainText('0.75');
+  await purchases.getByRole('button', { name: 'Delete purchase' }).click();
+  await expect(dialog.getByRole('table')).toHaveCount(0);
+  await expect(dialog).toContainText('0.25');
+
+  await add.click();
+  await enter('2');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(bytes).toEqual([2 * GIB]);
+});
+
 test('the quota modal starts and ends a freeleech', async ({ page }) => {
   await seed([{ name: 'Seed.Two', domain: 'heron.example', up: 3, down: 1 }], (ratio) => (ratio.rules = [rule('heron.example')]));
   await open(page);
