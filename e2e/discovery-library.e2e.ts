@@ -39,7 +39,7 @@ async function expectCatalog(page: Page) {
 
 test('the navbar has one tab, and the first page of the app shows My catalog', async ({ page }) => {
   await page.goto(URL_BASE);
-  await expect(sections(page).getByRole('link')).toHaveText(['Discovery', 'Trackers', 'Settings']);
+  await expect(sections(page).getByRole('link')).toHaveText(['Discovery', 'Ratio', 'Settings']);
   await expect(tab(page)).toHaveAttribute('href', '/discovery?catalog');
   await expect(tab(page)).toHaveAttribute('aria-current', 'page');
   await expect(sections(page).getByRole('link', { name: 'Catalog', exact: true })).toHaveCount(0);

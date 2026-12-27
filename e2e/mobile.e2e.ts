@@ -183,7 +183,7 @@ test.describe('phone', () => {
     const { width, height } = await view(page);
     const bar = await box(tabBar(page));
     const widths: number[] = [];
-    for (const name of ['Discovery', 'Trackers', 'Settings']) {
+    for (const name of ['Discovery', 'Ratio', 'Settings']) {
       const link = await box(tab(page, name));
       widths.push(link.width);
       expect(link.left, `left edge of ${name}`).toBeGreaterThanOrEqual(Math.max(0, bar.left));

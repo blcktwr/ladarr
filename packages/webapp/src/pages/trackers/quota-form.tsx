@@ -5,7 +5,7 @@ import { Button, Checkbox, Divider, Field, Form, NumberField, Section, Table, Te
 import { Alert } from '../../components/alert.tsx';
 import { ModalActions } from '../../components/modal-actions.tsx';
 import { api } from '../../lib/api.ts';
-import { getLanguage, t } from '../../i18n/index.ts';
+import { t } from '../../i18n/index.ts';
 import { GIB, ratioText, sizeText } from './format.ts';
 
 const HOUR_MS = 3_600_000;
@@ -82,7 +82,7 @@ export function QuotaForm({ domain, uploaded, downloaded, purchases, freeleech, 
     >
       {failed && <Alert tone="danger">{t('The request did not complete. Try again.')}</Alert>}
       <Section
-        title={t('Purchases')}
+        title={t('Upload')}
         action={
           <Button type="button" onClick={() => setAdded([...added, { id: newId(), gib: '' }])}>
             <Plus />
@@ -92,16 +92,12 @@ export function QuotaForm({ domain, uploaded, downloaded, purchases, freeleech, 
       >
         {kept.length + added.length > 0 && (
           <Table
-            aria-label={t('Purchases')}
-            columns={[{ label: t('Upload') }, { label: t('Date') }, { label: t('Actions'), hideLabel: true, align: 'end' }]}
+            aria-label={t('Upload')}
+            columns={[{ label: t('Upload'), hideLabel: true }, { label: t('Actions'), hideLabel: true, align: 'end' }]}
             rows={[
               ...kept.map((purchase) => ({
                 key: purchase.id,
-                cells: [
-                  sizeText(purchase.bytes),
-                  purchase.at ? new Date(purchase.at).toLocaleDateString(getLanguage()) : '',
-                  remove(() => setDeleted([...deleted, purchase.id])),
-                ],
+                cells: [sizeText(purchase.bytes), remove(() => setDeleted([...deleted, purchase.id]))],
               })),
               ...added.map((item) => ({
                 key: item.id,
@@ -120,7 +116,6 @@ export function QuotaForm({ domain, uploaded, downloaded, purchases, freeleech, 
                     />
                     GiB
                   </div>,
-                  '',
                   remove(() => setAdded(added.filter((other) => other.id !== item.id))),
                 ],
               })),
@@ -131,7 +126,7 @@ export function QuotaForm({ domain, uploaded, downloaded, purchases, freeleech, 
       </Section>
       <Divider />
       {/* The initial state of the checkbox is no change. */}
-      <Checkbox label={t('Freeleech')} checked={on} onCheckedChange={(next) => setFree(next === active ? null : { on: next, hours: null })} />
+      <Checkbox label={t('Freeleech')} description={t('Downloads do not count, and ladarr does not hold torrents.')} checked={on} onCheckedChange={(next) => setFree(next === active ? null : { on: next, hours: null })} />
       {on && (
         <NumberField
           label={t('Hours')}

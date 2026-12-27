@@ -23,7 +23,7 @@ import logo from './assets/logo.svg';
 // opens on the titles of the library.
 const sections = [
   { path: '/discovery', to: '/discovery?catalog', label: 'Discovery', icon: <Compass />, page: <Discovery /> },
-  { path: '/trackers', to: '/trackers', label: 'Trackers', icon: <ArrowUpDown />, page: <Trackers /> },
+  { path: '/trackers', to: '/trackers', label: 'Ratio', icon: <ArrowUpDown />, page: <Trackers /> },
   { path: '/settings', to: '/settings', label: 'Settings', icon: <SettingsIcon />, page: <Settings /> },
 ];
 

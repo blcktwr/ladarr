@@ -456,7 +456,7 @@ test.describe('signed in', () => {
     const sections = page.getByRole('navigation', { name: 'Sections' });
     await sections.getByRole('link', { name: 'Discovery', exact: true }).focus();
     await page.keyboard.press('Tab');
-    await expect(sections.getByRole('link', { name: 'Trackers', exact: true })).toBeFocused();
+    await expect(sections.getByRole('link', { name: 'Ratio', exact: true })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(sections.getByRole('link', { name: 'Settings', exact: true })).toBeFocused();
     await page.keyboard.press('Enter');

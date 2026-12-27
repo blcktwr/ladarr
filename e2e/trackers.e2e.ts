@@ -148,9 +148,9 @@ async function closeMenu(page: Page) {
 
 // --- Tests -------------------------------------------------------------------------------------
 
-test('the menu opens Trackers, with Add rule on the tab Rules only, and no switch there', async ({ page }) => {
+test('the menu opens Ratio, with Add rule on the tab Rules only, and no switch there', async ({ page }) => {
   await page.goto(`${URL_BASE}/discovery`);
-  const link = page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Trackers', exact: true });
+  const link = page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Ratio', exact: true });
   await link.click();
   await expect(page).toHaveURL(`${URL_BASE}/trackers`);
   await expect(link).toHaveAttribute('aria-current', 'page');
@@ -432,7 +432,8 @@ test('the quota modal adds and deletes purchases at Save only, and shows the rat
   const add = dialog.getByRole('button', { name: 'Add', exact: true });
   const upload = dialog.getByLabel('Upload (GiB)');
   const save = dialog.getByRole('button', { name: 'Save' });
-  const purchases = dialog.getByRole('table', { name: 'Purchases' }).locator('tbody tr');
+  const bought = dialog.getByRole('table', { name: 'Upload', exact: true });
+  const purchases = bought.locator('tbody tr');
   const purchased = () => saved().trackers['kestrel.example']?.purchases ?? [];
   const bytes = () => purchased().map((item) => item.bytes).sort((a, b) => a - b);
   const reopen = () => choose(page, 'kestrel.example', 'Change quota');
@@ -447,6 +448,7 @@ test('the quota modal adds and deletes purchases at Save only, and shows the rat
   await expect(dialog).toContainText('0.25');
   // With no purchases there is no table, and Add shows it with the new row.
   await expect(add).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Upload', exact: true })).toBeVisible();
   await expect(dialog.getByRole('table')).toHaveCount(0);
   await add.click();
   await expect(purchases).toHaveCount(1);
@@ -469,6 +471,11 @@ test('the quota modal adds and deletes purchases at Save only, and shows the rat
 
   await reopen();
   await expect(purchases.filter({ hasText: '3.0 GiB' })).toHaveCount(1);
+  // The column titles are for screen readers only, and a purchase shows no date.
+  await expect(bought.getByRole('columnheader')).toHaveText(['Upload', 'Actions']);
+  await expect.poll(async () => (await bought.locator('thead').boundingBox())!.height).toBeLessThanOrEqual(1);
+  await expect(purchases.getByRole('cell')).toHaveText(['3.0 GiB', '']);
+  await expect(dialog).not.toContainText(/\d+\/\d+\/\d+/);
   await expect(dialog).toContainText('1.00');
   // The total of the purchases cannot be less than zero.
   await add.click();
@@ -504,12 +511,13 @@ test('the quota modal starts and ends a freeleech', async ({ page }) => {
   await seed([{ name: 'Seed.Two', domain: 'heron.example', up: 3, down: 1 }], (ratio) => (ratio.rules = [rule('heron.example')]));
   await open(page);
   const dialog = page.getByRole('dialog', { name: 'Change quota' });
-  const freeleech = dialog.getByRole('checkbox', { name: 'Freeleech' });
+  const freeleech = dialog.getByRole('checkbox', { name: 'Freeleech', exact: true });
   const heron = rowOf(page, 'heron.example');
   const window = () => saved().trackers['heron.example']?.freeleech ?? null;
 
   await choose(page, 'heron.example', 'Change quota');
   await expect(freeleech).not.toBeChecked();
+  await expect(freeleech).toHaveAccessibleDescription('Downloads do not count, and ladarr does not hold torrents.');
   await freeleech.click();
   await dialog.getByLabel('Hours').fill('2');
   expect(window()).toBeNull();
@@ -662,7 +670,7 @@ test('the page shows its texts in Spanish', async ({ page }) => {
   });
   expect((await stack.call('PATCH', '/settings', { language: 'es' })).status).toBe(200);
   await open(page);
-  await expect(page.getByRole('link', { name: 'Trackers', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Ratio', exact: true })).toBeVisible();
   await expect(page.getByRole('tab')).toHaveText(['Trackers', 'Reglas']);
   await expect(page.getByRole('searchbox', { name: 'Buscar trackers' })).toBeVisible();
   for (const column of ['Ratio', 'Descargado']) await expect(trackersTable(page).getByRole('columnheader', { name: column, exact: true })).toBeVisible();
@@ -714,10 +722,13 @@ test('the page shows its texts in Spanish', async ({ page }) => {
   await items.filter({ hasText: 'Cambiar cuota' }).click();
   const quota = page.getByRole('dialog', { name: 'Cambiar cuota' });
   await quota.getByRole('button', { name: 'Agregar', exact: true }).click();
-  await expect(quota.getByRole('table', { name: 'Compras' })).toBeVisible();
+  await expect(quota.getByRole('heading', { name: 'Subida', exact: true })).toBeVisible();
+  await expect(quota.getByRole('table', { name: 'Subida', exact: true })).toBeVisible();
   await expect(quota.getByLabel('Subida (GiB)')).toBeVisible();
   await expect(quota.getByRole('button', { name: 'Eliminar compra' })).toBeVisible();
-  await quota.getByRole('checkbox', { name: 'Freeleech' }).click();
+  const freeleech = quota.getByRole('checkbox', { name: 'Freeleech', exact: true });
+  await expect(freeleech).toHaveAccessibleDescription('Las descargas no cuentan y ladarr no retiene torrents.');
+  await freeleech.click();
   await expect(quota.getByLabel('Horas')).toBeVisible();
   await expect(quota.getByRole('button', { name: 'Guardar' })).toBeVisible();
   await quota.getByRole('button', { name: 'Close' }).click();
