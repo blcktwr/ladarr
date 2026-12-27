@@ -124,6 +124,37 @@ describe('GET /ratio', () => {
     expect(body.clients).toContainEqual({ id: 'b', readAt: null });
   });
 
+  it('gives a tracker with saved purchases and no torrents, and lists an announced one one time', async () => {
+    await setup();
+    const own = [{ id: 'own', bytes: 5, at: T0 }];
+    const purchases = [{ id: 'one', bytes: 30, at: T0 }, { id: 'back', bytes: -10, at: null }];
+    db.data.ratio.trackers[TRACKER] = { purchases: own, freeleech: null };
+    db.data.ratio.trackers['idle.kestrel.example'] = { purchases, freeleech: null };
+
+    const body = await view();
+
+    expect(body.trackers).toHaveLength(2);
+    expect(body.trackers).toEqual(expect.arrayContaining([
+      { domain: TRACKER, ruleId: 'kestrel', torrents: 2, uploaded: 405, downloaded: 1100, purchases: own, freeleech: null },
+      { domain: 'idle.kestrel.example', ruleId: 'kestrel', torrents: 0, uploaded: 20, downloaded: 0, purchases, freeleech: null },
+    ]));
+  });
+
+  it('gives a tracker with a saved freeleech and no torrents, but not one with no saved data', async () => {
+    await setup();
+    const freeleech = { from: T0, until: T0 + HOUR };
+    db.data.ratio.trackers['osprey.example'] = { purchases: [], freeleech };
+    db.data.ratio.trackers['meridian.example'] = { purchases: [], freeleech: null };
+
+    const body = await view();
+
+    expect(body.trackers).toHaveLength(2);
+    expect(body.trackers).toEqual(expect.arrayContaining([
+      expect.objectContaining({ domain: TRACKER }),
+      { domain: 'osprey.example', ruleId: null, torrents: 0, uploaded: 0, downloaded: 0, purchases: [], freeleech },
+    ]));
+  });
+
   it('has no announce address, no passkey, and no password, and nor do the other answers', async () => {
     const { client } = await setup();
 

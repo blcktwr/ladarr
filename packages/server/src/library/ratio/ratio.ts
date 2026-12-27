@@ -468,7 +468,8 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
     return {
       testMode: data.testMode,
       rules: data.rules.map((rule) => ({ ...rule, ...preview(rule.domains) })),
-      trackers: [...announced].sort().map((domain) => ({
+      // A domain with a saved quota has a row too, with no torrents, so its quota does not hide.
+      trackers: [...new Set([...announced, ...Object.keys(data.trackers).filter((domain) => data.trackers[domain]!.purchases.length || data.trackers[domain]!.freeleech)])].sort().map((domain) => ({
         domain,
         ruleId: data.rules.find((rule) => matches(rule, [domain]))?.id ?? null,
         ...preview([domain]),
