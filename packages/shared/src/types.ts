@@ -340,7 +340,7 @@ export type SetupChecks = {
 
 // A notice for the person: a problem of the setup. `title` and `message` are keys of the web i18n. `params` fills their
 // variables.
-export type AlertView = { id: string; title: string; message: string; params?: Record<string, string | number>; tone?: 'danger' };
+export type AlertView = { id: string; title: string; message: string; params?: Record<string, string | number>; tone?: 'danger'; link?: { label: string; to: string } };
 
 // A problem of the setup. `fix` names an action that a button can do. The text of `action` says the same in words.
 // `message` and `action` are keys of the web i18n. `params` fills their variables.

@@ -10,6 +10,9 @@ export async function collectAlerts(sources: Parameters<typeof collectProblems>[
     title: problem.message,
     message: problem.action,
     ...(problem.params ? { params: problem.params } : {}),
-    ...(problem.id === 'update_command' ? { tone: 'danger' as const } : {}),
+    // An update ends in the terminal, so its alert has no page to open.
+    ...(problem.id === 'update_command'
+      ? { tone: 'danger' as const }
+      : { link: { label: 'Open settings', to: problem.id === 'client_missing' ? '/settings#connections' : '/settings' } }),
   }));
 }

@@ -13,9 +13,10 @@ afterEach(() => app.close());
 
 const alerts = async () => (await app.get('/alerts')).body.alerts as { id: string; title: string; message: string; params?: Record<string, string | number> }[];
 
+const link = { label: 'Open settings', to: '/settings' };
 const problems = [
-  { id: 'problem:indexers_missing', title: 'No indexer is set.', message: 'Add an indexer in Settings.' },
-  { id: 'problem:metadata_missing', title: 'No metadata provider is connected.', message: 'Build the image with a TMDB key.' },
+  { id: 'problem:indexers_missing', title: 'No indexer is set.', message: 'Add an indexer in Settings.', link },
+  { id: 'problem:metadata_missing', title: 'No metadata provider is connected.', message: 'Build the image with a TMDB key.', link },
 ];
 
 describe('alerts', () => {
@@ -23,7 +24,14 @@ describe('alerts', () => {
     expect(await alerts()).toEqual(problems);
   });
 
-  it('gives only the alert of an update that is not complete the tone danger', async () => {
+  it('links the alert of a missing download client to the connections section', async () => {
+    expect(await collectAlerts({ clientCheck: async () => 'unconfigured' })).toEqual([
+      { id: 'problem:client_missing', title: 'No download client is set.', message: 'Add qBittorrent in Settings.', link: { label: 'Open settings', to: '/settings#connections' } },
+      ...problems,
+    ]);
+  });
+
+  it('gives only the alert of an update that is not complete the tone danger, and no link', async () => {
     expect(await collectAlerts({ toolsOutdated: () => true })).toEqual([
       ...problems,
       { id: 'problem:update_command', title: 'This update is not complete.', message: 'Run "update" in the terminal of the container.', tone: 'danger' },

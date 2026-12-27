@@ -146,7 +146,7 @@ test('the notice of an add shows in front of the problems of the app', async ({ 
 const UPDATE_ALERTS = {
   alerts: [
     { id: 'problem:update_command', title: 'This update is not complete.', message: 'Run "update" in the terminal of the container.', tone: 'danger' },
-    { id: 'problem:indexers_missing', title: 'No indexer is set.', message: 'Add an indexer in Settings.' },
+    { id: 'problem:indexers_missing', title: 'No indexer is set.', message: 'Add an indexer in Settings.', link: { label: 'Open settings', to: '/settings' } },
   ],
 };
 
@@ -161,12 +161,36 @@ test('shows an alert with the danger tone as a danger alert, and the others as w
   await expect(update.getByText('Run "update" in the terminal of the container.', { exact: true })).toBeVisible();
   // The icon is what tells the tone of an alert.
   await expect(update.locator('svg.lucide-circle-alert')).toBeVisible();
-  // A danger alert has no action.
+  // The server sends no link with this alert, so it has no action.
   await expect(update.getByText('Open settings', { exact: true })).toHaveCount(0);
   await update.locator('button[aria-label="Close"]').click();
 
   await expect(shown('No indexer is set.').locator('svg.lucide-triangle-alert')).toBeVisible();
   await expect(shown('No indexer is set.').getByText('Open settings', { exact: true })).toBeVisible();
+});
+
+test('takes the action of an alert from its link, not from its tone or its ID', async ({ page, context }) => {
+  await context.addCookies([{ ...cookie, url: URL_BASE }]);
+  const alerts = [
+    { id: 'problem:update_command', title: 'This update is not complete.', message: 'Run "update" in the terminal of the container.', tone: 'danger', link: { label: 'Open the queue', to: '/activity' } },
+    { id: 'problem:indexers_missing', title: 'No indexer is set.', message: 'Add an indexer in Settings.' },
+  ];
+  await page.route('**/api/alerts', (route) => route.fulfill({ json: { alerts } }));
+  await page.goto(URL_BASE);
+  const notices = page.getByRole('region', { name: 'Notifications' });
+  const shown = (text: string) => notices.locator('[role="alertdialog"]').filter({ hasText: text });
+
+  const linked = shown('This update is not complete.');
+  const action = linked.getByText('Open the queue', { exact: true });
+  await expect(action).toBeVisible();
+  await action.click();
+  await expect(page).toHaveURL(/\/activity$/);
+  await linked.locator('button[aria-label="Close"]').click();
+
+  const plain = shown('No indexer is set.');
+  await expect(plain).toBeVisible();
+  // The close button is the only button of an alert with no link.
+  await expect(plain.locator('button:not([aria-label="Close"])')).toHaveCount(0);
 });
 
 test('has the Spanish text of the alert of an update that is not complete', async ({ page, context }) => {
@@ -178,6 +202,9 @@ test('has the Spanish text of the alert of an update that is not complete', asyn
     const notices = page.getByRole('region', { name: 'Notifications' });
     await expect(notices.getByText('Esta actualización no está completa.', { exact: true })).toBeVisible();
     await expect(notices.getByText('Ejecuta "update" en la terminal del contenedor.', { exact: true })).toBeVisible();
+    // The label of a link is translated too.
+    await notices.locator('button[aria-label="Close"]').click();
+    await expect(notices.getByText('Abrir configuración', { exact: true })).toBeVisible();
   } finally {
     await stack.call('PATCH', '/settings', { language: 'en' });
   }
