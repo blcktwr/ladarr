@@ -1,7 +1,7 @@
 import type { RatioPurchase, RatioTrackerView } from '@ladarr/shared/types';
 import { Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { Button, Field, Form, Switch, Table, Text } from 'nebula';
+import { Button, Checkbox, Divider, Field, Form, NumberField, Section, Table, Text } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { ModalActions } from '../../components/modal-actions.tsx';
 import { api } from '../../lib/api.ts';
@@ -32,15 +32,15 @@ export function QuotaForm({ domain, uploaded, downloaded, purchases, freeleech, 
   const [added, setAdded] = useState<{ id: string; gib: string }[]>([]);
   const [deleted, setDeleted] = useState<string[]>([]);
   // The freeleech as the person changed it, or null when there is no change.
-  const [free, setFree] = useState<{ on: boolean; hours: string } | null>(null);
+  const [free, setFree] = useState<{ on: boolean; hours: number | null } | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
 
   const active = Boolean(freeleech && freeleech.until > Date.now());
   const on = free?.on ?? active;
-  const hours = free?.hours ?? (active ? String(Math.ceil((freeleech!.until - Date.now()) / HOUR_MS)) : '');
-  const hoursValid = Number.isInteger(Number(hours)) && Number(hours) >= 1 && Number(hours) <= MAX_HOURS;
+  const hours = free?.hours ?? (active ? Math.ceil((freeleech!.until - Date.now()) / HOUR_MS) : null);
+  const hoursValid = hours !== null && Number.isInteger(hours) && hours >= 1 && hours <= MAX_HOURS;
 
   const kept = purchases.filter((purchase) => !deleted.includes(purchase.id));
   const bought = added.reduce((total, item) => total + bytesOf(item.gib), 0);
@@ -57,7 +57,7 @@ export function QuotaForm({ domain, uploaded, downloaded, purchases, freeleech, 
         body: {
           addPurchases: added.map(({ id, gib }) => ({ id, bytes: bytesOf(gib) })),
           deletePurchases: deleted,
-          ...(free && { freeleechHours: free.on ? Number(free.hours) : null }),
+          ...(free && { freeleechHours: free.on ? free.hours : null }),
         },
       });
       onDone();
@@ -81,65 +81,75 @@ export function QuotaForm({ domain, uploaded, downloaded, purchases, freeleech, 
       }}
     >
       {failed && <Alert tone="danger">{t('The request did not complete. Try again.')}</Alert>}
-      {/* The ratio after Save: the saved ratio plus the difference of the changes. */}
-      <Text>
-        {t('Ratio')}: {ratioText(uploaded + sum(kept) - sum(purchases) + bought, downloaded)}
-      </Text>
-      <div className="justify-self-end">
-        <Button type="button" onClick={() => setAdded([...added, { id: newId(), gib: '' }])}>
-          <Plus />
-          {t('Add')}
-        </Button>
-      </div>
-      {kept.length + added.length > 0 && (
-        <Table
-          aria-label={t('Purchases')}
-          columns={[{ label: t('Upload') }, { label: t('Date') }, { label: t('Actions'), hideLabel: true, align: 'end' }]}
-          rows={[
-            ...kept.map((purchase) => ({
-              key: purchase.id,
-              cells: [
-                sizeText(purchase.bytes),
-                purchase.at ? new Date(purchase.at).toLocaleDateString(getLanguage()) : '',
-                remove(() => setDeleted([...deleted, purchase.id])),
-              ],
-            })),
-            ...added.map((item) => ({
-              key: item.id,
-              cells: [
-                <Field
-                  size="sm"
-                  width="sm"
-                  hideLabel
-                  label={t('Upload (GiB)')}
-                  type="number"
-                  step="any"
-                  value={item.gib}
-                  onValueChange={(gib) => setAdded((items) => items.map((other) => (other.id === item.id ? { ...other, gib } : other)))}
-                  error={submitted && !bytesOf(item.gib) ? t('Enter a number other than 0.') : undefined}
-                />,
-                '',
-                remove(() => setAdded(added.filter((other) => other.id !== item.id))),
-              ],
-            })),
-          ]}
-        />
-      )}
-      {negative && <Text variant="small">{t('The total of the purchases cannot be less than zero.')}</Text>}
-      {/* The initial state of the switch is no change. */}
-      <Switch label={t('Freeleech')} checked={on} onCheckedChange={(next) => setFree(next === active ? null : { on: next, hours: '' })} />
+      <Section
+        title={t('Purchases')}
+        action={
+          <Button type="button" onClick={() => setAdded([...added, { id: newId(), gib: '' }])}>
+            <Plus />
+            {t('Add')}
+          </Button>
+        }
+      >
+        {kept.length + added.length > 0 && (
+          <Table
+            aria-label={t('Purchases')}
+            columns={[{ label: t('Upload') }, { label: t('Date') }, { label: t('Actions'), hideLabel: true, align: 'end' }]}
+            rows={[
+              ...kept.map((purchase) => ({
+                key: purchase.id,
+                cells: [
+                  sizeText(purchase.bytes),
+                  purchase.at ? new Date(purchase.at).toLocaleDateString(getLanguage()) : '',
+                  remove(() => setDeleted([...deleted, purchase.id])),
+                ],
+              })),
+              ...added.map((item) => ({
+                key: item.id,
+                cells: [
+                  <div className="flex items-baseline gap-2 w-32">
+                    <Field
+                      size="sm"
+                      width="full"
+                      hideLabel
+                      label={t('Upload (GiB)')}
+                      type="number"
+                      step="any"
+                      value={item.gib}
+                      onValueChange={(gib) => setAdded((items) => items.map((other) => (other.id === item.id ? { ...other, gib } : other)))}
+                      error={submitted && !bytesOf(item.gib) ? t('Enter a number other than 0.') : undefined}
+                    />
+                    GiB
+                  </div>,
+                  '',
+                  remove(() => setAdded(added.filter((other) => other.id !== item.id))),
+                ],
+              })),
+            ]}
+          />
+        )}
+        {negative && <Text variant="small">{t('The total of the purchases cannot be less than zero.')}</Text>}
+      </Section>
+      <Divider />
+      {/* The initial state of the checkbox is no change. */}
+      <Checkbox label={t('Freeleech')} checked={on} onCheckedChange={(next) => setFree(next === active ? null : { on: next, hours: null })} />
       {on && (
-        <Field
+        <NumberField
           label={t('Hours')}
-          width="sm"
-          type="number"
-          step="any"
+          decrementLabel={t('Decrease')}
+          incrementLabel={t('Increase')}
+          min={1}
           value={hours}
           onValueChange={(value) => setFree({ on: true, hours: value })}
           error={submitted && free?.on && !hoursValid ? t('Enter a number of hours from 1 to 720.') : undefined}
         />
       )}
       <ModalActions>
+        {/* The ratio after Save: the saved ratio plus the difference of the changes. */}
+        <div className="mr-auto">
+          <Text>
+            {t('Ratio')}: {ratioText(uploaded + sum(kept) - sum(purchases) + bought, downloaded)}
+          </Text>
+        </div>
         <Button type="submit" pending={pending} disabled={negative}>
           {t('Save')}
         </Button>

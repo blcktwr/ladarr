@@ -502,7 +502,7 @@ test('the quota modal starts and ends a freeleech', async ({ page }) => {
   await seed([{ name: 'Seed.Two', domain: 'heron.example', up: 3, down: 1 }], (ratio) => (ratio.rules = [rule('heron.example')]));
   await open(page);
   const dialog = page.getByRole('dialog', { name: 'Change quota' });
-  const freeleech = dialog.getByRole('switch', { name: 'Freeleech' });
+  const freeleech = dialog.getByRole('checkbox', { name: 'Freeleech' });
   const heron = rowOf(page, 'heron.example');
   const window = () => saved().trackers['heron.example']?.freeleech ?? null;
 
@@ -715,7 +715,7 @@ test('the page shows its texts in Spanish', async ({ page }) => {
   await expect(quota.getByRole('table', { name: 'Compras' })).toBeVisible();
   await expect(quota.getByLabel('Subida (GiB)')).toBeVisible();
   await expect(quota.getByRole('button', { name: 'Eliminar compra' })).toBeVisible();
-  await quota.getByRole('switch', { name: 'Freeleech' }).click();
+  await quota.getByRole('checkbox', { name: 'Freeleech' }).click();
   await expect(quota.getByLabel('Horas')).toBeVisible();
   await expect(quota.getByRole('button', { name: 'Guardar' })).toBeVisible();
   await quota.getByRole('button', { name: 'Close' }).click();
