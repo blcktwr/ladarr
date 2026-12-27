@@ -1276,4 +1276,12 @@ export const es: Record<string, string> = {
   'In test': 'En prueba',
   'Recovered': 'Recuperado',
   'Client not available': 'Cliente no disponible',
+  'Ratio hold': 'Retención por ratio',
+  'Ratio release': 'Liberación por ratio',
+  'Ratio error': 'Error de ratio',
+  'Freeleech end': 'Fin de freeleech',
+  'A ratio rule holds downloads.': 'Una regla de ratio retiene descargas.',
+  'ladarr releases held downloads.': 'ladarr libera descargas retenidas.',
+  'An action of the ratio fails, or a download client stops to answer or answers again.': 'Una acción del ratio falla, o un cliente de descarga deja de responder o vuelve a responder.',
+  'A freeleech ends in one hour.': 'Un freeleech termina en una hora.',
 };

@@ -21,6 +21,10 @@ const DESCRIPTIONS: Record<WebhookEventType, string> = {
   title_downloaded: 'ladarr downloads a movie, or a new episode of a series, that has the bell on.',
   upgraded: 'ladarr replaces a file in the library with a better file.',
   torrent_deleted: 'The tracker deletes a torrent, and ladarr searches for a replacement.',
+  ratio_held: 'A ratio rule holds downloads.',
+  ratio_released: 'ladarr releases held downloads.',
+  ratio_error: 'An action of the ratio fails, or a download client stops to answer or answers again.',
+  freeleech_ending: 'A freeleech ends in one hour.',
 };
 const TYPES = Object.keys(LABELS) as WebhookEventType[];
 

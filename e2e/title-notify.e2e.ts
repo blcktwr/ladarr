@@ -71,8 +71,8 @@ test('the settings have the browser notifications and the new webhook event', as
   await expect(all).not.toBeChecked();
   // The checkbox of all the types has a name, and no text on the page.
   await expect(section.getByText('Notify this browser')).toHaveCount(0);
-  await expect(section.getByRole('checkbox')).toHaveCount(6);
-  for (const name of ['A title is stuck', 'Completed', 'Title with bell downloaded', 'A title is upgraded', 'A torrent is deleted and needs a replacement']) {
+  await expect(section.getByRole('checkbox')).toHaveCount(10);
+  for (const name of ['A title is stuck', 'Completed', 'Title with bell downloaded', 'A title is upgraded', 'A torrent is deleted and needs a replacement', 'Ratio hold', 'Ratio release', 'Ratio error', 'Freeleech end']) {
     await expect(section.getByText(name, { exact: true })).toBeVisible();
     await expect(checkbox(name)).not.toBeChecked();
   }

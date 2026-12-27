@@ -22,7 +22,7 @@ export const MAX_ATTEMPTS = 10;
 // A long outage must not make an unlimited backlog.
 const MAX_PENDING = 1_000;
 
-export const newEvent = (type: EventType, now: number, fields: Partial<Pick<WebhookEvent, 'title' | 'episode' | 'reason' | 'problem'>> = {}): WebhookEvent => ({
+export const newEvent = (type: EventType, now: number, fields: Partial<Pick<WebhookEvent, 'title' | 'episode' | 'reason' | 'problem' | 'tracker'>> = {}): WebhookEvent => ({
   schemaVersion: EVENT_SCHEMA_VERSION,
   id: randomUUID(),
   type,
@@ -52,32 +52,32 @@ export async function send(url: string, event: WebhookEvent, { signal, timeoutMs
   }
 }
 
-// Makes the events and puts each one in a durable delivery job for each webhook of its type, and for each subscription of
-// Web Push that selected the type.
-// Nothing here waits for the network.
-export function createWebhooks({ enqueue, now = Date.now }: WebhookDeps) {
-  // A subscription that selected a type of `unless` gets no push of this type: the other one covers it.
-  function emit(type: WebhookEventType, fields: Parameters<typeof newEvent>[2], unless: WebhookEventType[] = []) {
-    const targets = db.data.webhooks.filter((webhook) => webhook.type === type);
-    const subscriptions = db.data.push.subscriptions.filter((subscription) => {
-      const events = eventsOf(subscription);
-      return events.includes(type) && !unless.some((other) => events.includes(other));
-    });
-    if (!targets.length && !subscriptions.length) return;
-    // shortcut: this counts all jobs for each event. Fine for thousands of jobs, so keep a counter if it is not.
-    let pending = Object.values(db.data.jobs).filter((job) => (job.type === DELIVER || job.type === PUSH) && job.state !== 'failed').length;
-    const event = newEvent(type, now(), fields);
-    const deliveries = [
-      ...targets.map((target) => ({ type: DELIVER, payload: { webhookId: target.id, event } satisfies DeliveryPayload })),
-      ...subscriptions.map(({ endpoint }) => ({ type: PUSH, payload: { endpoint, event } satisfies PushPayload })),
-    ];
-    for (const delivery of deliveries) {
-      if (pending >= MAX_PENDING) return void log.warn('webhook backlog is full, so an event is dropped', { eventType: type });
-      enqueue(delivery);
-      pending++;
-    }
+// Makes one event and puts it in a durable delivery job for each webhook of its type, and for each subscription of Web
+// Push that selected the type. Nothing here waits for the network.
+// A subscription that selected a type of `unless` gets no push of this type: the other one covers it.
+export function emit({ enqueue, now = Date.now }: WebhookDeps, type: WebhookEventType, fields: Parameters<typeof newEvent>[2], unless: WebhookEventType[] = []) {
+  const targets = db.data.webhooks.filter((webhook) => webhook.type === type);
+  const subscriptions = db.data.push.subscriptions.filter((subscription) => {
+    const events = eventsOf(subscription);
+    return events.includes(type) && !unless.some((other) => events.includes(other));
+  });
+  if (!targets.length && !subscriptions.length) return;
+  // shortcut: this counts all jobs for each event. Fine for thousands of jobs, so keep a counter if it is not.
+  let pending = Object.values(db.data.jobs).filter((job) => (job.type === DELIVER || job.type === PUSH) && job.state !== 'failed').length;
+  const event = newEvent(type, now(), fields);
+  const deliveries = [
+    ...targets.map((target) => ({ type: DELIVER, payload: { webhookId: target.id, event } satisfies DeliveryPayload })),
+    ...subscriptions.map(({ endpoint }) => ({ type: PUSH, payload: { endpoint, event } satisfies PushPayload })),
+  ];
+  for (const delivery of deliveries) {
+    if (pending >= MAX_PENDING) return void log.warn('webhook backlog is full, so an event is dropped', { eventType: type });
+    enqueue(delivery);
+    pending++;
   }
+}
 
+// The events of the queue and of the watch.
+export function createWebhooks(deps: WebhookDeps) {
   // The title and the episode of a target, for an event. Nothing for a banned title.
   function targetOf(entry: QueueEntry) {
     if (bannedKey(entry.titleKey)) return;
@@ -106,14 +106,14 @@ export function createWebhooks({ enqueue, now = Date.now }: WebhookDeps) {
       if (imported) {
         // One import makes one push: the most specific type that the browser selected.
         const upgraded: WebhookEventType[] = autoUpgrading(entry) ? ['upgraded'] : [];
-        if (upgraded.length) emit('upgraded', fields);
-        emit('available', fields, upgraded);
+        if (upgraded.length) emit(deps, 'upgraded', fields);
+        emit(deps, 'available', fields, upgraded);
         // An episode with no air date counts as a new one, as in the Future policy.
         const old = title?.notifyFrom !== undefined && episode?.airDate && endOfDay(episode.airDate.slice(0, 10)) < title.notifyFrom;
-        if (title?.notify && !old) emit('title_downloaded', fields, ['available', ...upgraded]);
+        if (title?.notify && !old) emit(deps, 'title_downloaded', fields, ['available', ...upgraded]);
       } else {
         const code = (entry.state as Extract<QueueState, { kind: 'blocked' }>).problem.code;
-        emit('stuck', { ...fields, reason: { code, message: reasonInfo(code, fields.episode ? 'episode' : 'movie').message } });
+        emit(deps, 'stuck', { ...fields, reason: { code, message: reasonInfo(code, fields.episode ? 'episode' : 'movie').message } });
       }
     } catch (error) {
       log.error('could not make a webhook event', { error });
@@ -124,7 +124,7 @@ export function createWebhooks({ enqueue, now = Date.now }: WebhookDeps) {
   const onDeleted = (entry: QueueEntry) => {
     try {
       const target = targetOf(entry);
-      if (target) emit('torrent_deleted', target.fields);
+      if (target) emit(deps, 'torrent_deleted', target.fields);
     } catch (error) {
       log.error('could not make a webhook event', { error });
     }

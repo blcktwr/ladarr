@@ -77,7 +77,7 @@ const limiter = createLimiter(persist);
 const indexers = createIndexerService(limiter, {}, persist);
 const finder = createFinder({ queue, indexers, enqueue: (input) => worker.enqueue(input), clients });
 const poller = createPoller({ queue, events, clients, enqueue: (input) => worker.enqueue(input) });
-const ratio = createRatio({ clients, save, events });
+const ratio = createRatio({ clients, save, events, enqueue: (input) => worker.enqueue(input) });
 const watch = createWatch({ queue, finder, clients, ratio, onDeleted: webhooks.onDeleted });
 const importStatus = createImportStatus(events);
 // The button and the daily job install with the same steps.

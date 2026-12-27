@@ -88,12 +88,12 @@ const saved = (page: Page) => answered(page, 'POST');
 const addIn = (scope: Locator) => scope.getByRole('button', { name: 'Add', exact: true });
 const bell = (page: Page) => page.getByRole('main').getByRole('button', { name: 'Notify', exact: true });
 
-const TYPES = ['stuck', 'available', 'title_downloaded', 'upgraded', 'torrent_deleted'];
+const TYPES = ['stuck', 'available', 'title_downloaded', 'upgraded', 'torrent_deleted', 'ratio_held', 'ratio_released', 'ratio_error', 'freeleech_ending'];
 const checkbox = (page: Page, name: string) => page.getByRole('region', { name: 'Send notification when...', exact: true }).getByRole('checkbox', { name, exact: true });
 
 // The state of "Notify this browser", and then of each type.
-async function expectChecked(page: Page, ...checked: [boolean, boolean, boolean, boolean, boolean, boolean]) {
-  for (const [index, name] of ['Notify this browser', 'A title is stuck', 'Completed', 'Title with bell downloaded', 'A title is upgraded', 'A torrent is deleted and needs a replacement'].entries()) {
+async function expectChecked(page: Page, ...checked: [boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean]) {
+  for (const [index, name] of ['Notify this browser', 'A title is stuck', 'Completed', 'Title with bell downloaded', 'A title is upgraded', 'A torrent is deleted and needs a replacement', 'Ratio hold', 'Ratio release', 'Ratio error', 'Freeleech end'].entries()) {
     await expect(checkbox(page, name), name).toBeChecked({ checked: checked[index]! });
   }
 }
@@ -172,7 +172,7 @@ test('the Add of a series with one season asks for the permission in the click, 
   expect(await calls(page)).toEqual({ asked: [true], subscribed: [{ userVisibleOnly: true, key: publicKey }] });
   expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.scriptURL)).toBe(`${URL_BASE}/sw.js`);
   await page.goto(`${URL_BASE}/settings`);
-  await expectChecked(page, false, false, false, true, false, false);
+  await expectChecked(page, false, false, false, true, false, false, false, false, false, false);
 });
 
 test('the confirm button of the add dialog asks for the permission, and the button that opens it does not', async ({ page }) => {
@@ -236,33 +236,45 @@ test('a subscription that fails shows an alert, and the series stays added', asy
 test('each type of the settings changes the selection, which stays after a reload', async ({ page }) => {
   await stubPush(page);
   await page.goto(`${URL_BASE}/settings`);
-  await expectChecked(page, false, false, false, false, false, false);
+  await expectChecked(page, false, false, false, false, false, false, false, false, false, false);
 
   // The first type subscribes the browser, with that type only.
   expect(await enable(page, 'Completed')).toEqual({ events: ['available'] });
-  await expectChecked(page, false, false, true, false, false, false);
+  await expectChecked(page, false, false, true, false, false, false, false, false, false, false);
   const { asked: inClick, subscribed } = await calls(page);
   expect([inClick, subscribed.length]).toEqual([[true], 1]);
 
   expect(await choose(page, 'A title is stuck')).toEqual({ events: ['stuck', 'available'] });
   await page.reload();
-  await expectChecked(page, false, true, true, false, false, false);
+  await expectChecked(page, false, true, true, false, false, false, false, false, false, false);
 
   expect(await choose(page, 'Title with bell downloaded')).toEqual({ events: ['stuck', 'available', 'title_downloaded'] });
-  await expectChecked(page, false, true, true, true, false, false);
+  await expectChecked(page, false, true, true, true, false, false, false, false, false, false);
   expect(await choose(page, 'A title is upgraded')).toEqual({ events: ['stuck', 'available', 'title_downloaded', 'upgraded'] });
-  await expectChecked(page, false, true, true, true, true, false);
-  expect(await choose(page, 'A torrent is deleted and needs a replacement')).toEqual({ events: TYPES });
-  await expectChecked(page, true, true, true, true, true, true);
-  expect(await choose(page, 'A title is stuck')).toEqual({ events: ['available', 'title_downloaded', 'upgraded', 'torrent_deleted'] });
-  await expectChecked(page, false, false, true, true, true, true);
-  expect(await choose(page, 'A title is upgraded')).toEqual({ events: ['available', 'title_downloaded', 'torrent_deleted'] });
-  expect(await choose(page, 'A torrent is deleted and needs a replacement')).toEqual({ events: ['available', 'title_downloaded'] });
-  await expectChecked(page, false, false, true, true, false, false);
+  await expectChecked(page, false, true, true, true, true, false, false, false, false, false);
+  expect(await choose(page, 'A torrent is deleted and needs a replacement')).toEqual({ events: ['stuck', 'available', 'title_downloaded', 'upgraded', 'torrent_deleted'] });
+  await expectChecked(page, false, true, true, true, true, true, false, false, false, false);
+  expect(await choose(page, 'Ratio hold')).toEqual({ events: ['stuck', 'available', 'title_downloaded', 'upgraded', 'torrent_deleted', 'ratio_held'] });
+  await expectChecked(page, false, true, true, true, true, true, true, false, false, false);
+  expect(await choose(page, 'Ratio release')).toEqual({ events: ['stuck', 'available', 'title_downloaded', 'upgraded', 'torrent_deleted', 'ratio_held', 'ratio_released'] });
+  await expectChecked(page, false, true, true, true, true, true, true, true, false, false);
+  expect(await choose(page, 'Ratio error')).toEqual({ events: ['stuck', 'available', 'title_downloaded', 'upgraded', 'torrent_deleted', 'ratio_held', 'ratio_released', 'ratio_error'] });
+  await expectChecked(page, false, true, true, true, true, true, true, true, true, false);
+  expect(await choose(page, 'Freeleech end')).toEqual({ events: TYPES });
+  await expectChecked(page, true, true, true, true, true, true, true, true, true, true);
+  expect(await choose(page, 'A title is stuck')).toEqual({ events: ['available', 'title_downloaded', 'upgraded', 'torrent_deleted', 'ratio_held', 'ratio_released', 'ratio_error', 'freeleech_ending'] });
+  await expectChecked(page, false, false, true, true, true, true, true, true, true, true);
+  expect(await choose(page, 'A title is upgraded')).toEqual({ events: ['available', 'title_downloaded', 'torrent_deleted', 'ratio_held', 'ratio_released', 'ratio_error', 'freeleech_ending'] });
+  expect(await choose(page, 'A torrent is deleted and needs a replacement')).toEqual({ events: ['available', 'title_downloaded', 'ratio_held', 'ratio_released', 'ratio_error', 'freeleech_ending'] });
+  expect(await choose(page, 'Ratio hold')).toEqual({ events: ['available', 'title_downloaded', 'ratio_released', 'ratio_error', 'freeleech_ending'] });
+  expect(await choose(page, 'Ratio release')).toEqual({ events: ['available', 'title_downloaded', 'ratio_error', 'freeleech_ending'] });
+  expect(await choose(page, 'Ratio error')).toEqual({ events: ['available', 'title_downloaded', 'freeleech_ending'] });
+  expect(await choose(page, 'Freeleech end')).toEqual({ events: ['available', 'title_downloaded'] });
+  await expectChecked(page, false, false, true, true, false, false, false, false, false, false);
   expect(await choose(page, 'Completed')).toEqual({ events: ['title_downloaded'] });
-  await expectChecked(page, false, false, false, true, false, false);
+  await expectChecked(page, false, false, false, true, false, false, false, false, false, false);
   await clear(page, 'Title with bell downloaded');
-  await expectChecked(page, false, false, false, false, false, false);
+  await expectChecked(page, false, false, false, false, false, false, false, false, false, false);
 });
 
 test('"Notify this browser" selects every type, and clears every type', async ({ page }) => {
@@ -270,18 +282,18 @@ test('"Notify this browser" selects every type, and clears every type', async ({
   await page.goto(`${URL_BASE}/settings`);
 
   expect(await enable(page, 'Notify this browser')).toEqual({ events: TYPES });
-  await expectChecked(page, true, true, true, true, true, true);
+  await expectChecked(page, true, true, true, true, true, true, true, true, true, true);
   expect((await calls(page)).subscribed).toHaveLength(1);
   await page.reload();
-  await expectChecked(page, true, true, true, true, true, true);
+  await expectChecked(page, true, true, true, true, true, true, true, true, true, true);
   await clear(page, 'Notify this browser');
-  await expectChecked(page, false, false, false, false, false, false);
+  await expectChecked(page, false, false, false, false, false, false, false, false, false, false);
 
   // With only a part of the types, a click selects the rest.
   expect(await enable(page, 'A title is stuck')).toEqual({ events: ['stuck'] });
-  await expectChecked(page, false, true, false, false, false, false);
+  await expectChecked(page, false, true, false, false, false, false, false, false, false, false);
   expect(await choose(page, 'Notify this browser')).toEqual({ events: TYPES });
-  await expectChecked(page, true, true, true, true, true, true);
+  await expectChecked(page, true, true, true, true, true, true, true, true, true, true);
 });
 
 for (const [name, close] of [['Completed', 'Cancel'], ['Notify this browser', 'Close']] as const) {
@@ -289,20 +301,20 @@ for (const [name, close] of [['Completed', 'Cancel'], ['Notify this browser', 'C
     await stubPush(page);
     const sent = changes(page);
     await page.goto(`${URL_BASE}/settings`);
-    await expect(unchecked(page)).toHaveCount(6);
+    await expect(unchecked(page)).toHaveCount(10);
     await checkbox(page, name).click();
     const dialog = enableDialog(page);
     await expect(dialog).toBeVisible();
     // Time for a request that must not come.
     await page.waitForTimeout(500);
-    await expect(unchecked(page)).toHaveCount(6);
+    await expect(unchecked(page)).toHaveCount(10);
     expect(await calls(page)).toEqual({ asked: [], subscribed: [] });
     expect(sent).toEqual([]);
 
     await button(dialog, close).click();
     await expect(dialog).toHaveCount(0);
     await page.waitForTimeout(500);
-    await expectChecked(page, false, false, false, false, false, false);
+    await expectChecked(page, false, false, false, false, false, false, false, false, false, false);
     expect(await calls(page)).toEqual({ asked: [], subscribed: [] });
     expect(sent).toEqual([]);
   });
@@ -320,7 +332,7 @@ test('"Enable" asks for the permission in its click, and saves only the types of
   expect(await enable(page, 'Completed')).toEqual({ events: ['available'] });
   const { publicKey } = (await stack.call('GET', '/push')).body;
   expect(await calls(page)).toEqual({ asked: [true], subscribed: [{ userVisibleOnly: true, key: publicKey }] });
-  await expectChecked(page, false, false, true, false, false, false);
+  await expectChecked(page, false, false, true, false, false, false, false, false, false, false);
 });
 
 const CHROME = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -415,7 +427,7 @@ async function expectWaiting(page: Page) {
   await expect(button(dialog, 'Cancel')).toBeEnabled();
   await expect(button(dialog, 'Close')).toBeEnabled();
   await expect(dialog.getByText(FAILURE)).toHaveCount(0);
-  await expect(unchecked(page)).toHaveCount(6);
+  await expect(unchecked(page)).toHaveCount(10);
 }
 
 // The message is at the bottom left of the dialog, in the row of the buttons and to the left of them.
@@ -445,7 +457,7 @@ test('"Enable" waits in the dialog while the server saves, and a new try removes
   await expectWaiting(page);
   await held[1]!.continue();
   await expect(dialog).toHaveCount(0);
-  await expectChecked(page, false, false, true, false, false, false);
+  await expectChecked(page, false, false, true, false, false, false, false, false, false, false);
   await expect(page.getByText(FAILURE)).toHaveCount(0);
 });
 
@@ -459,7 +471,7 @@ for (const close of ['Cancel', 'Close']) {
     await expectWaiting(page);
     await button(dialog, close).click();
     await expect(dialog).toHaveCount(0);
-    await expectChecked(page, false, false, false, false, false, false);
+    await expectChecked(page, false, false, false, false, false, false, false, false, false, false);
     expect((await calls(page)).subscribed).toEqual([]);
   });
 
@@ -500,7 +512,7 @@ for (const [failure, stub, saveFails] of [
     }
     // A toast holds the text too, also while it waits under the dialog.
     await expect(page.getByText(FAILURE)).toHaveCount(1);
-    await expect(unchecked(page)).toHaveCount(6);
+    await expect(unchecked(page)).toHaveCount(10);
     await expectInButtonRow(dialog, 'Cancel');
 
     await button(dialog, 'Cancel').click();
@@ -533,5 +545,5 @@ test('a save with no dialog that fails shows a toast, and keeps the types', asyn
   await checkbox(page, 'A title is stuck').click();
   await expect(page.getByRole('region', { name: 'Notifications' }).getByText(FAILURE, { exact: true })).toBeVisible();
   await expect(enableDialog(page)).toHaveCount(0);
-  await expectChecked(page, false, false, true, false, false, false);
+  await expectChecked(page, false, false, true, false, false, false, false, false, false, false);
 });

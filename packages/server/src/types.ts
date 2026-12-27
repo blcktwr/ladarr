@@ -79,7 +79,8 @@ export type RatioTotal = {
   base: { uploaded: number; downloaded: number };
   past: RatioPeriod[];
 };
-export type RatioTracker = { purchases: { id: string; bytes: number; at: number | null }[]; freeleech: { from: number; until: number } | null };
+// `warned` says that the event of the end of the freeleech went out.
+export type RatioTracker = { purchases: { id: string; bytes: number; at: number | null }[]; freeleech: { from: number; until: number; warned?: true } | null };
 export type Ratio = {
   // The ratio calculates and reports, and changes nothing in the clients.
   testMode: boolean;
@@ -311,6 +312,8 @@ export type WebhookEvent = {
   episode: { season: number; number: number; name: string | null } | null;
   reason: { code: string; message: string } | null;
   problem: { id: string; message: string } | null;
+  // The events of the ratio. The ratio is null when nothing was downloaded.
+  tracker?: { name: string; ratio: number | null };
 };
 // The delivery job of one webhook. The event is the same for each webhook of its type.
 export type DeliveryPayload = { webhookId: string; event: WebhookEvent };

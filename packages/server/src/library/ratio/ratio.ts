@@ -1,11 +1,13 @@
+import type { WebhookEventType } from '@ladarr/shared/enums';
 import type { RatioView } from '@ladarr/shared/types';
 import { db } from '../../core/db.ts';
 import { log } from '../../core/log.ts';
+import { emit as deliver } from '../../core/webhook.ts';
 import { ClientError, clientUrl, domainOf } from '../downloads/qbittorrent.ts';
 import { hasFreeSlot, usesSlot } from '../downloads/slots.ts';
 import { torrentTrackers } from '../grab/torrent.ts';
 import { isDownloading, matches, nextState, ratioOf, totals } from './engine.ts';
-import type { ClientHandle, ClientRead, Clients, RatioHold, RatioPeriod, RatioTorrent, RatioTotal } from '../../types.ts';
+import type { ClientHandle, ClientRead, Clients, EnqueueInput, Job, RatioHold, RatioPeriod, RatioTorrent, RatioTotal } from '../../types.ts';
 
 // The tag of a held torrent in the client.
 const TAG = 'ladarr-hold';
@@ -15,6 +17,8 @@ const STOPPED = new Set(['stoppedDL', 'pausedDL']);
 // The totals that only changed their counters are saved one time in this period.
 const SAVE_MS = 60_000;
 const PUBLISH_MS = 5_000;
+// The event of the end of a freeleech goes out this time before the end.
+const WARNING_MS = 3_600_000;
 // The longest time that one timer of Node can wait.
 const MAX_TIMER_MS = 2_147_483_647;
 
@@ -23,6 +27,8 @@ export type RatioDeps = {
   save: () => Promise<unknown>;
   now?: () => number;
   events?: { publish: (type: string, data?: unknown) => void };
+  // Puts the delivery jobs of the events in the queue. Without it, the ratio sends no event.
+  enqueue?: (input: EnqueueInput) => Job;
 };
 
 // Pause and resume of a torrent when there is no ratio.
@@ -69,7 +75,7 @@ function close(total: RatioTotal) {
 
 // The ratio of each tracker, from the reads of the clients, and the holds that it puts on torrents. It reads
 // `db.data.ratio` at each step, because a restore replaces it.
-export function createRatio({ clients, save, now = Date.now, events }: RatioDeps) {
+export function createRatio({ clients, save, now = Date.now, events, enqueue }: RatioDeps) {
   // The last read of each client, and its time.
   const reads = new Map<string, ClientRead & { at: number }>();
   // What test mode would hold. Only in memory, because ladarr changes nothing.
@@ -79,6 +85,12 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
   // The last work on each torrent, so two changes of one torrent do not overlap.
   const locks = new Map<string, Promise<unknown>>();
   let wasTest = false;
+  // The torrents that ladarr holds for the first time, with no event yet.
+  const fresh = new Set<string>();
+  // What the next events tell.
+  let news: { type: WebhookEventType; ruleId: string; domains: string[] }[] = [];
+  // The clients that stopped to answer.
+  const silent = new Set<string>();
   let dirty = false;
   let savedAt = -Infinity;
   let timer: NodeJS.Timeout | undefined;
@@ -169,14 +181,46 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
     return { changed, left };
   }
 
-  // Ends each freeleech whose time is over, and sets the state of each enabled rule. True when something changed.
+  // One event of the ratio. With no rule, the tracker is its first domain. An error here must never stop an action.
+  function emit(type: WebhookEventType, ruleId?: string, domains: string[] = []) {
+    if (!enqueue) return;
+    try {
+      const rule = db.data.ratio.rules.find((item) => item.id === ruleId);
+      const name = rule?.name ?? domains[0];
+      let tracker: { name: string; ratio: number | null } | undefined;
+      if (name !== undefined) {
+        const { uploaded, downloaded } = totals(rule ?? { domains: [name] }, db.data.ratio);
+        const ratio = ratioOf(uploaded, downloaded);
+        tracker = { name, ratio: Number.isFinite(ratio) ? ratio : null };
+      }
+      deliver({ enqueue, now }, type, { tracker });
+    } catch (error) {
+      log.error('could not make an event of the ratio', { error });
+    }
+  }
+
+  // Sends the events of the last changes, one for each type and rule.
+  function announce() {
+    const groups = new Map(news.map((item) => [`${item.type}:${item.ruleId}`, item]));
+    news = [];
+    for (const { type, ruleId, domains } of groups.values()) emit(type, ruleId, domains);
+  }
+
+  // Ends each freeleech whose time is over, tells the ones that end soon, and sets the state of each enabled rule. True when something changed.
   function update() {
     const data = db.data.ratio;
     let changed = false;
-    for (const tracker of Object.values(data.trackers)) {
-      if (!tracker.freeleech || tracker.freeleech.until > now()) continue;
-      tracker.freeleech = null;
-      changed = true;
+    for (const [domain, tracker] of Object.entries(data.trackers)) {
+      const { freeleech } = tracker;
+      if (!freeleech) continue;
+      if (freeleech.until <= now()) {
+        tracker.freeleech = null;
+        changed = true;
+      } else if (!freeleech.warned && freeleech.until - now() <= WARNING_MS) {
+        freeleech.warned = true;
+        changed = true;
+        emit('freeleech_ending', data.rules.find((rule) => matches(rule, [domain]))?.id, [domain]);
+      }
     }
     for (const rule of data.rules) {
       // A paused rule keeps its state.
@@ -292,6 +336,7 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
         if (!hold) continue;
         held[key] = hold;
         added.push(key);
+        fresh.add(key);
       }
     }
     return added;
@@ -319,8 +364,11 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
       log.info('ratio held a torrent', { clientId: handle.id, hash, name: record.name, rule: ruleName(record.ruleId), action: record.action });
     }
     if (!tagged(current.tags)) await handle.api.addTag(hash, TAG);
+    if (fresh.delete(keyOf(handle.id, hash))) news.push({ type: 'ratio_held', ruleId: record.ruleId, domains: torrent.domains });
     return changed;
   }
+
+  const domainsOf = (clientId: string, hash: string) => reads.get(clientId)?.torrents.get(hash)?.domains ?? [];
 
   // Undoes a hold, and deletes its record when all calls are done.
   async function release(handle: ClientHandle, hash: string, record: RatioHold) {
@@ -332,7 +380,10 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
       if (tagged(current.tags)) await handle.api.removeTag(hash, TAG);
     }
     delete db.data.ratio.held[keyOf(handle.id, hash)];
+    fresh.delete(keyOf(handle.id, hash));
     log.info('ratio released a torrent', { clientId: handle.id, hash, name: record.name });
+    // A record with no hold in the client releases nothing.
+    if (current && (tagged(current.tags) || current.dlLimit === THROTTLE)) news.push({ type: 'ratio_released', ruleId: record.ruleId, domains: domainsOf(handle.id, hash) });
   }
 
   // Runs one change of a torrent. A failed change keeps the record, and a later evaluation tries again. A client that
@@ -350,7 +401,10 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
         return Boolean(changed);
       } catch (error) {
         if (error instanceof ClientError && error.code === 'unreachable') down.add(clientId);
-        if (!failing.has(key)) log.warn('ratio could not change a torrent', { clientId, hash, name: record.name, error: String(error) });
+        if (!failing.has(key)) {
+          log.warn('ratio could not change a torrent', { clientId, hash, name: record.name, error: String(error) });
+          news.push({ type: 'ratio_error', ruleId: record.ruleId, domains: domainsOf(clientId, hash) });
+        }
         failing.add(key);
         return false;
       }
@@ -360,7 +414,8 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
   // Compares each record with the client. True when a record changed.
   async function act() {
     let changed = false;
-    const down = new Set<string>();
+    // A client that does not answer gets no change.
+    const down = new Set(silent);
     for (const key of Object.keys(db.data.ratio.held)) {
       const [clientId, hash] = partsOf(key);
       const torrent = reads.get(clientId)?.torrents.get(hash);
@@ -376,13 +431,15 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
       });
       changed = done || changed;
     }
+    announce();
     return changed;
   }
 
   // The end of a freeleech changes the holds also when no client answers.
   function arm() {
     clearTimeout(timer);
-    const ends = Object.values(db.data.ratio.trackers).flatMap((tracker) => (tracker.freeleech ? [tracker.freeleech.until] : []));
+    // A freeleech with no event yet wakes one time before its end.
+    const ends = Object.values(db.data.ratio.trackers).flatMap(({ freeleech }) => (freeleech ? [freeleech.warned ? freeleech.until : freeleech.until - WARNING_MS] : []));
     if (stopped || !ends.length) return;
     timer = setTimeout(
       () => void evaluate().catch((error) => log.error('ratio evaluation failed', { error })),
@@ -424,7 +481,10 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
       // A hold is saved before the client changes.
       await write(changed || added.length > 0);
     } catch (error) {
-      for (const key of added) delete data.held[key];
+      for (const key of added) {
+        delete data.held[key];
+        fresh.delete(key);
+      }
       throw error;
     }
     if (!data.testMode && (await act())) {
@@ -456,6 +516,8 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
         released = done || released;
       }
       if (released) await save().catch((error) => log.error('could not save the database', { error }));
+      announce();
+      for (const id of silent) if (!clientId || id === clientId) silent.delete(id);
       for (const id of reads.keys()) if (!clientId || id === clientId) reads.delete(id);
       for (const key of tested.keys()) if (of(clientId, key)) tested.delete(key);
       await apply();
@@ -484,6 +546,8 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
     return { torrents: count, ...totals({ domains }, db.data.ratio) };
   }
 
+  const windowOf = (freeleech: { from: number; until: number } | null | undefined) => (freeleech ? { from: freeleech.from, until: freeleech.until } : null);
+
   function view(): RatioView {
     const data = db.data.ratio;
     const announced = new Set([...reads.values()].flatMap(({ torrents }) => [...torrents.values()].flatMap((torrent) => torrent.domains)));
@@ -502,7 +566,7 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
         ruleId: data.rules.find((rule) => matches(rule, [domain]))?.id ?? null,
         ...preview([domain]),
         purchases: data.trackers[domain]?.purchases ?? [],
-        freeleech: data.trackers[domain]?.freeleech ?? null,
+        freeleech: windowOf(data.trackers[domain]?.freeleech),
       })),
       held: Object.entries(held()).map(([key, { ruleId, name, at, recovered }]) => {
         const [clientId, hash] = partsOf(key);
@@ -550,9 +614,16 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
     pause: (handle: ClientHandle, hash: string) => user(handle, hash, true),
     resume: (handle: ClientHandle, hash: string) => user(handle, hash, false),
     // The reads of one cycle of the watch.
-    read: (list: ClientRead[]) =>
+    read: (list: ClientRead[], failed: string[] = []) =>
       serial(async () => {
         const on = counted();
+        // A client that stops to answer is an event, and so is its next answer.
+        for (const id of failed) {
+          if (!on.has(id) || silent.has(id)) continue;
+          silent.add(id);
+          emit('ratio_error');
+        }
+        for (const { clientId } of list) if (silent.delete(clientId)) emit('ratio_error');
         let moved = false;
         let left = false;
         for (const read of list) {
@@ -576,6 +647,9 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
       reads.clear();
       tested.clear();
       failing.clear();
+      fresh.clear();
+      silent.clear();
+      news = [];
       wasTest = false;
       dirty = false;
       savedAt = -Infinity;

@@ -14,7 +14,7 @@ const WAKE_MS = 250;
 
 type Fields = Record<string, unknown>;
 type Answer = Awaited<ReturnType<ClientHandle['api']['maindata']>>;
-export type WatchDeps = { queue: Queue; finder: Finder; clients: Clients; ratio?: { read: (reads: ClientRead[]) => Promise<void> }; now?: () => number; onDeleted?: (entry: QueueEntry) => void };
+export type WatchDeps = { queue: Queue; finder: Finder; clients: Clients; ratio?: { read: (reads: ClientRead[], silent?: string[]) => Promise<void> }; now?: () => number; onDeleted?: (entry: QueueEntry) => void };
 
 // Reads `sync/maindata` of each client, and gives the reads of one cycle to the ratio. It also finds the torrents that the
 // tracker deleted after the download. The client says in `sync/maindata` which torrent has a tracker error. The tracker
@@ -205,9 +205,10 @@ export function createWatch({ queue, finder, clients, ratio, now = Date.now, onD
   }
 
   // A client with `replaceDeleted` off gets no search. A target that asked for a search before still gets its old torrent removed.
-  async function step(handle: ClientHandle, reads: ClientRead[]) {
+  async function step(handle: ClientHandle, reads: ClientRead[], silent: string[]) {
     const turned = await read(handle);
     if (turned && ratio) reads.push(snapshot(handle));
+    if (!turned) silent.push(handle.id);
     if (handle.config.replaceDeleted) {
       if (!turned) return;
       await replace(handle, turned);
@@ -215,11 +216,12 @@ export function createWatch({ queue, finder, clients, ratio, now = Date.now, onD
     await remove(handle);
   }
 
-  // The ratio gets the reads of one cycle together, so the order of the answers does not change its result.
-  async function report(reads: ClientRead[]) {
-    if (!ratio || !reads.length) return;
+  // The ratio gets the reads of one cycle together, so the order of the answers does not change its result. It also
+  // gets the clients that did not answer.
+  async function report(reads: ClientRead[], silent: string[]) {
+    if (!ratio || (!reads.length && !silent.length)) return;
     try {
-      await withOutboundRequests(() => ratio.read(reads));
+      await withOutboundRequests(() => ratio.read(reads, silent));
     } catch (error) {
       log.error('ratio of the clients failed', { error });
     }
@@ -227,14 +229,15 @@ export function createWatch({ queue, finder, clients, ratio, now = Date.now, onD
 
   async function tick() {
     const reads: ClientRead[] = [];
+    const silent: string[] = [];
     for (const handle of clients.all()) {
       try {
-        await withOutboundRequests(() => step(handle, reads));
+        await withOutboundRequests(() => step(handle, reads, silent));
       } catch (error) {
         log.error('watch of the client failed', { error });
       }
     }
-    await report(reads);
+    await report(reads, silent);
   }
 
   // Each client has its own interval. The loop reads the setting again at each wake.
@@ -243,17 +246,18 @@ export function createWatch({ queue, finder, clients, ratio, now = Date.now, onD
     const at = performance.now();
     const due = clients.all().filter((handle) => at - (startedAt.get(handle.id) ?? -Infinity) >= handle.config.trackerSeconds * 1000);
     const reads: ClientRead[] = [];
+    const silent: string[] = [];
     await Promise.all(
       due.map(async (handle) => {
         startedAt.set(handle.id, at);
         try {
-          await withOutboundRequests(() => step(handle, reads));
+          await withOutboundRequests(() => step(handle, reads, silent));
         } catch (error) {
           log.error('watch of the client failed', { error });
         }
       }),
     );
-    await report(reads);
+    await report(reads, silent);
   }
 
   function schedule() {

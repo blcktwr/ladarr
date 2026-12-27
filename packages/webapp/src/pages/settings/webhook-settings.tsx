@@ -16,6 +16,10 @@ export const EVENT_LABELS: Record<WebhookEventType, string> = {
   title_downloaded: 'Title with bell downloaded',
   upgraded: 'Upgraded',
   torrent_deleted: 'Torrent deleted',
+  ratio_held: 'Ratio hold',
+  ratio_released: 'Ratio release',
+  ratio_error: 'Ratio error',
+  freeleech_ending: 'Freeleech end',
 };
 
 const testText = (test: WebhookTestResult) =>
