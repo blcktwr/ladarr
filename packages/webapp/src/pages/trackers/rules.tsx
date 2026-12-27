@@ -19,7 +19,7 @@ export function Rules({ data, run, onSaved }: RulesProps) {
   const [form, setForm] = useState<{ rule?: RatioRuleView } | null>(null);
   const [removing, setRemoving] = useState<RatioRuleView | null>(null);
 
-  const rules = [...(data?.rules ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const rules = (data?.rules ?? []).map((rule) => ({ ...rule, matches: rule.domains.join(', ') })).sort((a, b) => a.matches.localeCompare(b.matches));
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 w-full">
@@ -36,7 +36,7 @@ export function Rules({ data, run, onSaved }: RulesProps) {
           aria-label={t('Rules')}
           loading={!data}
           minWidth="48rem"
-          columns={[{ label: t('Rule') }, { label: t('Matches') }, { label: t('Hold below') }, { label: t('Release above') }, { label: t('When held') }, { label: t('Actions'), hideLabel: true, align: 'end' }]}
+          columns={[{ label: t('Matches') }, { label: t('Hold below') }, { label: t('Release above') }, { label: t('When held') }, { label: t('Actions'), hideLabel: true, align: 'end' }]}
           rows={rules.map((rule) => {
             // A rule on the buffer does not use its own ratios.
             const { holdBelow, releaseAbove } = rule.byBuffer ? BUFFER : rule;
@@ -44,16 +44,15 @@ export function Rules({ data, run, onSaved }: RulesProps) {
               key: rule.id,
               cells: [
                 <div className="flex items-center gap-2.5">
-                  <span>{rule.name}</span>
+                  <span>{rule.matches}</span>
                   {rule.byBuffer && <Text variant="small">{t('buffer')}</Text>}
                   {!rule.enabled && <Text variant="small">{t('paused')}</Text>}
                 </div>,
-                rule.domains.join(', '),
                 holdBelow.toFixed(2),
                 releaseAbove.toFixed(2),
                 rule.action === 'stop' ? t('Stop') : t('Throttle'),
                 <ActionMenu
-                  label={t('Actions for {name}', { name: rule.name })}
+                  label={t('Actions for {name}', { name: rule.matches })}
                   items={[
                     { label: t('Edit rule'), onClick: () => setForm({ rule }) },
                     { label: t('Delete rule'), danger: true, onClick: () => setRemoving(rule) },

@@ -20,7 +20,7 @@ export const MERIDIAN = 'https://meridian.example/announce/PASSKEY456';
 export const SEED = 'a'.repeat(40);
 export const DL = 'b'.repeat(40);
 export const NEW = 'c'.repeat(40);
-export const KESTREL: Rule = { id: 'kestrel', name: 'Kestrel', domains: ['kestrel.example'], holdBelow: 1, releaseAbove: 1.1, byBuffer: false, action: 'throttle', enabled: true, state: 'ok' };
+export const KESTREL: Rule = { id: 'kestrel', domains: ['kestrel.example'], holdBelow: 1, releaseAbove: 1.1, byBuffer: false, action: 'throttle', enabled: true, state: 'ok' };
 export const TAG = 'ladarr-hold';
 
 export const key = (hash: string, client = 'a') => `${client}:${hash}`;

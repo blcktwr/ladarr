@@ -66,7 +66,7 @@ describe('ratio_held', () => {
 
     expect(types()).toEqual(['ratio_held']);
     expect(jobs('webhook.deliver')[0]!.webhookId).toBe('ratio_held');
-    expect(events()[0]).toMatchObject({ schemaVersion: 1, ...about('Kestrel', 400 / 1100) });
+    expect(events()[0]).toMatchObject({ schemaVersion: 1, ...about('kestrel.example', 400 / 1100) });
     expect(events()[0]!.title ?? null).toBeNull();
   });
 
@@ -97,7 +97,7 @@ describe('ratio_held', () => {
   });
 
   it('is one event for each rule that holds', async () => {
-    db.data.ratio.rules.push({ ...structuredClone(KESTREL), id: 'meridian', name: 'Meridian', domains: ['meridian.example'] });
+    db.data.ratio.rules.push({ ...structuredClone(KESTREL), id: 'meridian', domains: ['meridian.example', 'alt.example'] });
     const qbit = await addClient();
     seedBelowLimit(qbit);
     torrent(qbit, NEW, { uploaded: 20, downloaded: 100 }, [MERIDIAN]);
@@ -106,7 +106,7 @@ describe('ratio_held', () => {
     await watch.tick();
 
     expect(types()).toEqual(['ratio_held', 'ratio_held']);
-    expect(events()).toEqual(expect.arrayContaining([expect.objectContaining(about('Kestrel', 400 / 1100)), expect.objectContaining(about('Meridian', 0.2))]));
+    expect(events()).toEqual(expect.arrayContaining([expect.objectContaining(about('kestrel.example', 400 / 1100)), expect.objectContaining(about('meridian.example, alt.example', 0.2))]));
   });
 
   it('is not sent again for the holds that a restart finds', async () => {
@@ -135,7 +135,7 @@ describe('ratio_released', () => {
     await watch.tick();
 
     expect(types()).toEqual(['ratio_held', 'ratio_released']);
-    expect(sent('ratio_released')[0]).toMatchObject(about('Kestrel', 2000 / 1100));
+    expect(sent('ratio_released')[0]).toMatchObject(about('kestrel.example', 2000 / 1100));
   });
 
   it('is sent when a paused rule releases its torrents, with no change of state', async () => {
@@ -216,8 +216,8 @@ describe('freeleech_ending', () => {
     await ratio.evaluate();
 
     expect(types()).toEqual(['freeleech_ending']);
-    // The name of the rule, or the domain.
-    expect(events()[0]).toMatchObject({ tracker: { name: expect.stringMatching(/kestrel/i), ratio: expect.closeTo(400 / 1100, 2) } });
+    // The domains of the rule, not the domain of the freeleech.
+    expect(events()[0]).toMatchObject({ tracker: { name: 'kestrel.example', ratio: expect.closeTo(400 / 1100, 2) } });
   });
 });
 

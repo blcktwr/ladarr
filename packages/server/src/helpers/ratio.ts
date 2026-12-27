@@ -2,7 +2,6 @@ import { overlaps, toDomain } from '@ladarr/shared/ratio';
 import type { RatioPurchase } from '@ladarr/shared/types';
 import type { RatioRule } from '../types.ts';
 
-const MAX_NAME = 100;
 const MAX_FREELEECH_HOURS = 720;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -17,10 +16,8 @@ export function parseDomains(value: unknown): string[] | null {
 
 // The fields of a rule. A change has some of them only, and the other fields come from the rule.
 export function parseRule(body: unknown, existing?: RatioRule): { rule: Omit<RatioRule, 'id' | 'state'> } | { invalid: string } {
-  if (!isObject(body)) return { invalid: 'name' };
+  if (!isObject(body)) return { invalid: 'domains' };
   const input: Record<string, unknown> = { byBuffer: false, action: 'throttle', enabled: true, ...existing, ...body };
-  const name = typeof input.name === 'string' ? input.name.trim() : '';
-  if (!name || name.length > MAX_NAME) return { invalid: 'name' };
   const domains = parseDomains(input.domains);
   if (!domains) return { invalid: 'domains' };
   const { holdBelow, releaseAbove, byBuffer, action, enabled } = input;
@@ -29,7 +26,7 @@ export function parseRule(body: unknown, existing?: RatioRule): { rule: Omit<Rat
   if (typeof byBuffer !== 'boolean') return { invalid: 'byBuffer' };
   if (action !== 'throttle' && action !== 'stop') return { invalid: 'action' };
   if (typeof enabled !== 'boolean') return { invalid: 'enabled' };
-  return { rule: { name, domains, holdBelow, releaseAbove, byBuffer, action, enabled } };
+  return { rule: { domains, holdBelow, releaseAbove, byBuffer, action, enabled } };
 }
 
 // The first domain that is equal to, under, or over a domain of one of the rules.

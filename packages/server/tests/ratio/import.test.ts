@@ -157,9 +157,9 @@ describe('the import from trakarr', () => {
     const { rules } = imported().ratio;
 
     expect(rules).toEqual([
-      { id: 'kestrel', name: 'Kestrel', domains: ['kestrel.example'], holdBelow: 1, releaseAbove: 1.1, byBuffer: false, action: 'throttle', enabled: true, state: 'held' },
-      { id: 'meridian', name: 'Meridian', domains: ['meridian.example', 'alt.meridian.example'], holdBelow: 0.8, releaseAbove: 1.2, byBuffer: true, action: 'stop', enabled: false, state: 'ok' },
-      { id: 'osprey', name: 'Osprey', domains: ['osprey.example'], holdBelow: 0.5, releaseAbove: 0.6, byBuffer: false, action: 'throttle', enabled: true, state: 'ok' },
+      { id: 'kestrel', domains: ['kestrel.example'], holdBelow: 1, releaseAbove: 1.1, byBuffer: false, action: 'throttle', enabled: true, state: 'held' },
+      { id: 'meridian', domains: ['meridian.example', 'alt.meridian.example'], holdBelow: 0.8, releaseAbove: 1.2, byBuffer: true, action: 'stop', enabled: false, state: 'ok' },
+      { id: 'osprey', domains: ['osprey.example'], holdBelow: 0.5, releaseAbove: 0.6, byBuffer: false, action: 'throttle', enabled: true, state: 'ok' },
     ]);
   });
 
@@ -279,14 +279,11 @@ describe('the import stops and changes nothing', () => {
     return result.stderr;
   }
 
-  it('when two rules overlap, and names them', () => {
-    writeCopy({ rules: [{ ...RULES[0]!, id: 'falcon', name: 'Falcon' }, { ...RULES[0]!, id: 'harrier', name: 'Harrier', domains: [TRACKER] }] });
+  it('when two rules overlap, and shows their domains', () => {
+    writeCopy({ rules: [{ ...RULES[0]!, id: 'falcon', name: 'Falcon', domains: ['kestrel.example', 'falcon.example'] }, { ...RULES[0]!, id: 'harrier', name: 'Harrier', domains: [TRACKER] }] });
     writeData();
 
-    const error = refused();
-
-    expect(error).toContain('Falcon');
-    expect(error).toContain('Harrier');
+    expect(refused()).toContain('Change them in trakarr: kestrel.example, falcon.example and tracker.kestrel.example.');
   });
 
   it('when the client is not one of ladarr', () => {

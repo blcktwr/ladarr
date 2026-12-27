@@ -976,7 +976,6 @@ export type CalendarResponse = {
 // A rule of the ratio, with the torrents and the bytes that its domains reach.
 export type RatioRuleView = {
   id: string;
-  name: string;
   domains: string[];
   holdBelow: number;
   releaseAbove: number;

@@ -98,6 +98,7 @@ describe.each(PATHS)('the queue gate of a %s send', { timeout: 15_000 }, (path) 
     ['a later tier of announce-list', () => ({ torrent: tracked(FIRST, MERIDIAN, [[MERIDIAN], ['not an address'], [ANNOUNCE]]) })],
     ['a tr value of a magnet', () => ({ magnet: magnetOf(FIRST, MERIDIAN, ANNOUNCE) })],
   ])('waits with no attempt for a held tracker in %s, and sends after the release', async (_, source) => {
+    rule().domains.push('falcon.example');
     await send(path, source());
     await sendSeen();
     await quiet();
@@ -107,8 +108,9 @@ describe.each(PATHS)('the queue gate of a %s send', { timeout: 15_000 }, (path) 
     expect(sendJobs()).toEqual([expect.objectContaining({ state: 'waiting', attempts: 0, lastError: null })]);
     expect(target().attempt).toBe(1);
     expect(target().attempts).toHaveLength(1);
-    await logged('movie:2', /kestrel/i);
-    expect(await matching('movie:2', /kestrel/i)).toHaveLength(1);
+    const reason = 'The send waits: the ratio rule "kestrel.example, falcon.example" holds its tracker.';
+    await logged('movie:2', reason);
+    expect(await matching('movie:2', reason)).toHaveLength(1);
     expect(JSON.stringify(await linesOf('movie:2'))).not.toContain('PASSKEY');
 
     release();

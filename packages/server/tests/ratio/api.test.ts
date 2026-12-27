@@ -49,7 +49,7 @@ const holds = { dl_limit: 1024, tags: TAG };
 const releases = { dl_limit: -1, tags: '' };
 // The answer of a route does not have to wait for the client.
 const becomes = (qbit: Awaited<ReturnType<typeof addClient>>, fields: typeof holds) => expect.poll(() => qbit.torrents.get(DL), { timeout: 3000 }).toMatchObject(fields);
-const NEW_RULE = { name: 'Meridian', domains: ['meridian.example'], holdBelow: 0.8, releaseAbove: 1 };
+const NEW_RULE = { domains: ['meridian.example'], holdBelow: 0.8, releaseAbove: 1 };
 
 describe('sign-in', () => {
   it.each([
@@ -101,7 +101,7 @@ describe('GET /ratio', () => {
   });
 
   it('gives a rule with no torrents, and a client that did not answer yet', async () => {
-    const { qbit } = await setup({ rules: [structuredClone(KESTREL), { ...structuredClone(KESTREL), id: 'osprey', name: 'Osprey', domains: ['osprey.example'] }] });
+    const { qbit } = await setup({ rules: [structuredClone(KESTREL), { ...structuredClone(KESTREL), id: 'osprey', domains: ['osprey.example'] }] });
     db.data.downloadClients.push(config('b', 1));
     qbit.control.down = true;
 
@@ -173,23 +173,24 @@ describe('PATCH /ratio', () => {
 });
 
 describe('POST /ratio/rules', () => {
-  it('adds a rule with the defaults, and keeps only the domain of an announce address', async () => {
+  it('adds a rule with the defaults, keeps only the domain of an announce address, and ignores a name', async () => {
     const { client } = await setup({ rules: [] });
 
-    const res = await client.post('/ratio/rules', { name: '  Kestrel ', domains: [ANNOUNCE, ' Kestrel.Example ', 'udp://kestrel.example:1337/announce', TRACKER], holdBelow: 1, releaseAbove: 1.1, state: 'held', id: 'mine' });
+    const res = await client.post('/ratio/rules', { name: 'Kestrel', domains: [ANNOUNCE, ' Kestrel.Example ', 'udp://kestrel.example:1337/announce', TRACKER], holdBelow: 1, releaseAbove: 1.1, state: 'held', id: 'mine' });
 
     expect(res.status).toBe(201);
     const rule = db.data.ratio.rules[0]!;
-    expect(rule).toEqual({ id: expect.any(String), name: 'Kestrel', domains: [TRACKER, 'kestrel.example'], holdBelow: 1, releaseAbove: 1.1, byBuffer: false, action: 'throttle', enabled: true, state: expect.any(String) });
+    expect(rule).toEqual({ id: expect.any(String), domains: [TRACKER, 'kestrel.example'], holdBelow: 1, releaseAbove: 1.1, byBuffer: false, action: 'throttle', enabled: true, state: expect.any(String) });
     expect(rule.id).not.toBe('mine');
-    expect(res.body.rule).toMatchObject({ id: rule.id, name: 'Kestrel' });
+    expect(res.body.rule).toMatchObject({ id: rule.id, domains: rule.domains });
+    expect(res.body.rule).not.toHaveProperty('name');
   });
 
   it('evaluates at once, from the last read', async () => {
     const { qbit, client } = await setup({ rules: [] });
     const reads = qbit.syncs.length;
 
-    const res = await client.post('/ratio/rules', { name: 'Kestrel', domains: ['kestrel.example'], holdBelow: 1, releaseAbove: 1.1, action: 'stop' });
+    const res = await client.post('/ratio/rules', { domains: ['kestrel.example'], holdBelow: 1, releaseAbove: 1.1, action: 'stop' });
 
     expect(res.status).toBe(201);
     await expect.poll(() => qbit.torrents.get(DL)!.state).toBe('stoppedDL');
@@ -198,8 +199,6 @@ describe('POST /ratio/rules', () => {
   });
 
   it.each([
-    ['name', { name: '  ' }],
-    ['name', { name: 7 }],
     ['domains', { domains: [] }],
     ['domains', { domains: 'meridian.example' }],
     ['domains', { domains: ['meridian'] }],
@@ -267,16 +266,15 @@ describe('PATCH /ratio/rules/:id', () => {
     const res = await client.patch('/ratio/rules/kestrel', { name: 'Falcon', domains: ['kestrel.example', 'meridian.example'], byBuffer: true, id: 'other', state: 'ok' });
 
     expect(res.status).toBe(200);
-    expect(db.data.ratio.rules).toEqual([{ ...KESTREL, name: 'Falcon', domains: ['kestrel.example', 'meridian.example'], byBuffer: true, state: 'held' }]);
+    expect(db.data.ratio.rules).toEqual([{ ...KESTREL, domains: ['kestrel.example', 'meridian.example'], byBuffer: true, state: 'held' }]);
   });
 
   it.each([
-    [{ name: '' }, 400, { error: 'invalid_rule', field: 'name' }],
     [{ releaseAbove: 0.5 }, 400, { error: 'invalid_rule', field: 'releaseAbove' }],
     [{ domains: [] }, 400, { error: 'invalid_rule', field: 'domains' }],
     [{ domains: ['tracker.meridian.example'] }, 409, { error: 'domain_taken', domain: 'tracker.meridian.example' }],
   ])('refuses %j', async (change, status, error) => {
-    const rules = [structuredClone(KESTREL), { ...structuredClone(KESTREL), id: 'meridian', name: 'Meridian', domains: ['meridian.example'] }];
+    const rules = [structuredClone(KESTREL), { ...structuredClone(KESTREL), id: 'meridian', domains: ['meridian.example'] }];
     const { client } = await setup({ rules });
     const before = structuredClone(db.data.ratio.rules);
 

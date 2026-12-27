@@ -33,10 +33,10 @@ test.afterEach(async ({}, info) => {
 // `up` and `down` are in GiB.
 type Torrent = { name: string; domain: string; up?: number; down?: number; progress?: number; tags?: string; limit?: number };
 
-// A rule of one domain. `kestrel.example` gives the ID `kestrel` and the name `Kestrel`.
+// A rule of one domain. `kestrel.example` gives the ID `kestrel`.
 function rule(domain: string, change: Partial<RatioRule> = {}): RatioRule {
   const id = domain.split('.')[0]!;
-  return { id, name: id[0]!.toUpperCase() + id.slice(1), domains: [domain], holdBelow: 1, releaseAbove: 1.2, byBuffer: false, action: 'throttle', enabled: true, state: 'ok', ...change };
+  return { id, domains: [domain], holdBelow: 1, releaseAbove: 1.2, byBuffer: false, action: 'throttle', enabled: true, state: 'ok', ...change };
 }
 
 const total = (domain: string, up: number, down: number, past: RatioTotal['past'] = []): RatioTotal =>
@@ -100,7 +100,7 @@ const trackersTable = (page: Page) => page.getByRole('table', { name: 'Trackers'
 const rulesTable = (page: Page) => page.getByRole('table', { name: 'Rules', exact: true });
 const rowOf = (page: Page, domain: string) => trackersTable(page).getByRole('row').filter({ hasText: domain });
 const ruleRows = (page: Page) => rulesTable(page).locator('tbody tr');
-const ruleRow = (page: Page, name: string) => ruleRows(page).filter({ hasText: name });
+const ruleRow = (page: Page, domain: string) => ruleRows(page).filter({ hasText: domain });
 // The cells of all rows under one column, from 1.
 const ruleColumn = (page: Page, column: number) => ruleRows(page).locator(`td:nth-child(${column})`);
 const history = (page: Page) => page.getByRole('region', { name: 'History of a deleted client' });
@@ -249,7 +249,7 @@ test('the tab Trackers shows the state, ratio, downloads, and buffer of each tra
 
   // The rule with no torrents shows on the tab Rules.
   await page.getByRole('tab', { name: 'Rules' }).click();
-  await expect(ruleRow(page, 'Dodo')).toBeVisible();
+  await expect(ruleRow(page, 'dodo.example')).toBeVisible();
 });
 
 test('a tracker with a saved quota and no torrents shows No data while no client answered', async ({ page }) => {
@@ -301,17 +301,34 @@ test('the rule modal adds a rule from an announce address, and refuses an overla
   await page.getByRole('button', { name: 'Add rule', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Add rule' });
 
+  await expect(dialog.getByRole('textbox', { name: /^Name/ })).toHaveCount(0);
+  // A new rule starts at the ratios of the buffer.
+  const hold = dialog.getByRole('textbox', { name: /^Hold below/ });
+  const release = dialog.getByRole('textbox', { name: /^Release above/ });
+  await expect(hold).toHaveValue('1.00');
+  await expect(release).toHaveValue('1.10');
   // A field shows its error after the user leaves it.
-  const name = dialog.getByRole('textbox', { name: /^Name/ });
-  await expect(name).not.toHaveAttribute('aria-invalid', 'true');
-  await name.click();
+  await hold.click();
+  await hold.fill('0');
+  await expect(hold).not.toHaveAttribute('aria-invalid', 'true');
   await page.keyboard.press('Tab');
-  await expect(name).toHaveAttribute('aria-invalid', 'true');
-  await name.fill('Wren');
-  await dialog.getByLabel(/^Hold below/).fill('2');
-  await dialog.getByLabel(/^Release above/).fill('2.5');
-  await dialog.getByRole('combobox', { name: 'Action', exact: true }).click();
-  await page.getByRole('option', { name: 'Stop', exact: true }).click();
+  await expect(hold).toHaveAttribute('aria-invalid', 'true');
+  await hold.fill('2');
+  await release.fill('2.5');
+  // The buttons of Release above are the second ones. Each one changes the ratio by 0.01.
+  await dialog.getByRole('button', { name: 'Increase', exact: true }).nth(1).click();
+  await expect(release).toHaveValue('2.51');
+  await dialog.getByRole('button', { name: 'Decrease', exact: true }).nth(1).click();
+  await expect(release).toHaveValue('2.50');
+  // A new rule starts on Throttle.
+  const whenHeld = dialog.getByRole('radiogroup', { name: 'When held', exact: true });
+  const throttle = whenHeld.getByRole('radio', { name: 'Throttle', exact: true });
+  const stop = whenHeld.getByRole('radio', { name: 'Stop', exact: true });
+  await expect(throttle).toBeChecked();
+  await expect(throttle).toHaveAccessibleDescription('Limits it to 1 KiB/s, keeps seeding');
+  await expect(stop).toHaveAccessibleDescription('Stops the download');
+  await stop.click();
+  await expect(stop).toBeChecked();
 
   // A subdomain of a domain of a different rule shows its error when the user adds it.
   const domains = dialog.getByRole('combobox', { name: 'Domains', exact: true });
@@ -332,11 +349,11 @@ test('the rule modal adds a rule from an announce address, and refuses an overla
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeHidden();
 
-  await expect.poll(() => saved().rules.find((item) => item.name === 'Wren')).toMatchObject({ domains: ['wren.example'], holdBelow: 2, releaseAbove: 2.5, byBuffer: false, action: 'stop', enabled: true, state: 'held' });
+  await expect.poll(() => saved().rules.find((item) => item.domains.includes('wren.example'))).toMatchObject({ domains: ['wren.example'], holdBelow: 2, releaseAbove: 2.5, byBuffer: false, action: 'stop', enabled: true, state: 'held' });
   // The overlap saved nothing.
   expect(saved().rules).toHaveLength(2);
   expect(dbText()).not.toContain(PASSKEY);
-  await expect(ruleRow(page, 'Wren')).toBeVisible();
+  await expect(ruleRow(page, 'wren.example')).toBeVisible();
   await page.getByRole('tab', { name: 'Trackers' }).click();
   await expect(rowOf(page, 'wren.example').getByText('Held', { exact: true })).toBeVisible();
 });
@@ -349,18 +366,23 @@ test('the rule modal edits a rule, and Add rule of a row starts with its domain'
   await open(page);
   await choose(page, 'heron.example', 'Edit rule');
   const edit = page.getByRole('dialog', { name: 'Edit rule' });
-  await expect(edit.getByRole('textbox', { name: /^Name/ })).toHaveValue('Heron');
-  await expect(edit.getByLabel(/^Hold below/)).toHaveValue(/^1([.,]0+)?$/);
-  await expect(edit.getByLabel(/^Release above/)).toHaveValue(/^1[.,]20*$/);
+  const hold = edit.getByRole('textbox', { name: /^Hold below/ });
+  const release = edit.getByRole('textbox', { name: /^Release above/ });
+  await expect(hold).toHaveValue('1.00');
+  await expect(release).toHaveValue('1.20');
   await expect(edit.getByRole('button', { name: 'Delete heron.example' })).toBeVisible();
-  await expect(edit.getByRole('combobox', { name: 'Action', exact: true })).toHaveText('Throttle');
-  const buffer = edit.getByRole('switch', { name: 'Download based on buffer' });
+  await expect(edit.getByRole('radio', { name: 'Throttle', exact: true })).toBeChecked();
+  const buffer = edit.getByRole('checkbox', { name: 'Download based on buffer', exact: true });
+  await expect(buffer).toHaveAccessibleDescription('Downloads only while uploaded covers them, ignoring the ratios');
   await expect(buffer).not.toBeChecked();
   await buffer.click();
+  // A rule on the buffer does not use its ratios.
+  await expect(hold).toBeDisabled();
+  await expect(release).toBeDisabled();
   await edit.getByRole('button', { name: 'Save' }).click();
   await expect(edit).toBeHidden();
   // The two ratios stay saved under the buffer.
-  await expect.poll(() => savedRule('heron')).toMatchObject({ name: 'Heron', domains: ['heron.example'], byBuffer: true, holdBelow: 1, releaseAbove: 1.2 });
+  await expect.poll(() => savedRule('heron')).toMatchObject({ domains: ['heron.example'], byBuffer: true, holdBelow: 1, releaseAbove: 1.2 });
 
   await choose(page, 'lark.example', 'Add rule');
   const add = page.getByRole('dialog', { name: 'Add rule' });
@@ -488,25 +510,23 @@ test('a held tracker holds its downloads in the client', async () => {
   expect(stack.qbit.torrents.get(hashOf('Seed.One'))).toMatchObject({ dl_limit: -1, tags: '' });
 });
 
-test('the tab Rules shows each rule, sorted by name', async ({ page }) => {
+test('the tab Rules shows each rule, sorted by its domains', async ({ page }) => {
   await seed([], (ratio) => {
     ratio.rules = [
       rule('kestrel.example', { holdBelow: 0.8, releaseAbove: 1.5, action: 'stop' }),
       rule('heron.example', { domains: ['heron.example', 'egret.example'], enabled: false }),
       rule('dodo.example', { byBuffer: true, holdBelow: 0.5, releaseAbove: 0.6 }),
-      // Its name sorts first, and its domain sorts last.
-      rule('wren.example', { name: 'Aviary', byBuffer: true, enabled: false, holdBelow: 2, releaseAbove: 3 }),
+      rule('wren.example', { byBuffer: true, enabled: false, holdBelow: 2, releaseAbove: 3 }),
     ];
   });
   await openRules(page);
 
-  await expect(rulesTable(page).getByRole('columnheader')).toHaveText(['Rule', 'Matches', 'Hold below', 'Release above', 'When held', 'Actions']);
-  await expect(ruleColumn(page, 1)).toHaveText([/^Aviary\W*buffer\W*paused$/, /^Dodo\W*buffer$/, /^Heron\W*paused$/, /^Kestrel$/]);
-  await expect(ruleColumn(page, 2)).toHaveText(['wren.example', 'dodo.example', 'heron.example, egret.example', 'kestrel.example']);
+  await expect(rulesTable(page).getByRole('columnheader')).toHaveText(['Matches', 'Hold below', 'Release above', 'When held', 'Actions']);
+  await expect(ruleColumn(page, 1)).toHaveText([/^dodo\.example\W*buffer$/, /^heron\.example, egret\.example\W*paused$/, /^kestrel\.example$/, /^wren\.example\W*buffer\W*paused$/]);
   // A rule on the buffer shows the ratios of the buffer, not its saved ones.
-  await expect(ruleColumn(page, 3)).toHaveText(['1.00', '1.00', '1.00', '0.80']);
-  await expect(ruleColumn(page, 4)).toHaveText(['1.10', '1.10', '1.20', '1.50']);
-  await expect(ruleColumn(page, 5)).toHaveText(['Throttle', 'Throttle', 'Throttle', 'Stop']);
+  await expect(ruleColumn(page, 2)).toHaveText(['1.00', '1.00', '0.80', '1.00']);
+  await expect(ruleColumn(page, 3)).toHaveText(['1.10', '1.20', '1.50', '1.10']);
+  await expect(ruleColumn(page, 4)).toHaveText(['Throttle', 'Throttle', 'Stop', 'Throttle']);
   const button = (await page.getByRole('button', { name: 'Add rule', exact: true }).boundingBox())!;
   const table = (await rulesTable(page).boundingBox())!;
   expect(button.y + button.height).toBeLessThanOrEqual(table.y);
@@ -529,7 +549,6 @@ test('the tab Rules with no rules has no table, and Add rule at the top right ad
 
   await addRule.click();
   const dialog = page.getByRole('dialog', { name: 'Add rule' });
-  await dialog.getByRole('textbox', { name: /^Name/ }).fill('Wren');
   const domains = dialog.getByRole('combobox', { name: 'Domains', exact: true });
   await domains.fill('wren.example');
   await domains.press('Enter');
@@ -537,43 +556,43 @@ test('the tab Rules with no rules has no table, and Add rule at the top right ad
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeHidden();
 
-  await expect(ruleColumn(page, 1)).toHaveText(['Wren']);
-  await expect(ruleColumn(page, 2)).toHaveText(['wren.example']);
+  await expect(ruleColumn(page, 1)).toHaveText(['wren.example']);
   await expect(none).toHaveCount(0);
-  await expect.poll(() => saved().rules).toMatchObject([{ name: 'Wren', domains: ['wren.example'] }]);
+  await expect.poll(() => saved().rules).toMatchObject([{ domains: ['wren.example'] }]);
 });
 
 test('the row menu of the tab Rules edits and deletes a rule', async ({ page }) => {
-  await seed([{ name: 'Seed.Two', domain: 'heron.example', up: 3, down: 1 }], (ratio) => (ratio.rules = [rule('heron.example'), rule('dodo.example')]));
+  await seed([{ name: 'Seed.Two', domain: 'heron.example', up: 3, down: 1 }], (ratio) => (ratio.rules = [rule('heron.example', { domains: ['heron.example', 'auk.example'] }), rule('dodo.example')]));
   await openRules(page);
-  await actions(page, 'Heron').click();
+  // The domains of a rule name it, in their saved order.
+  const both = 'heron.example, auk.example';
+  await expect(ruleColumn(page, 1)).toHaveText(['dodo.example', both]);
+  await actions(page, both).click();
   await expect(page.getByRole('menuitem')).toHaveText(['Edit rule', 'Delete rule']);
   await closeMenu(page);
 
-  await choose(page, 'Heron', 'Edit rule');
+  const question = page.getByRole('alertdialog', { name: `Delete ${both}?` });
+  await choose(page, both, 'Delete rule');
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await expect(question).toBeHidden();
+  expect(saved().rules).toHaveLength(2);
+
+  await choose(page, both, 'Edit rule');
   const edit = page.getByRole('dialog', { name: 'Edit rule' });
-  const name = edit.getByRole('textbox', { name: /^Name/ });
-  await expect(name).toHaveValue('Heron');
-  await expect(edit.getByRole('button', { name: 'Delete heron.example' })).toBeVisible();
-  await name.fill('Auk');
+  await edit.getByRole('button', { name: 'Delete heron.example' }).click();
   await edit.getByRole('button', { name: 'Save' }).click();
   await expect(edit).toBeHidden();
-  await expect.poll(() => savedRule('heron')).toMatchObject({ name: 'Auk', domains: ['heron.example'] });
-  // The table sorts by the new name.
-  await expect(ruleColumn(page, 1)).toHaveText(['Auk', 'Dodo']);
+  await expect.poll(() => savedRule('heron')).toMatchObject({ domains: ['auk.example'] });
+  // The table sorts by the new domains.
+  await expect(ruleColumn(page, 1)).toHaveText(['auk.example', 'dodo.example']);
 
-  const confirm = page.getByRole('alertdialog', { name: 'Delete Auk?' });
-  await choose(page, 'Auk', 'Delete rule');
-  await confirm.getByRole('button', { name: 'Cancel' }).click();
-  await expect(confirm).toBeHidden();
-  expect(saved().rules).toHaveLength(2);
-  await choose(page, 'Auk', 'Delete rule');
-  await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(ruleRow(page, 'Auk')).toHaveCount(0);
+  await choose(page, 'auk.example', 'Delete rule');
+  await page.getByRole('alertdialog', { name: 'Delete auk.example?' }).getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(ruleRow(page, 'auk.example')).toHaveCount(0);
 
-  await choose(page, 'Dodo', 'Delete rule');
-  await page.getByRole('alertdialog', { name: 'Delete Dodo?' }).getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(ruleRow(page, 'Dodo')).toHaveCount(0);
+  await choose(page, 'dodo.example', 'Delete rule');
+  await page.getByRole('alertdialog', { name: 'Delete dodo.example?' }).getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(ruleRow(page, 'dodo.example')).toHaveCount(0);
   await expect.poll(() => saved().rules).toEqual([]);
   await expect(emptyView(page, 'No rules yet', "Add a rule to watch a tracker's ratio")).toBeVisible();
   await expect(page.getByRole('table')).toHaveCount(0);
@@ -642,13 +661,16 @@ test('the page shows its texts in Spanish', async ({ page }) => {
   await expect(items).toHaveText(['Editar regla', 'Cambiar cuota', 'Pausar regla', 'Eliminar regla']);
   await items.filter({ hasText: 'Editar regla' }).click();
   const edit = page.getByRole('dialog', { name: 'Editar regla' });
-  for (const label of [/^Nombre/, /^Retener por debajo de/, /^Liberar por encima de/]) await expect(edit.getByLabel(label)).toBeVisible();
-  await expect(edit.getByRole('switch', { name: 'Descargar según el buffer' })).toBeVisible();
+  // The ratios have two decimals with a point, also in Spanish.
+  await expect(edit.getByRole('textbox', { name: /^Retener por debajo de/ })).toHaveValue('1.00');
+  await expect(edit.getByRole('textbox', { name: /^Liberar por encima de/ })).toHaveValue('1.20');
+  for (const name of ['Disminuir', 'Aumentar']) await expect(edit.getByRole('button', { name, exact: true })).toHaveCount(2);
+  await expect(edit.getByRole('checkbox', { name: 'Descargar según el buffer', exact: true })).toHaveAccessibleDescription('Descarga solo mientras lo subido las cubra, ignorando los ratios');
   await expect(edit.getByRole('combobox', { name: 'Dominios', exact: true })).toBeVisible();
   await expect(edit.getByRole('button', { name: 'Guardar' })).toBeVisible();
-  await edit.getByRole('combobox', { name: 'Acción', exact: true }).click();
-  await expect(page.getByRole('option')).toHaveText(['Limitar', 'Detener']);
-  await page.keyboard.press('Escape');
+  const whenHeld = edit.getByRole('radiogroup', { name: 'Al retener', exact: true });
+  await expect(whenHeld.getByRole('radio', { name: 'Limitar', exact: true })).toHaveAccessibleDescription('Lo limita a 1 KiB/s, sigue sembrando');
+  await expect(whenHeld.getByRole('radio', { name: 'Detener', exact: true })).toHaveAccessibleDescription('Detiene la descarga');
   await edit.getByRole('button', { name: 'Close' }).click();
   await expect(edit).toBeHidden();
 
@@ -667,15 +689,15 @@ test('the page shows its texts in Spanish', async ({ page }) => {
 
   await page.getByRole('tab', { name: 'Reglas' }).click();
   const rules = page.getByRole('table', { name: 'Reglas', exact: true });
-  await expect(rules.getByRole('columnheader')).toHaveText(['Regla', 'Coincidencias', 'Retener por debajo de', 'Liberar por encima de', 'Al retener', 'Acciones']);
-  const cells = (name: string) => rules.locator('tbody tr').filter({ hasText: name }).getByRole('cell');
-  await expect(cells('Dodo').nth(0)).toHaveText(/^Dodo\W*buffer$/);
-  await expect(cells('Dodo').nth(4)).toHaveText('Detener');
-  await expect(cells('Merlin').nth(0)).toHaveText(/^Merlin\W*en pausa$/);
-  await expect(cells('Merlin').nth(4)).toHaveText('Limitar');
+  await expect(rules.getByRole('columnheader')).toHaveText(['Coincidencias', 'Retener por debajo de', 'Liberar por encima de', 'Al retener', 'Acciones']);
+  const cells = (domain: string) => rules.locator('tbody tr').filter({ hasText: domain }).getByRole('cell');
+  await expect(cells('dodo.example').nth(0)).toHaveText(/^dodo\.example\W*buffer$/);
+  await expect(cells('dodo.example').nth(3)).toHaveText('Detener');
+  await expect(cells('merlin.example').nth(0)).toHaveText(/^merlin\.example\W*en pausa$/);
+  await expect(cells('merlin.example').nth(3)).toHaveText('Limitar');
   await expect(page.getByRole('button', { name: 'Agregar regla', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Acciones para Dodo', exact: true }).click();
+  await page.getByRole('button', { name: 'Acciones para dodo.example', exact: true }).click();
   await expect(items).toHaveText(['Editar regla', 'Eliminar regla']);
   await items.filter({ hasText: 'Eliminar regla' }).click();
-  await expect(page.getByRole('alertdialog', { name: '¿Eliminar Dodo?' }).getByRole('button', { name: 'Eliminar', exact: true })).toBeVisible();
+  await expect(page.getByRole('alertdialog', { name: '¿Eliminar dodo.example?' }).getByRole('button', { name: 'Eliminar', exact: true })).toBeVisible();
 });

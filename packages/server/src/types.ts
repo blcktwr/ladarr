@@ -53,7 +53,6 @@ export type FileSubtitle = { language: string; source: string; path?: string; sy
 // A rule holds the downloads of its trackers while their ratio is low. It releases them above the release ratio.
 export type RatioRule = {
   id: string;
-  name: string;
   domains: string[];
   holdBelow: number;
   releaseAbove: number;

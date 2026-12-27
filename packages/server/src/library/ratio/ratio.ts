@@ -183,7 +183,7 @@ export function createRatio({ clients, save, now = Date.now, events, enqueue }: 
     if (!enqueue) return;
     try {
       const rule = db.data.ratio.rules.find((item) => item.id === ruleId);
-      const name = rule?.name ?? domains[0];
+      const name = rule?.domains.join(', ') ?? domains[0];
       let tracker: { name: string; ratio: number | null } | undefined;
       if (name !== undefined) {
         const { uploaded, downloaded } = totals(rule ?? { domains: [name] }, db.data.ratio);
@@ -241,11 +241,11 @@ export function createRatio({ clients, save, now = Date.now, events, enqueue }: 
   // The domains of each release that the queue asked about, so a wait does not decode the torrent at each check.
   const sources = new WeakMap<object, string[]>();
 
-  // The name of the rule that makes the add of a source wait. It works from the saved state, with no read.
+  // The domains of the rule that makes the add of a source wait. It works from the saved state, with no read.
   function gate(release: object, hash: string, magnet?: string | null) {
     let domains = sources.get(release);
     if (!domains) sources.set(release, (domains = sourceDomains(hash, magnet)));
-    return heldBy(domains)?.name;
+    return heldBy(domains)?.domains.join(', ');
   }
 
   // The hold that starts now on a torrent. A torrent that does not download stays as it is.
@@ -266,7 +266,7 @@ export function createRatio({ clients, save, now = Date.now, events, enqueue }: 
     return changed;
   }
 
-  const ruleName = (id: string) => db.data.ratio.rules.find((rule) => rule.id === id)?.name;
+  const domainsIn = (id: string) => db.data.ratio.rules.find((rule) => rule.id === id)?.domains.join(', ');
 
   // A tagged torrent with no record. It takes the record of a deleted client, which has the old limit. With none, the
   // record is a recovered one. Returns the key when the record is new.
@@ -331,7 +331,7 @@ export function createRatio({ clients, save, now = Date.now, events, enqueue }: 
         }
         await handle.api.setDownloadLimit(hash, THROTTLE);
       } else await handle.api.setPaused(hash, true);
-      log.info('ratio held a torrent', { clientId: handle.id, hash, name: record.name, rule: ruleName(record.ruleId), action: record.action });
+      log.info('ratio held a torrent', { clientId: handle.id, hash, name: record.name, rule: domainsIn(record.ruleId), action: record.action });
     }
     if (!tagged(current.tags)) await handle.api.addTag(hash, TAG);
     if (fresh.delete(keyOf(handle.id, hash))) news.push({ type: 'ratio_held', ruleId: record.ruleId, domains: torrent.domains });

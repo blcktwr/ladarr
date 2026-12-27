@@ -25,7 +25,7 @@ const MERIDIAN = 'https://meridian.example/announce/PASSKEY456';
 const SEED = 'a'.repeat(40);
 const DL = 'b'.repeat(40);
 const NEW = 'c'.repeat(40);
-const KESTREL: Rule = { id: 'kestrel', name: 'Kestrel', domains: ['kestrel.example'], holdBelow: 1, releaseAbove: 1.1, byBuffer: false, action: 'throttle', enabled: true, state: 'ok' };
+const KESTREL: Rule = { id: 'kestrel', domains: ['kestrel.example'], holdBelow: 1, releaseAbove: 1.1, byBuffer: false, action: 'throttle', enabled: true, state: 'ok' };
 
 const fakes: Qbit[] = [];
 const ratios: ReturnType<typeof createRatio>[] = [];

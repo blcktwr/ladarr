@@ -398,7 +398,7 @@ test('setup page, then the seed for the other pages', async ({ page }) => {
   await configure(stack);
   // A rule of the ratio, so that the tab Rules has a row.
   await stack.editData((data) => {
-    data.ratio.rules = [{ id: 'tracker', name: 'Tracker', domains: ['tracker.example'], holdBelow: 1, releaseAbove: 1.2, byBuffer: false, action: 'throttle', enabled: true, state: 'ok' }];
+    data.ratio.rules = [{ id: 'tracker', domains: ['tracker.example'], holdBelow: 1, releaseAbove: 1.2, byBuffer: false, action: 'throttle', enabled: true, state: 'ok' }];
   });
   await stack.call('POST', '/library', { mediaType: 'tv', tmdbId: 1, add: 'all' });
   await expect.poll(() => stack.qbit.torrents.size, { timeout: 60_000 }).toBe(1);

@@ -2,7 +2,7 @@ import type { RatioRuleView } from '@ladarr/shared/types';
 import { BUFFER, overlaps, toDomain } from '@ladarr/shared/ratio';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Button, Confirm, Dropdown, Field, Form, Modal, Switch, TagInput, Text } from 'nebula';
+import { Button, Checkbox, Confirm, Form, Modal, NumberField, RadioGroup, TagInput, Text } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { ModalActions } from '../../components/modal-actions.tsx';
 import { api } from '../../lib/api.ts';
@@ -10,6 +10,9 @@ import { t } from '../../i18n/index.ts';
 import { ratioText, torrentsText } from './format.ts';
 
 type Preview = { torrents: number; uploaded: number; downloaded: number };
+
+// A ratio has two decimals, and a point in every language, as the other ratios of the page.
+const ratioField = { step: 0.01, min: 0, format: { minimumFractionDigits: 2, maximumFractionDigits: 2 }, locale: 'en-US', width: 'full' } as const;
 
 type RuleFormProps = {
   // The rule that changes, or none for a new one.
@@ -40,7 +43,7 @@ export function DeleteRule({ rule, run, onClose }: DeleteRuleProps) {
     <Confirm
       open={Boolean(rule)}
       onOpenChange={(next) => !next && onClose()}
-      title={t('Delete {name}?', { name: rule?.name ?? '' })}
+      title={t('Delete {name}?', { name: rule?.domains.join(', ') ?? '' })}
       confirm={t('Delete')}
       onConfirm={() => {
         void run(`/ratio/rules/${rule!.id}`, 'DELETE');
@@ -51,10 +54,9 @@ export function DeleteRule({ rule, run, onClose }: DeleteRuleProps) {
 }
 
 function RuleForm({ rule, domain, rules, onDone }: RuleFormProps) {
-  const [name, setName] = useState(rule?.name ?? '');
   // A new rule starts at the ratios of the buffer.
-  const [hold, setHold] = useState(String(rule?.holdBelow ?? BUFFER.holdBelow));
-  const [release, setRelease] = useState(String(rule?.releaseAbove ?? BUFFER.releaseAbove));
+  const [hold, setHold] = useState<number | null>(rule?.holdBelow ?? BUFFER.holdBelow);
+  const [release, setRelease] = useState<number | null>(rule?.releaseAbove ?? BUFFER.releaseAbove);
   const [byBuffer, setByBuffer] = useState(rule?.byBuffer ?? false);
   const [domains, setDomains] = useState(rule?.domains ?? (domain ? [domain] : []));
   const [action, setAction] = useState(rule?.action ?? 'throttle');
@@ -69,9 +71,9 @@ function RuleForm({ rule, domain, rules, onDone }: RuleFormProps) {
 
   const valid = domains.length > 0 && domains.every((item) => toDomain(item));
   const others = rules.filter((other) => other.id !== rule?.id).flatMap((other) => other.domains);
-  const nameError = name.trim() ? undefined : t('Enter a name.');
-  const holdError = Number(hold) > 0 ? undefined : t('Enter a ratio more than 0.');
-  const releaseError = Number(release) > Number(hold) ? undefined : t('Enter a ratio more than Hold below.');
+  // An empty field counts as 0.
+  const holdError = (hold ?? 0) > 0 ? undefined : t('Enter a ratio more than 0.');
+  const releaseError = (release ?? 0) > (hold ?? 0) ? undefined : t('Enter a ratio more than Hold below.');
   const domainsError = !domains.length
     ? t('Enter a domain.')
     : !valid
@@ -88,17 +90,17 @@ function RuleForm({ rule, domain, rules, onDone }: RuleFormProps) {
 
   async function save() {
     setSubmitted(true);
-    if (nameError || domainsError || (!byBuffer && (holdError || releaseError))) return;
+    if (domainsError || (!byBuffer && (holdError || releaseError))) return;
     // A rule on the buffer does not use its ratios, so wrong ones do not stop the save.
     const ratios = holdError || releaseError
       ? { holdBelow: rule?.holdBelow ?? BUFFER.holdBelow, releaseAbove: rule?.releaseAbove ?? BUFFER.releaseAbove }
-      : { holdBelow: Number(hold), releaseAbove: Number(release) };
+      : { holdBelow: hold!, releaseAbove: release! };
     setPending(true);
     setFailed(false);
     try {
       await api(rule ? `/ratio/rules/${rule.id}` : '/ratio/rules', {
         method: rule ? 'PATCH' : 'POST',
-        body: { name: name.trim(), domains, ...ratios, byBuffer, action },
+        body: { domains, ...ratios, byBuffer, action },
       });
       onDone();
     } catch {
@@ -115,12 +117,11 @@ function RuleForm({ rule, domain, rules, onDone }: RuleFormProps) {
       }}
     >
       {failed && <Alert tone="danger">{t('The request did not complete. Try again.')}</Alert>}
-      <Field label={t('Name')} width="full" aria-required="true" maxLength={100} value={name} onValueChange={setName} onBlur={leave('name')} error={shown('name') ? nameError : undefined} />
       <div className="grid grid-cols-[minmax(0,1fr)] sm:grid-cols-2 items-start gap-x-4 w-full">
-        <Field label={t('Hold below')} width="full" type="number" step="any" deactivated={byBuffer} value={hold} onValueChange={setHold} onBlur={leave('hold')} error={!byBuffer && shown('hold') ? holdError : undefined} />
-        <Field label={t('Release above')} width="full" type="number" step="any" deactivated={byBuffer} value={release} onValueChange={setRelease} onBlur={leave('release')} error={!byBuffer && shown('release') ? releaseError : undefined} />
+        <NumberField {...ratioField} label={t('Hold below')} decrementLabel={t('Decrease')} incrementLabel={t('Increase')} deactivated={byBuffer} value={hold} onValueChange={setHold} onBlur={leave('hold')} error={!byBuffer && shown('hold') ? holdError : undefined} />
+        <NumberField {...ratioField} label={t('Release above')} decrementLabel={t('Decrease')} incrementLabel={t('Increase')} deactivated={byBuffer} value={release} onValueChange={setRelease} onBlur={leave('release')} error={!byBuffer && shown('release') ? releaseError : undefined} />
       </div>
-      <Switch label={t('Download based on buffer')} checked={byBuffer} onCheckedChange={setByBuffer} />
+      <Checkbox label={t('Download based on buffer')} description={t('Downloads only while uploaded covers them, ignoring the ratios')} checked={byBuffer} onCheckedChange={setByBuffer} />
       <TagInput
         label={t('Domains')}
         width="full"
@@ -134,11 +135,14 @@ function RuleForm({ rule, domain, rules, onDone }: RuleFormProps) {
           {torrentsText(preview.data.torrents)} · {t('Ratio')}: {ratioText(preview.data.uploaded, preview.data.downloaded)}
         </Text>
       )}
-      <Dropdown
-        label={t('Action')}
+      <RadioGroup
+        label={t('When held')}
         value={action}
-        options={[{ value: 'throttle', label: t('Throttle') }, { value: 'stop', label: t('Stop') }]}
-        onValueChange={(value) => value && setAction(value as RatioRuleView['action'])}
+        options={[
+          { value: 'throttle', label: t('Throttle'), description: t('Limits it to 1 KiB/s, keeps seeding') },
+          { value: 'stop', label: t('Stop'), description: t('Stops the download') },
+        ]}
+        onValueChange={setAction}
       />
       <ModalActions>
         <Button type="submit" pending={pending}>

@@ -41,6 +41,8 @@ async function holding(options: { action?: 'throttle' | 'stop'; download?: Param
 
 describe('a hold', () => {
   it('saves the old limit, limits the download to 1 KiB/s, and tags it', async () => {
+    // Not in alphabetical order, so the log shows the saved order.
+    rule().domains = ['kestrel.example', 'falcon.example'];
     const { qbit } = await holding({ download: { dl_limit: 5000 } });
 
     expect(changes(qbit)).toEqual([`setDownloadLimit ${DL} 1024`, `addTags ${DL} ${TAG}`]);
@@ -49,7 +51,7 @@ describe('a hold', () => {
     expect(held()).toEqual({ [key(DL)]: { ruleId: 'kestrel', name: 'Nosferatu.1922', action: 'throttle', dlLimit: 5000, at: T0, userPaused: false, recovered: false } });
     const logged = await lines('ratio held a torrent');
     expect(logged).toHaveLength(1);
-    expect(logged[0]).toMatchObject({ clientId: 'a', hash: DL, name: 'Nosferatu.1922', rule: 'Kestrel', action: 'throttle' });
+    expect(logged[0]).toMatchObject({ clientId: 'a', hash: DL, name: 'Nosferatu.1922', rule: 'kestrel.example, falcon.example', action: 'throttle' });
   });
 
   it('is not applied again at the next reads', async () => {

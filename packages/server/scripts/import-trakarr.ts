@@ -39,7 +39,7 @@ const rules = list('rules.json').map((item): RatioRule => {
   return { id: String(item.id), ...result.rule, state: states.get(item.id) === 'held' ? 'held' : 'ok' };
 });
 const all = [...db.data.ratio.rules.filter((rule) => !rules.some((item) => item.id === rule.id)), ...rules];
-const overlaps = all.flatMap((rule, i) => all.slice(i + 1).filter((other) => takenDomain(rule.domains, [other])).map((other) => `${rule.name} and ${other.name}`));
+const overlaps = all.flatMap((rule, i) => all.slice(i + 1).filter((other) => takenDomain(rule.domains, [other])).map((other) => `${rule.domains.join(', ')} and ${other.domains.join(', ')}`));
 if (overlaps.length) fail(`These rules have the same domains. Change them in trakarr: ${overlaps.join(', ')}.`);
 db.data.ratio.rules = all;
 
