@@ -8,8 +8,8 @@ import { pageWidth } from '../../components/page.ts';
 import { api } from '../../lib/api.ts';
 import { useLive } from '../../lib/live.ts';
 import { t } from '../../i18n/index.ts';
-import { Downloads } from './downloads.tsx';
 import { History } from './history.tsx';
+import { Rules } from './rules.tsx';
 import { TrackerList } from './tracker-list.tsx';
 
 export function Trackers() {
@@ -54,7 +54,7 @@ export function Trackers() {
           flush
           items={[
             { value: 'trackers', label: t('Trackers'), content: panel(<TrackerList data={data} run={run} onSaved={() => void refetch()} />) },
-            { value: 'downloads', label: t('Downloads'), content: panel(<Downloads data={data} />) },
+            { value: 'rules', label: t('Rules'), content: panel(<Rules data={data} run={run} onSaved={() => void refetch()} />) },
           ]}
         />
       </Pane>

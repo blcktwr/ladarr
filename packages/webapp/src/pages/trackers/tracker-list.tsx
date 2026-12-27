@@ -2,11 +2,11 @@ import type { RatioRuleView, RatioTrackerView, RatioView } from '@ladarr/shared/
 import { BUFFER } from '@ladarr/shared/ratio';
 import { Ban, Check, Gift, Pause, Plus, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
-import { ActionMenu, Badge, Button, Confirm, Modal, Progress, SearchField, Table, Text } from 'nebula';
+import { ActionMenu, Badge, Button, Modal, Progress, SearchField, Table, Text } from 'nebula';
 import { t } from '../../i18n/index.ts';
 import { ratioText, sizeText, torrentsText } from './format.ts';
 import { QuotaForm } from './quota-form.tsx';
-import { RuleForm } from './rule-form.tsx';
+import { DeleteRule, RuleModal } from './rule-form.tsx';
 
 // The part of the download limit from which a tracker is near it.
 const NEAR = 90;
@@ -136,11 +136,7 @@ export function TrackerList({ data, run, onSaved }: TrackerListProps) {
         columns={[{ label: t('Tracker') }, { label: t('State') }, { label: t('Ratio') }, { label: t('Downloaded') }, { label: t('Buffer') }, { label: t('Actions'), hideLabel: true, align: 'end' }]}
         rows={rows}
       />
-      {form && data && (
-        <Modal open onOpenChange={(next) => !next && setForm(null)} title={form.rule ? t('Edit rule') : t('Add rule')}>
-          <RuleForm rule={form.rule} domain={form.domain} rules={data.rules} onDone={done} />
-        </Modal>
-      )}
+      {form && data && <RuleModal rule={form.rule} domain={form.domain} rules={data.rules} onClose={() => setForm(null)} onDone={done} />}
       {editing && (
         <Modal open onOpenChange={(next) => !next && setQuota(null)} title={t('Change quota')}>
           <QuotaForm
@@ -153,16 +149,7 @@ export function TrackerList({ data, run, onSaved }: TrackerListProps) {
           />
         </Modal>
       )}
-      <Confirm
-        open={Boolean(removing)}
-        onOpenChange={(next) => !next && setRemoving(null)}
-        title={t('Delete {name}?', { name: removing?.name ?? '' })}
-        confirm={t('Delete')}
-        onConfirm={() => {
-          void run(`/ratio/rules/${removing!.id}`, 'DELETE');
-          setRemoving(null);
-        }}
-      />
+      <DeleteRule rule={removing} run={run} onClose={() => setRemoving(null)} />
     </div>
   );
 }

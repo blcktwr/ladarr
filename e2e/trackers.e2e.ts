@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { configure, startStack, URL_BASE, type Stack } from './stack.ts';
 import { hashOf } from '../packages/server/tests/helpers/test-pipeline.ts';
-import type { Data, Ratio, RatioHold, RatioRule, RatioTotal } from '../packages/server/src/types.ts';
+import type { Data, Ratio, RatioRule, RatioTotal } from '../packages/server/src/types.ts';
 
 // The page Trackers. Each test has its own server, with one client.
 test.setTimeout(120_000);
@@ -97,15 +97,24 @@ const savedRule = (id: string) => saved().rules.find((item) => item.id === id);
 // --- Page --------------------------------------------------------------------------------------
 
 const trackersTable = (page: Page) => page.getByRole('table', { name: 'Trackers', exact: true });
-const downloadsTable = (page: Page) => page.getByRole('table', { name: 'Downloads', exact: true });
+const rulesTable = (page: Page) => page.getByRole('table', { name: 'Rules', exact: true });
 const rowOf = (page: Page, domain: string) => trackersTable(page).getByRole('row').filter({ hasText: domain });
-const downloadOf = (page: Page, name: string) => downloadsTable(page).getByRole('row').filter({ hasText: name });
+const ruleRows = (page: Page) => rulesTable(page).locator('tbody tr');
+const ruleRow = (page: Page, name: string) => ruleRows(page).filter({ hasText: name });
+// The cells of all rows under one column, from 1.
+const ruleColumn = (page: Page, column: number) => ruleRows(page).locator(`td:nth-child(${column})`);
 const testMode = (page: Page) => page.getByRole('switch', { name: 'Test mode' });
 const history = (page: Page) => page.getByRole('region', { name: 'History of a deleted client' });
 
 async function open(page: Page) {
   await page.goto(`${URL_BASE}/trackers`);
   await expect(trackersTable(page)).toBeVisible();
+}
+
+async function openRules(page: Page) {
+  await open(page);
+  await page.getByRole('tab', { name: 'Rules' }).click();
+  await expect(rulesTable(page)).toBeVisible();
 }
 
 // The cell of a tracker under a column.
@@ -137,13 +146,14 @@ test('the menu opens Trackers, with test mode on and Add rule when the table is 
   await expect(page).toHaveURL(`${URL_BASE}/trackers`);
   await expect(link).toHaveAttribute('aria-current', 'page');
   await expect(testMode(page)).toBeChecked();
-  await expect(page.getByRole('tab')).toHaveText(['Trackers', 'Downloads']);
+  await expect(page.getByRole('tab')).toHaveText(['Trackers', 'Rules']);
   await expect(page.getByRole('tab', { name: 'Trackers' })).toHaveAttribute('aria-selected', 'true');
   await expect(trackersTable(page)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add rule', exact: true })).toBeVisible();
   await expect(history(page)).toHaveCount(0);
-  await page.getByRole('tab', { name: 'Downloads' }).click();
-  await expect(downloadsTable(page)).toBeVisible();
+  await page.getByRole('tab', { name: 'Rules' }).click();
+  await expect(rulesTable(page)).toBeVisible();
+  await expect(testMode(page)).toBeChecked();
 });
 
 test('the tab Trackers shows the state, ratio, downloads, and buffer of each tracker', async ({ page }) => {
@@ -400,60 +410,120 @@ test('the quota modal starts and ends a freeleech', async ({ page }) => {
   await expect.poll(window).toBeNull();
 });
 
-test('the tab Downloads shows a hold of test mode, and the real hold after test mode goes off', async ({ page }) => {
+test('test mode changes nothing in the client, and without it a held tracker holds its downloads', async ({ page }) => {
   await seed(
     [{ name: 'Seed.One', domain: 'kestrel.example', up: 1, down: 4 }, { name: 'Night.Movie', domain: 'kestrel.example', progress: 0.4 }],
     (ratio) => (ratio.rules = [rule('kestrel.example', { state: 'held' })]),
   );
   const night = () => stack.qbit.torrents.get(hashOf('Night.Movie'))!;
   await open(page);
-  await page.getByRole('tab', { name: 'Downloads' }).click();
-  const row = downloadOf(page, 'Night.Movie');
-  await expect(row.getByText('In test', { exact: true })).toBeVisible();
-  // The tracker, as its domain or as the name of its rule.
-  await expect(row).toContainText(/kestrel/i);
-  await expect(row.getByText('40%').or(row.locator('[aria-valuenow="40"]')).first()).toBeVisible();
-  await expect(downloadOf(page, 'Seed.One')).toHaveCount(0);
+  await expect(testMode(page)).toBeChecked();
+  // Test mode reports the download as held, and saves and changes nothing.
+  await expect.poll(async () => (await stack.call('GET', '/ratio')).body.held.map((hold: { name: string }) => hold.name)).toEqual(['Night.Movie']);
   expect(night()).toMatchObject({ dl_limit: -1, tags: '' });
+  expect(saved().held).toEqual({});
 
   await testMode(page).click();
   await expect(testMode(page)).not.toBeChecked();
   await expect.poll(() => saved().testMode).toBe(false);
   await expect.poll(() => night().dl_limit).toBe(1024);
   await expect.poll(() => night().tags).toContain('ladarr-hold');
-  await expect(row.getByText('Held', { exact: true })).toBeVisible({ timeout: 30_000 });
+  // Only the torrent that downloads is held.
+  await expect.poll(() => Object.values(saved().held).map((hold) => hold.name)).toEqual(['Night.Movie']);
+  expect(stack.qbit.torrents.get(hashOf('Seed.One'))).toMatchObject({ dl_limit: -1, tags: '' });
+
+  await page.reload();
+  await expect(testMode(page)).not.toBeChecked();
 });
 
-test('the tab Downloads shows the recovered holds and the holds of a client that is not available', async ({ page }) => {
-  await seed(
-    [
-      { name: 'Seed.One', domain: 'kestrel.example', up: 1, down: 4 },
-      { name: 'Night.Movie', domain: 'kestrel.example', progress: 0.2, tags: 'ladarr-hold', limit: 1024 },
-      { name: 'Day.Movie', domain: 'kestrel.example', progress: 0.6, tags: 'ladarr-hold', limit: 1024 },
-    ],
-    (ratio, clientId) => {
-      const hold = (name: string, recovered = false): RatioHold => ({ ruleId: 'kestrel', name, action: 'throttle', dlLimit: -1, at: Date.now() - 60_000, userPaused: false, recovered });
-      ratio.testMode = false;
-      ratio.rules = [rule('kestrel.example', { state: 'held' })];
-      ratio.held[`${clientId}:${hashOf('Night.Movie')}`] = hold('Night.Movie');
-      ratio.held[`${clientId}:${hashOf('Day.Movie')}`] = hold('Day.Movie', true);
-      ratio.held[`deleted-client:${hashOf('Gone.Movie')}`] = hold('Gone.Movie');
-    },
-  );
-  await open(page);
-  await expect(testMode(page)).not.toBeChecked();
-  await page.getByRole('tab', { name: 'Downloads' }).click();
-  await expect(downloadOf(page, 'Night.Movie').getByText('Held', { exact: true })).toBeVisible();
-  await expect(downloadOf(page, 'Day.Movie').getByText('Recovered', { exact: true })).toBeVisible();
-  await expect(downloadOf(page, 'Gone.Movie').getByText('Client not available', { exact: true })).toBeVisible();
+test('the tab Rules shows each rule, sorted by name', async ({ page }) => {
+  await seed([], (ratio) => {
+    ratio.rules = [
+      rule('kestrel.example', { holdBelow: 0.8, releaseAbove: 1.5, action: 'stop' }),
+      rule('heron.example', { domains: ['heron.example', 'egret.example'], enabled: false }),
+      rule('dodo.example', { byBuffer: true, holdBelow: 0.5, releaseAbove: 0.6 }),
+      // Its name sorts first, and its domain sorts last.
+      rule('wren.example', { name: 'Aviary', byBuffer: true, enabled: false, holdBelow: 2, releaseAbove: 3 }),
+    ];
+  });
+  await openRules(page);
+
+  await expect(rulesTable(page).getByRole('columnheader')).toHaveText(['Rule', 'Matches', 'Hold below', 'Release above', 'When held', 'Actions']);
+  await expect(ruleColumn(page, 1)).toHaveText([/^Aviary\W*buffer\W*paused$/, /^Dodo\W*buffer$/, /^Heron\W*paused$/, /^Kestrel$/]);
+  await expect(ruleColumn(page, 2)).toHaveText(['wren.example', 'dodo.example', 'heron.example, egret.example', 'kestrel.example']);
+  // A rule on the buffer shows the ratios of the buffer, not its saved ones.
+  await expect(ruleColumn(page, 3)).toHaveText(['1.00', '1.00', '1.00', '0.80']);
+  await expect(ruleColumn(page, 4)).toHaveText(['1.10', '1.10', '1.20', '1.50']);
+  await expect(ruleColumn(page, 5)).toHaveText(['Throttle', 'Throttle', 'Throttle', 'Stop']);
+  await expect(page.getByRole('button', { name: 'Add rule', exact: true })).toBeVisible();
+  await expect(page.getByText('No rules yet', { exact: true })).toHaveCount(0);
+});
+
+test('the tab Rules with no rules adds one with the button at the top right of the table', async ({ page }) => {
+  await openRules(page);
+  const none = page.getByText('No rules yet', { exact: true });
+  await expect(none).toBeVisible();
+
+  const addRule = page.getByRole('button', { name: 'Add rule', exact: true });
+  const button = (await addRule.boundingBox())!;
+  const table = (await rulesTable(page).boundingBox())!;
+  expect(button.y + button.height).toBeLessThanOrEqual(table.y);
+  expect(button.x).toBeGreaterThan(table.x + table.width / 2);
+
+  await addRule.click();
+  const dialog = page.getByRole('dialog', { name: 'Add rule' });
+  await dialog.getByRole('textbox', { name: /^Name/ }).fill('Wren');
+  const domains = dialog.getByRole('combobox', { name: 'Domains', exact: true });
+  await domains.fill('wren.example');
+  await domains.press('Enter');
+  await page.keyboard.press('Tab');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+
+  await expect(ruleColumn(page, 1)).toHaveText(['Wren']);
+  await expect(ruleColumn(page, 2)).toHaveText(['wren.example']);
+  await expect(none).toHaveCount(0);
+  await expect.poll(() => saved().rules).toMatchObject([{ name: 'Wren', domains: ['wren.example'] }]);
+});
+
+test('the row menu of the tab Rules edits and deletes a rule', async ({ page }) => {
+  await seed([{ name: 'Seed.Two', domain: 'heron.example', up: 3, down: 1 }], (ratio) => (ratio.rules = [rule('heron.example'), rule('dodo.example')]));
+  await openRules(page);
+  await actions(page, 'Heron').click();
+  await expect(page.getByRole('menuitem')).toHaveText(['Edit rule', 'Delete rule']);
+  await closeMenu(page);
+
+  await choose(page, 'Heron', 'Edit rule');
+  const edit = page.getByRole('dialog', { name: 'Edit rule' });
+  const name = edit.getByRole('textbox', { name: /^Name/ });
+  await expect(name).toHaveValue('Heron');
+  await expect(edit.getByRole('button', { name: 'Delete heron.example' })).toBeVisible();
+  await name.fill('Auk');
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await expect(edit).toBeHidden();
+  await expect.poll(() => savedRule('heron')).toMatchObject({ name: 'Auk', domains: ['heron.example'] });
+  // The table sorts by the new name.
+  await expect(ruleColumn(page, 1)).toHaveText(['Auk', 'Dodo']);
+
+  const confirm = page.getByRole('alertdialog', { name: 'Delete Auk?' });
+  await choose(page, 'Auk', 'Delete rule');
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toBeHidden();
+  expect(saved().rules).toHaveLength(2);
+  await choose(page, 'Auk', 'Delete rule');
+  await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(ruleRow(page, 'Auk')).toHaveCount(0);
+
+  await choose(page, 'Dodo', 'Delete rule');
+  await page.getByRole('alertdialog', { name: 'Delete Dodo?' }).getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(ruleRow(page, 'Dodo')).toHaveCount(0);
+  await expect.poll(() => saved().rules).toEqual([]);
+  await expect(page.getByText('No rules yet', { exact: true })).toBeVisible();
 
   await stack.call('PATCH', '/settings', { language: 'es' });
   await page.reload();
-  await page.getByRole('tab', { name: 'Descargas' }).click();
-  const downloads = page.getByRole('table', { name: 'Descargas' });
-  await expect(downloads.getByText('Retenido', { exact: true })).toBeVisible();
-  await expect(downloads.getByText('Recuperado', { exact: true })).toBeVisible();
-  await expect(downloads.getByText('Cliente no disponible', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Reglas' }).click();
+  await expect(page.getByText('Aún no hay reglas', { exact: true })).toBeVisible();
 });
 
 test('the history of a deleted client moves to the new client', async ({ page }) => {
@@ -476,12 +546,15 @@ test('the history of a deleted client moves to the new client', async ({ page })
 });
 
 test('the page shows its texts in Spanish', async ({ page }) => {
-  await allStates((ratio) => (ratio.totals[`deleted-client:${hashOf('Gone.Movie')}`] = total('gone.example', 1, 1)));
+  await allStates((ratio) => {
+    ratio.totals[`deleted-client:${hashOf('Gone.Movie')}`] = total('gone.example', 1, 1);
+    Object.assign(ratio.rules.find((item) => item.id === 'dodo')!, { byBuffer: true, action: 'stop' });
+  });
   expect((await stack.call('PATCH', '/settings', { language: 'es' })).status).toBe(200);
   await open(page);
   await expect(page.getByRole('link', { name: 'Trackers', exact: true })).toBeVisible();
   await expect(page.getByRole('switch', { name: 'Modo de prueba' })).toBeVisible();
-  await expect(page.getByRole('tab')).toHaveText(['Trackers', 'Descargas']);
+  await expect(page.getByRole('tab')).toHaveText(['Trackers', 'Reglas']);
   await expect(page.getByRole('searchbox', { name: 'Buscar trackers' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Agregar regla', exact: true })).toBeVisible();
   for (const column of ['Ratio', 'Descargado']) await expect(trackersTable(page).getByRole('columnheader', { name: column, exact: true })).toBeVisible();
@@ -532,6 +605,17 @@ test('the page shows its texts in Spanish', async ({ page }) => {
   await quota.getByRole('button', { name: 'Close' }).click();
   await expect(quota).toBeHidden();
 
-  await page.getByRole('tab', { name: 'Descargas' }).click();
-  await expect(page.getByRole('table', { name: 'Descargas' }).getByRole('row').filter({ hasText: 'Night.Movie' }).getByText('En prueba', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Reglas' }).click();
+  const rules = page.getByRole('table', { name: 'Reglas', exact: true });
+  await expect(rules.getByRole('columnheader')).toHaveText(['Regla', 'Coincidencias', 'Retener por debajo de', 'Liberar por encima de', 'Al retener', 'Acciones']);
+  const cells = (name: string) => rules.locator('tbody tr').filter({ hasText: name }).getByRole('cell');
+  await expect(cells('Dodo').nth(0)).toHaveText(/^Dodo\W*buffer$/);
+  await expect(cells('Dodo').nth(4)).toHaveText('Detener');
+  await expect(cells('Merlin').nth(0)).toHaveText(/^Merlin\W*en pausa$/);
+  await expect(cells('Merlin').nth(4)).toHaveText('Limitar');
+  await expect(page.getByRole('button', { name: 'Agregar regla', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Acciones para Dodo', exact: true }).click();
+  await expect(items).toHaveText(['Editar regla', 'Eliminar regla']);
+  await items.filter({ hasText: 'Eliminar regla' }).click();
+  await expect(page.getByRole('alertdialog', { name: '¿Eliminar Dodo?' }).getByRole('button', { name: 'Eliminar', exact: true })).toBeVisible();
 });

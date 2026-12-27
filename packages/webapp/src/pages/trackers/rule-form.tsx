@@ -2,7 +2,7 @@ import type { RatioRuleView } from '@ladarr/shared/types';
 import { BUFFER, overlaps, toDomain } from '@ladarr/shared/ratio';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Button, Dropdown, Field, Form, Switch, TagInput, Text } from 'nebula';
+import { Button, Confirm, Dropdown, Field, Form, Modal, Switch, TagInput, Text } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { ModalActions } from '../../components/modal-actions.tsx';
 import { api } from '../../lib/api.ts';
@@ -20,7 +20,37 @@ type RuleFormProps = {
   onDone: () => void;
 };
 
-export function RuleForm({ rule, domain, rules, onDone }: RuleFormProps) {
+export function RuleModal({ onClose, ...form }: RuleFormProps & { onClose: () => void }) {
+  return (
+    <Modal open onOpenChange={(next) => !next && onClose()} title={form.rule ? t('Edit rule') : t('Add rule')}>
+      <RuleForm {...form} />
+    </Modal>
+  );
+}
+
+type DeleteRuleProps = {
+  // The rule that the question is about, or none.
+  rule: RatioRuleView | null;
+  run: (path: string, method: string) => Promise<void>;
+  onClose: () => void;
+};
+
+export function DeleteRule({ rule, run, onClose }: DeleteRuleProps) {
+  return (
+    <Confirm
+      open={Boolean(rule)}
+      onOpenChange={(next) => !next && onClose()}
+      title={t('Delete {name}?', { name: rule?.name ?? '' })}
+      confirm={t('Delete')}
+      onConfirm={() => {
+        void run(`/ratio/rules/${rule!.id}`, 'DELETE');
+        onClose();
+      }}
+    />
+  );
+}
+
+function RuleForm({ rule, domain, rules, onDone }: RuleFormProps) {
   const [name, setName] = useState(rule?.name ?? '');
   // A new rule starts at the ratios of the buffer.
   const [hold, setHold] = useState(String(rule?.holdBelow ?? BUFFER.holdBelow));
