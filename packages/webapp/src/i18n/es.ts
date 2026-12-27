@@ -1264,7 +1264,7 @@ export const es: Record<string, string> = {
   'Hold below': 'Retener por debajo de',
   'Release above': 'Liberar por encima de',
   'Download based on buffer': 'Descargar según el buffer',
-  'Domains': 'Dominios',
+  'Tracker domains': 'Dominios de trackers',
   'Throttle': 'Limitar',
   'Stop': 'Detener',
   'Enter a ratio more than 0.': 'Ingresa un ratio mayor que 0.',

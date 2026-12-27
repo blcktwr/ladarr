@@ -331,7 +331,7 @@ test('the rule modal adds a rule from an announce address, and refuses an overla
   await expect(stop).toBeChecked();
 
   // A subdomain of a domain of a different rule shows its error when the user adds it.
-  const domains = dialog.getByRole('combobox', { name: 'Domains', exact: true });
+  const domains = dialog.getByRole('combobox', { name: 'Tracker domains', exact: true });
   await domains.fill('sub.heron.example');
   await domains.press('Enter');
   await expect(domains).toHaveAttribute('aria-invalid', 'true');
@@ -549,7 +549,7 @@ test('the tab Rules with no rules has no table, and Add rule at the top right ad
 
   await addRule.click();
   const dialog = page.getByRole('dialog', { name: 'Add rule' });
-  const domains = dialog.getByRole('combobox', { name: 'Domains', exact: true });
+  const domains = dialog.getByRole('combobox', { name: 'Tracker domains', exact: true });
   await domains.fill('wren.example');
   await domains.press('Enter');
   await page.keyboard.press('Tab');
@@ -666,7 +666,7 @@ test('the page shows its texts in Spanish', async ({ page }) => {
   await expect(edit.getByRole('textbox', { name: /^Liberar por encima de/ })).toHaveValue('1.20');
   for (const name of ['Disminuir', 'Aumentar']) await expect(edit.getByRole('button', { name, exact: true })).toHaveCount(2);
   await expect(edit.getByRole('checkbox', { name: 'Descargar según el buffer', exact: true })).toHaveAccessibleDescription('Descarga solo mientras lo subido las cubra, ignorando los ratios');
-  await expect(edit.getByRole('combobox', { name: 'Dominios', exact: true })).toBeVisible();
+  await expect(edit.getByRole('combobox', { name: 'Dominios de trackers', exact: true })).toBeVisible();
   await expect(edit.getByRole('button', { name: 'Guardar' })).toBeVisible();
   const whenHeld = edit.getByRole('radiogroup', { name: 'Al retener', exact: true });
   await expect(whenHeld.getByRole('radio', { name: 'Limitar', exact: true })).toHaveAccessibleDescription('Lo limita a 1 KiB/s, sigue sembrando');

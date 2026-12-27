@@ -123,7 +123,7 @@ function RuleForm({ rule, domain, rules, onDone }: RuleFormProps) {
       </div>
       <Checkbox label={t('Download based on buffer')} description={t('Downloads only while uploaded covers them, ignoring the ratios')} checked={byBuffer} onCheckedChange={setByBuffer} />
       <TagInput
-        label={t('Domains')}
+        label={t('Tracker domains')}
         width="full"
         value={domains}
         // A pasted announce address becomes its domain at once, so a passkey does not stay on the screen.
