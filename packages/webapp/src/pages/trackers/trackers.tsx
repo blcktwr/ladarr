@@ -1,6 +1,6 @@
 import type { RatioView } from '@ladarr/shared/types';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pane, Switch, Tabs } from 'nebula';
 import { Alert } from '../../components/alert.tsx';
 import { LoadFailed } from '../../components/load-failed.tsx';
@@ -35,22 +35,28 @@ export function Trackers() {
     );
   }
 
+  // Test mode applies to the two tabs, and the tabs are the top of the pane.
+  const panel = (content: ReactNode) => (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-5 w-full">
+      <div className="justify-self-end">
+        <Switch label={t('Test mode')} disabled={!data} checked={data?.testMode ?? true} onCheckedChange={(testMode) => void run('/ratio', 'PATCH', { testMode })} />
+      </div>
+      {content}
+    </div>
+  );
+
   return (
     <div className={`${pageWidth} grid grid-cols-[minmax(0,1fr)] gap-6`}>
       {failed && <Alert tone="danger">{t('The request did not complete. Try again.')}</Alert>}
       <Pane>
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-5 w-full">
-          <div className="justify-self-end">
-            <Switch label={t('Test mode')} disabled={!data} checked={data?.testMode ?? true} onCheckedChange={(testMode) => void run('/ratio', 'PATCH', { testMode })} />
-          </div>
-          <Tabs
-            aria-label={t('Trackers')}
-            items={[
-              { value: 'trackers', label: t('Trackers'), content: <TrackerList data={data} run={run} onSaved={() => void refetch()} /> },
-              { value: 'downloads', label: t('Downloads'), content: <Downloads data={data} /> },
-            ]}
-          />
-        </div>
+        <Tabs
+          aria-label={t('Trackers')}
+          flush
+          items={[
+            { value: 'trackers', label: t('Trackers'), content: panel(<TrackerList data={data} run={run} onSaved={() => void refetch()} />) },
+            { value: 'downloads', label: t('Downloads'), content: panel(<Downloads data={data} />) },
+          ]}
+        />
       </Pane>
       {data && data.history.length > 0 && (
         <Pane>
