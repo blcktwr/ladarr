@@ -12,7 +12,7 @@ import { presentFile } from '../../../library/imports/plan.ts';
 import { draftTitle } from '../../../library/imports/source.ts';
 import { isSample, isVideoFile } from '../../../library/parse.ts';
 import { addTitle } from '../../../library/tools/add.ts';
-import type { Clients, LibraryDeps, Queue } from '../../../types.ts';
+import type { Clients, LibraryDeps, Queue, RatioService } from '../../../types.ts';
 
 const KEY = /^(movie|tv):([1-9]\d*)$/;
 
@@ -31,7 +31,7 @@ export function libraryAttachGet(clients: Clients): RequestHandler<{ key: string
   };
 }
 
-export function libraryAttachPost(queue: Queue, clients: Clients, { tmdb, events, enqueue }: LibraryDeps, persist?: () => void | Promise<void>): RequestHandler<{ key: string }> {
+export function libraryAttachPost(queue: Queue, clients: Clients, { tmdb, events, enqueue }: LibraryDeps, persist?: () => void | Promise<void>, ratio?: RatioService): RequestHandler<{ key: string }> {
   return async (req, res) => {
     const { key } = req.params;
     const [, mediaType, rawId] = KEY.exec(key) ?? [];
@@ -94,7 +94,7 @@ export function libraryAttachPost(queue: Queue, clients: Clients, { tmdb, events
           target.replaceDestination = undefined;
           return target;
         });
-        await attachTorrent({ queue }, { ...download, targets, cause, manual: true });
+        await attachTorrent({ queue, ratio }, { ...download, targets, cause, manual: true });
         if (!stored) {
           await (persist ? persist() : db.write());
           events.publish('library.changed', { key });

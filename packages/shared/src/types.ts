@@ -972,3 +972,40 @@ export type CalendarResponse = {
   undated: CalendarUndated[];
   truncated: boolean;
 };
+
+// A rule of the ratio, with the torrents and the bytes that its domains reach.
+export type RatioRuleView = {
+  id: string;
+  name: string;
+  domains: string[];
+  holdBelow: number;
+  releaseAbove: number;
+  byBuffer: boolean;
+  action: 'throttle' | 'stop';
+  enabled: boolean;
+  state: 'ok' | 'held';
+  torrents: number;
+  uploaded: number;
+  downloaded: number;
+};
+export type RatioPurchase = { id: string; bytes: number; at: number | null };
+export type RatioTrackerView = {
+  domain: string;
+  ruleId: string | null;
+  torrents: number;
+  uploaded: number;
+  downloaded: number;
+  purchases: RatioPurchase[];
+  freeleech: { from: number; until: number } | null;
+};
+export type RatioHeldView = { clientId: string; hash: string; ruleId: string; name: string; progress: number | null; at: number; recovered: boolean };
+export type RatioView = {
+  testMode: boolean;
+  rules: RatioRuleView[];
+  trackers: RatioTrackerView[];
+  held: RatioHeldView[];
+  // The clients that are on, and the time of the last read of each one.
+  clients: { id: string; readAt: number | null }[];
+  // The totals of each deleted client.
+  history: { clientId: string; torrents: number }[];
+};

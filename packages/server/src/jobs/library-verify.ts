@@ -27,7 +27,7 @@ function applyEpisodes(title: Title, state: VerificationState) {
   }
 }
 
-export function libraryVerifyHandler({ queue, clients, finder, events, enqueue }: LibraryVerifyDeps): Handler {
+export function libraryVerifyHandler({ queue, clients, finder, events, enqueue, ratio }: LibraryVerifyDeps): Handler {
   async function verify(key: string, signal: AbortSignal) {
     const title = db.data.titles[key];
     const state = verificationOf(key);
@@ -108,7 +108,7 @@ export function libraryVerifyHandler({ queue, clients, finder, events, enqueue }
       for (const [hash, targets] of byHash) {
         const item = found.get(hash);
         if (!item || db.data.titles[key] !== title) continue;
-        await attachTorrent({ queue }, { handle: item.handle, torrent: item.torrent, targets, cause: 'download found in the backup' });
+        await attachTorrent({ queue, ratio }, { handle: item.handle, torrent: item.torrent, targets, cause: 'download found in the backup' });
         if (item.torrent.complete) enqueue({ type: 'import.run', payload: { hash }, dedupeKey: `import:${hash}`, priority: targets.some((target) => target.priority !== null) });
       }
     }

@@ -9,10 +9,10 @@ import { normalizeNumbering } from '@ladarr/shared/numbering';
 import { isSample, isVideoFile } from '../../../../../library/parse.ts';
 import { attachRefusal, HASH, MAX_TARGETS } from '../../../../../helpers/queue-attach.ts';
 import { associationState, label, resolutionCurrent, resolutionVersion, shown } from '../../../../../helpers/queue.ts';
-import type { ClientHandle, Clients, Queue, Torrent } from '../../../../../types.ts';
+import type { ClientHandle, Clients, Queue, Torrent, RatioService } from '../../../../../types.ts';
 
 // Attaches a torrent that is in the client already. The user confirms the owner and the title before anything changes.
-export function queueEntryAttachPost(queue: Queue, clients: Clients): RequestHandler<{ id: string }> {
+export function queueEntryAttachPost(queue: Queue, clients: Clients, ratio?: RatioService): RequestHandler<{ id: string }> {
   return async (req, res) => {
     const entry = db.data.queue[req.params.id];
     const { hash: rawHash, ids, confirmOwner, confirmTitle, preview, version } = (req.body ?? {}) as { hash?: unknown; ids?: unknown; confirmOwner?: unknown; confirmTitle?: unknown; preview?: unknown; version?: unknown };
@@ -98,7 +98,7 @@ export function queueEntryAttachPost(queue: Queue, clients: Clients): RequestHan
     if (!resolutionCurrent(version, scope, applied ? undefined : state)) return void res.status(409).json({ error: 'preview_changed' });
     if (applied) return void res.json({ ...summary, done: true });
 
-    await attachTorrent({ queue }, { handle: owner, torrent, targets: coverage.filter(({ status }) => status !== 'absent').map(({ target }) => target), cause: 'download attached by the user', manual: true });
+    await attachTorrent({ queue, ratio }, { handle: owner, torrent, targets: coverage.filter(({ status }) => status !== 'absent').map(({ target }) => target), cause: 'download attached by the user', manual: true });
     for (const { target, status } of coverage) {
       if (status === 'absent') queue.block(target, { code: 'pack_partial', detail: torrent.name }, 'the manifest has no file for this target');
       if (status === 'unknown') queue.block(target, { code: 'coverage_unknown', detail: torrent.name }, 'the files need a manual association');

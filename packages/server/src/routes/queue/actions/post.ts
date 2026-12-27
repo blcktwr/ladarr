@@ -9,13 +9,14 @@ import { ClientError } from '../../../library/downloads/qbittorrent.ts';
 import { addedByApp, forgetSource, isActive, ownsUpload, phaseOfEntry, queueSeason } from '../../../library/downloads/queue.ts';
 import { createRetry, sharingOf } from '../../../library/downloads/queue-api.ts';
 import * as steps from '../../../library/downloads/steps.ts';
+import { noRatio } from '../../../library/ratio/ratio.ts';
 import { enqueueUpload, uploadHash } from '../../../library/downloads/upload.ts';
 import { actionsOf, associationState, bySeasonNumber, label, lanePositions, otherSeasonsTargets, resolutionCurrent, resolutionVersion, shown, statusOf } from '../../../helpers/queue.ts';
 import { preparedFiles, preparedMapping, resumePreparedMapping } from '../../../helpers/queue-attach.ts';
 import { canRetry, needsOtherSeasons } from '@ladarr/shared/queue';
-import type { ClientHandle, Clients, EnqueueInput, Finder, Job, Poller, Queue, QueueEntry, QueueTurn, Torrent } from '../../../types.ts';
+import type { ClientHandle, Clients, EnqueueInput, Finder, Job, Poller, Queue, QueueEntry, QueueTurn, RatioService, Torrent } from '../../../types.ts';
 
-export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, clients: Clients, enqueue: (input: EnqueueInput) => Job): RequestHandler {
+export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, clients: Clients, enqueue: (input: EnqueueInput) => Job, ratio?: RatioService): RequestHandler {
   type Action = QueueActionName;
   const ACTIONS: Action[] = ['pause', 'resume', 'retry', 'priority', 'unpriority', 'remove_torrent', 'replace', 'search_other_seasons', 'apply_numbering', 'retry_fetch', 'retry_send', 'check_download', 'retry_import'];
 
@@ -100,12 +101,13 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
     const removed = new Set<string>();
     for (const entry of entries) {
       // Each target acts on the client that has its torrent.
-      const api = clients.get(entry.clientId)?.api;
+      const handle = clients.get(entry.clientId);
+      const api = handle?.api;
       switch (action) {
         case 'pause': {
           if (entry.state.kind === 'downloading') {
-            if (!api) throw new ClientError('unreachable', 'No download client.');
-            await api.setPaused(entry.transferHash!, true);
+            if (!handle) throw new ClientError('unreachable', 'No download client.');
+            await (ratio ?? noRatio).pause(handle, entry.transferHash!);
           }
           queue.pause(entry, 'paused by the user');
           steps.write(entry, steps.byUser.paused());
@@ -116,8 +118,8 @@ export function queueActionsPost(queue: Queue, finder: Finder, poller: Poller, c
           steps.write(entry, steps.byUser.resumed());
           const was = entry.state.kind === 'paused' ? entry.state.resume : null;
           if (was === 'downloading') {
-            if (!api) throw new ClientError('unreachable', 'No download client.');
-            await api.setPaused(entry.transferHash!, false);
+            if (!handle) throw new ClientError('unreachable', 'No download client.');
+            await (ratio ?? noRatio).resume(handle, entry.transferHash!);
             queue.resume(entry, 'resumed by the user');
           } else if ((was === 'fetching' || was === 'waiting_slot' || was === 'sending') && entry.release) {
             queue.resume(entry, 'resumed by the user');

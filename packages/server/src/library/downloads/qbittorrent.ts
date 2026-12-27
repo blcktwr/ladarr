@@ -80,6 +80,9 @@ function domainOf(address: string) {
 
 const hashList = (value: unknown) => (Array.isArray(value) ? value.filter((hash): hash is string => typeof hash === 'string').map((hash) => hash.toLowerCase()) : []);
 
+// The client has 0 or -1 for no limit.
+export const downloadLimit = (value: unknown) => (typeof value === 'number' && value > 0 ? value : -1);
+
 function toTorrent(raw: Record<string, unknown>): Torrent | undefined {
   const hash = str(raw.hash).toLowerCase();
   if (!/^[0-9a-f]{40}$/.test(hash)) return;
@@ -179,13 +182,15 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
     return res;
   }
 
-  async function info(query: Record<string, string>) {
+  async function rows(query: Record<string, string>) {
     const raw = (await (await call('torrents/info', { query })).json().catch(() => {
       throw new ClientError('unexpected', 'The download client sent an answer that cannot be read.');
     })) as unknown;
     if (!Array.isArray(raw)) throw new ClientError('unexpected', 'The download client sent an answer that cannot be read.');
-    return raw.flatMap((item) => (item && typeof item === 'object' ? [toTorrent(item as Record<string, unknown>)] : [])).filter((item): item is Torrent => Boolean(item));
+    return raw.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object');
   }
+
+  const info = async (query: Record<string, string>) => (await rows(query)).map(toTorrent).filter((item): item is Torrent => Boolean(item));
 
   async function apiVersion() {
     const text = (await (await call('app/webapiVersion')).text()).trim();
@@ -336,6 +341,12 @@ export function createQbittorrent(config: ClientConfig, { fetch: fetchImpl = fet
     // Removes one torrent. The data stays on the disk unless `deleteFiles` is true.
     async remove(hash: string, deleteFiles = false) {
       await call('torrents/delete', { method: 'POST', body: new URLSearchParams({ hashes: hash, deleteFiles: String(deleteFiles) }) });
+    },
+
+    // What a hold of the ratio changes in one torrent, as the client has it now. Null when the client does not have it.
+    async holdState(hash: string) {
+      const raw = (await rows({ hashes: hash })).find((item) => str(item.hash).toLowerCase() === hash);
+      return raw ? { dlLimit: downloadLimit(raw.dl_limit), tags: str(raw.tags), state: str(raw.state), progress: num(raw.progress) } : null;
     },
 
     // -1 removes the limit.

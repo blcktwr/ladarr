@@ -12,6 +12,7 @@ import type { EVENT_SCHEMA_VERSION } from './core/webhook.ts';
 import type { createPoller } from './library/downloads/poller.ts';
 import type { createQbittorrent } from './library/downloads/qbittorrent.ts';
 import type { createQueue } from './library/downloads/queue.ts';
+import type { createRatio } from './library/ratio/ratio.ts';
 import type { createFinder } from './library/grab/finder.ts';
 import type { createIndexerService } from './library/grab/torznab.ts';
 import type { createImportStatus } from './library/imports/status.ts';
@@ -20,7 +21,7 @@ import type { createRottenTomatoes } from './metadata/rotten-tomatoes.ts';
 import type { createTmdb } from './metadata/tmdb.ts';
 import type { createRestorer } from './system/restore.ts';
 
-export type Services = { queue: Queue; finder: Finder; poller: Poller; clients: Clients; importStatus?: ImportStatus };
+export type Services = { queue: Queue; finder: Finder; poller: Poller; clients: Clients; importStatus?: ImportStatus; ratio?: RatioService };
 export type AppOptions = { services?: Services; urlBase?: string; events?: Events; webDir?: string; devOrigin?: string; heartbeat?: () => number; tmdb?: Tmdb; rottenTomatoes?: RottenTomatoes; configDir?: string; backupDir?: string; enqueue?: (input: EnqueueInput) => ReturnType<typeof enqueueJob>; cancelJob?: (id: string) => void; persist?: () => void; restorer?: Restorer; indexers?: IndexerService; installUpdate?: () => Promise<{ version: string }>; pauseQueue?: () => Promise<void>; resumeQueue?: () => void; restart?: () => void; reset?: () => Promise<void> };
 export type Settings = {
   setupCompleted: boolean;
@@ -231,6 +232,7 @@ export type OneClient = { url: string; username: string; password: string; downl
 export type QueueData = Pick<Data, (typeof QUEUE_KEYS)[number]>;
 export type Entry = { seq: number; type: string; data: unknown };
 export type Events = ReturnType<typeof createEvents>;
+export type RatioService = ReturnType<typeof createRatio>;
 export type HttpOptions = {
   // Replaces the address in the log. A webhook address can hold a token.
   path?: string;
@@ -361,6 +363,7 @@ export type RowGroup = {
 };
 export type IndexDeps = {
   backupDir: string;
+  ratio?: RatioService;
   updates?: UpdateDeps;
   events: Events;
   save: () => Promise<void>;
@@ -374,8 +377,8 @@ export type IndexDeps = {
   opensubtitlesUrl?: string;
 };
 export type LibrarySearchDeps = { finder: Finder; enqueue: (input: EnqueueInput) => Job };
-export type LibraryVerifyDeps = { queue: Queue; clients: Clients; finder: Finder; events: Events; enqueue: (input: EnqueueInput) => Job };
-export type QueueRetryDeps = { queue: Queue; finder: Finder; clients: Clients; enqueue: (input: EnqueueInput) => Job; events: Events };
+export type LibraryVerifyDeps = { queue: Queue; clients: Clients; finder: Finder; events: Events; enqueue: (input: EnqueueInput) => Job; ratio?: RatioService };
+export type QueueRetryDeps = { queue: Queue; finder: Finder; clients: Clients; enqueue: (input: EnqueueInput) => Job; events: Events; ratio?: RatioService };
 // A plan of the kind `upgrades` comes from the Upgrade item of a title page. It replaces files by the rules of the
 // automatic upgrade. Other plans look for the missing files.
 export type BulkSearchPayload = { planId: string; keys: string[]; offset: number; kind?: 'search' | 'upgrades' };

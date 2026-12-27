@@ -25,12 +25,12 @@ import { updateAutoHandler } from './update-auto.ts';
 import { webhookDeliverHandler } from './webhook-deliver.ts';
 import type { Handler, IndexDeps } from '../types.ts';
 
-export function jobHandlers({ backupDir, events, save, tmdb, enqueue, clients, queue, finder, indexers, importStatus, opensubtitlesUrl, updates }: IndexDeps): Record<string, Handler> {
+export function jobHandlers({ backupDir, events, save, tmdb, enqueue, clients, queue, finder, indexers, importStatus, opensubtitlesUrl, updates, ratio }: IndexDeps): Record<string, Handler> {
   return {
     'backup.auto': backupAutoHandler(backupDir),
     ...(updates ? { 'update.auto': updateAutoHandler(updates) } : {}),
     'library.scan': libraryScanHandler({ events, queue, clients }),
-    'library.verify': libraryVerifyHandler({ queue, clients, finder, events, enqueue }),
+    'library.verify': libraryVerifyHandler({ queue, clients, finder, events, enqueue, ratio }),
     'library.verify.sweep': verifySweepHandler({ enqueue }),
     ...(tmdb ? { 'cache.sweep': cacheSweepHandler(tmdb), 'metadata.refresh': metadataRefreshHandler({ tmdb, events }), 'metadata.sweep': metadataSweepHandler(), 'migration.import': migrationImportHandler({ tmdb, events, save, enqueue }) } : {}),
     'library.search': librarySearchHandler({ finder, enqueue }),
@@ -40,10 +40,10 @@ export function jobHandlers({ backupDir, events, save, tmdb, enqueue, clients, q
     'queue.sweep': queueSweepHandler(finder, queue),
     'queue.grab': queueGrabHandler({ queue, finder, indexers, clients, save, enqueue }),
     'queue.send': queueSendHandler({ queue, finder, indexers, clients, save, enqueue }),
-    'queue.retry': queueRetryHandler({ queue, finder, clients, enqueue, events }),
+    'queue.retry': queueRetryHandler({ queue, finder, clients, enqueue, events, ratio }),
     'import.run': importRunHandler({ queue, events, clients, save, status: importStatus, partial: finder.partial }),
     'import.resume': importResumeHandler(),
-    'import.local': importLocalHandler({ queue, clients }),
+    'import.local': importLocalHandler({ queue, clients, ratio }),
     'subtitles.search': subtitlesSearchHandler({ events, opensubtitlesUrl }),
     'subtitles.retry': subtitlesRetryHandler({ enqueue }),
     ...webhookDeliverHandler({}),

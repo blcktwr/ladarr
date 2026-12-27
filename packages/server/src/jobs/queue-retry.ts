@@ -5,6 +5,7 @@ import { acceptedPath, matchPath } from '../library/downloads/file-evidence.ts';
 import { ClientError } from '../library/downloads/qbittorrent.ts';
 import { forgetSource, isActive, phaseOfEntry, queueSeason } from '../library/downloads/queue.ts';
 import * as steps from '../library/downloads/steps.ts';
+import { noRatio } from '../library/ratio/ratio.ts';
 import { enqueueUpload, findUpload, uploadHash, uploadOwner } from '../library/downloads/upload.ts';
 import { readTitleFolder, scanTitle } from '../library/scan.ts';
 import type { ClientHandle, Handler, QueueEntry, QueueRetryDeps, Title, Torrent } from '../types.ts';
@@ -19,7 +20,7 @@ const fileOf = (title: Title, entry: QueueEntry) =>
 // before the target moves: the file in the library, the torrent in the client, the release that the target kept, and
 // the search. The target stops at the first phase that resolves it, so a file that is on the disk, or a torrent that
 // the client has, is never downloaded again.
-export function queueRetryHandler({ queue, finder, clients, enqueue, events }: QueueRetryDeps): Handler {
+export function queueRetryHandler({ queue, finder, clients, enqueue, events, ratio }: QueueRetryDeps): Handler {
   async function canResume(entry: QueueEntry, handle: ClientHandle, torrent: Torrent) {
     if (entry.number === null || entry.season === null) return true;
     const revision = entry.revision;
@@ -106,7 +107,7 @@ export function queueRetryHandler({ queue, finder, clients, enqueue, events }: Q
     queue.resolve(entry, torrent.complete ? 'importing' : 'downloading', 'download checked');
     if (!torrent.complete) steps.write(entry, steps.downloadContinues(handle.config.name));
     if (torrent.complete) enqueue({ type: 'import.run', payload: { hash, manual: true }, dedupeKey: `import:${hash}`, priority: entry.priority !== null });
-    else if (torrent.status === 'paused') await handle.api.setPaused(hash, false).catch(() => {});
+    else if (torrent.status === 'paused') await (ratio ?? noRatio).resume(handle, hash).catch(() => {});
   }
 
   function fromRelease(entry: QueueEntry) {
@@ -152,7 +153,7 @@ export function queueRetryHandler({ queue, finder, clients, enqueue, events }: Q
       if (torrent.complete) {
         const job = enqueue({ type: 'import.run', payload: { hash, manual: true }, dedupeKey: `import:${hash}`, priority: entry.priority !== null });
         if (job.state === 'waiting') job.payload = { hash, manual: true };
-      } else if (torrent.status === 'paused' && !release.external) await handle.api.setPaused(hash, false).catch(() => {});
+      } else if (torrent.status === 'paused' && !release.external) await (ratio ?? noRatio).resume(handle, hash).catch(() => {});
       return;
     }
     release.uploadOwner = undefined;

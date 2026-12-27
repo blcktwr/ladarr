@@ -86,6 +86,10 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
     listDelayMs: 0,
     // The number of /torrents/delete requests that fail with status 500, and keep the torrent.
     failDeletes: 0,
+    // The calls that answer with status 500 and change nothing, such as 'torrents/addTags'.
+    failing: new Set<string>(),
+    // Waits before a call does its work, to hold a call of ladarr open.
+    gate: undefined as ((path: string) => Promise<unknown> | void) | undefined,
   };
   // The time when each torrent that a delayed add sent shows up in the list.
   const hiddenUntil = new Map<string, number>();
@@ -117,6 +121,9 @@ export async function startFakeQbit({ flavor = '5', username = 'admin', password
       res.writeHead(status, { ...extraHeaders, ...headers });
       res.end(typeof body === 'string' ? body : JSON.stringify(body));
     };
+
+    await control.gate?.(path);
+    if (control.failing.has(path)) return send(500);
 
     if (path === 'auth/login') {
       if (bypassAuth) return send(200, 'Ok.');

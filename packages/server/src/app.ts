@@ -137,6 +137,14 @@ import { librarySeasonUpdate } from './routes/library/[key]/seasons/[season]/pat
 import { libraryEpisodeUpdate } from './routes/library/[key]/episodes/[season]/[number]/patch.ts';
 import { libraryEpisodeDiscard } from './routes/library/[key]/episodes/[season]/[number]/delete.ts';
 import { libraryToolsRouter } from './library/tools/tools.ts';
+import { ratioGet } from './routes/ratio/get.ts';
+import { ratioPatch } from './routes/ratio/patch.ts';
+import { ratioHistoryMove } from './routes/ratio/history/move/post.ts';
+import { ratioRuleCreate } from './routes/ratio/rules/post.ts';
+import { ratioRulePreview } from './routes/ratio/rules/preview/post.ts';
+import { ratioRuleUpdate } from './routes/ratio/rules/[id]/patch.ts';
+import { ratioRuleDelete } from './routes/ratio/rules/[id]/delete.ts';
+import { ratioTrackerUpdate } from './routes/ratio/trackers/[domain]/patch.ts';
 
 import { inbound, log } from './core/log.ts';
 import { withOutboundRequests } from './core/outbound.ts';
@@ -316,7 +324,7 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
     api.post('/library/:key/torrent', express.raw({ type: 'application/x-bittorrent', limit: MAX_TORRENT_BYTES, inflate: false }), torrent.upload);
     api.post('/library/:key/torrent/apply', express.json({ limit: '16mb' }), torrent.apply);
     api.get('/library/:key/attach', libraryAttachGet(services.clients));
-    api.post('/library/:key/attach', libraryAttachPost(services.queue, services.clients, { tmdb, events, enqueue }, persist));
+    api.post('/library/:key/attach', libraryAttachPost(services.queue, services.clients, { tmdb, events, enqueue }, persist, services.ratio));
     api.get('/queue/summary', queueSummaryGet(services.poller));
     api.post('/queue/pause', queuePausePost(services.queue));
     api.get('/queue/jobs', queueJobsGet(services.finder));
@@ -329,7 +337,7 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
     api.get('/queue/entries/:id', queueEntryGet(services.poller, importStatus));
     api.post('/queue/search', queueSearchPost(services.finder));
     api.post('/queue/entries/:id/releases/grab', queueEntryReleaseGrabPost(services.queue, services.finder));
-    api.post('/queue/actions', queueActionsPost(services.queue, services.finder, services.poller, services.clients, enqueue));
+    api.post('/queue/actions', queueActionsPost(services.queue, services.finder, services.poller, services.clients, enqueue, services.ratio));
     api.get('/queue/entries/:id/files', queueEntryFilesGet(services.clients));
     if (indexers) {
       api.get('/queue/entries/:id/torrent', queueEntryTorrentGet(indexers, services.clients));
@@ -341,13 +349,24 @@ export function createApp({ services, urlBase = '', events = createEvents(), web
     const attachCache = createAttachCache();
     api.get('/queue/entries/:id/client', queueEntryClientGet(services.clients, attachCache));
     api.get('/queue/entries/:id/external', queueEntryExternalGet(services.clients));
-    api.post('/queue/entries/:id/attach', queueEntryAttachPost(services.queue, services.clients));
+    api.post('/queue/entries/:id/attach', queueEntryAttachPost(services.queue, services.clients, services.ratio));
     api.get('/clients', clientsGet());
     api.post('/clients', clientsCreate({ onChange: () => setupChanged('clients') }));
     api.post('/clients/test', clientsTest());
     api.post('/clients/:id/test', clientsTestSaved());
-    api.put('/clients/:id', clientsUpdate({ onChange: () => setupChanged('clients') }));
-    api.delete('/clients/:id', clientsDelete({ onChange: () => setupChanged('clients') }));
+    api.put('/clients/:id', clientsUpdate({ onChange: () => setupChanged('clients'), ratio: services.ratio }));
+    api.delete('/clients/:id', clientsDelete({ onChange: () => setupChanged('clients'), ratio: services.ratio }));
+    const { ratio } = services;
+    if (ratio) {
+      api.get('/ratio', ratioGet(ratio));
+      api.patch('/ratio', ratioPatch(ratio));
+      api.post('/ratio/rules', ratioRuleCreate(ratio));
+      api.post('/ratio/rules/preview', ratioRulePreview(ratio));
+      api.patch('/ratio/rules/:id', ratioRuleUpdate(ratio));
+      api.delete('/ratio/rules/:id', ratioRuleDelete(ratio));
+      api.patch('/ratio/trackers/:domain', ratioTrackerUpdate(ratio));
+      api.post('/ratio/history/move', ratioHistoryMove(ratio));
+    }
   }
   // Only the image runs Alpine. A run from the source on another system has no tools to compare.
   const image = services && existsSync('/etc/alpine-release');

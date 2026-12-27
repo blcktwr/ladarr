@@ -77,7 +77,7 @@ const limiter = createLimiter(persist);
 const indexers = createIndexerService(limiter, {}, persist);
 const finder = createFinder({ queue, indexers, enqueue: (input) => worker.enqueue(input), clients });
 const poller = createPoller({ queue, events, clients, enqueue: (input) => worker.enqueue(input) });
-const ratio = createRatio({ clients, save });
+const ratio = createRatio({ clients, save, events });
 const watch = createWatch({ queue, finder, clients, ratio, onDeleted: webhooks.onDeleted });
 const importStatus = createImportStatus(events);
 // The button and the daily job install with the same steps.
@@ -98,7 +98,7 @@ const updates: UpdateDeps = {
 };
 const worker = createWorker(
   save,
-  jobHandlers({ backupDir: config.backupDir, events, save, tmdb, enqueue: (input) => worker.enqueue(input), clients, queue, finder, indexers, importStatus, opensubtitlesUrl: config.opensubtitlesUrl, updates }),
+  jobHandlers({ backupDir: config.backupDir, events, save, tmdb, ratio, enqueue: (input) => worker.enqueue(input), clients, queue, finder, indexers, importStatus, opensubtitlesUrl: config.opensubtitlesUrl, updates }),
 );
 // A lease from the previous process cannot still have a worker.
 for (const job of Object.values(db.data.jobs)) {
@@ -127,8 +127,8 @@ for (const entry of Object.values(db.data.queue)) {
 for (const [hash, entries] of uploads) enqueueUpload(worker.enqueue, entries, hash);
 for (const item of Object.values(db.data.queueItems)) enqueueSelection(item, worker.enqueue);
 
-const restorer = createRestorer({ dir: config.backupDir, worker });
-const services = { queue, finder, poller, clients, importStatus };
+const restorer = createRestorer({ dir: config.backupDir, worker, ratio });
+const services = { queue, finder, poller, clients, importStatus, ratio };
 const indexersChanged = () => {
   events.publish('indexers.changed');
 };
@@ -163,7 +163,7 @@ listen(
       try {
         await poller.pause();
         await watch.pause();
-        await reset(config, save);
+        await ratio.suspend(null, () => reset(config, save));
         poller.reset();
         watch.reset();
         ratio.reset();

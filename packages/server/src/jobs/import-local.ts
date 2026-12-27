@@ -2,11 +2,11 @@ import { db } from '../core/db.ts';
 import { withTitleLock } from '../core/title-lock.ts';
 import * as steps from '../library/downloads/steps.ts';
 import { importLocal } from '../library/imports/local.ts';
-import type { Clients, Handler, Queue } from '../types.ts';
+import type { Clients, Handler, Queue, RatioService } from '../types.ts';
 
 // Reads the folder of a title again and takes the files that are there. It runs after a match by the user and after a
 // restart, so a target that stopped on its folder resolves without a search.
-export function importLocalHandler({ queue, clients }: { queue: Queue; clients: Clients }): Handler {
+export function importLocalHandler({ queue, clients, ratio }: { queue: Queue; clients: Clients; ratio?: RatioService }): Handler {
   return {
     concurrency: 1,
     maxAttempts: 3,
@@ -16,7 +16,7 @@ export function importLocalHandler({ queue, clients }: { queue: Queue; clients: 
     },
     run: async (job) => {
       const { titleKey, entryIds, localOnly } = job.payload as { titleKey: string; entryIds?: string[]; localOnly?: boolean };
-      await withTitleLock(titleKey, () => importLocal({ queue, clients }, { titleKey, entryIds, localOnly }));
+      await withTitleLock(titleKey, () => importLocal({ queue, clients, ratio }, { titleKey, entryIds, localOnly }));
     },
   };
 }

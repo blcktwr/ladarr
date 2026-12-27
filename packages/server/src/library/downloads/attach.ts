@@ -2,7 +2,8 @@ import { db } from '../../core/db.ts';
 import { normalizeNumbering } from '@ladarr/shared/numbering';
 import { forgetSource, isActive } from './queue.ts';
 import * as steps from './steps.ts';
-import type { ClientHandle, Queue, QueueEntry, ReleaseRef, Torrent } from '../../types.ts';
+import { noRatio } from '../ratio/ratio.ts';
+import type { ClientHandle, Queue, QueueEntry, RatioService, ReleaseRef, Torrent } from '../../types.ts';
 
 // Records the torrent of a target: the release that it shows, the hash, and the client that has it. The caller moves
 // the phase, because an attached download and a file that is already in the library are different steps.
@@ -37,7 +38,7 @@ export function recordTorrent(
 // Attaches a torrent that is in the client already to one or more targets. The HTTP route and the import verification
 // both use it, so a manual attach and an automatic attach leave the same entry.
 export async function attachTorrent(
-  { queue }: { queue: Queue },
+  { queue, ratio }: { queue: Queue; ratio?: RatioService },
   { handle, torrent, targets, cause, manual = false, external = true }: { handle: ClientHandle; torrent: Torrent; targets: QueueEntry[]; cause: string; manual?: boolean; external?: boolean },
 ): Promise<void> {
   const hash = torrent.hash;
@@ -74,5 +75,5 @@ export async function attachTorrent(
   }
   // A partial torrent that the client keeps stopped never moves. The verification resumes it, so a restart of the
   // client or of ladarr does not leave the download dead.
-  if (attached && !torrent.complete && torrent.status === 'paused') await handle.api.setPaused(hash, false).catch(() => {});
+  if (attached && !torrent.complete && torrent.status === 'paused') await (ratio ?? noRatio).resume(handle, hash).catch(() => {});
 }

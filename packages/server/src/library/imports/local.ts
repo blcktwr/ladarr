@@ -17,7 +17,7 @@ import { isSample, isVideoFile, releaseEpisodes } from '../parse.ts';
 import { inside } from '../roots.ts';
 import { linkedSources, readTitleFolder } from '../scan.ts';
 import { torrentVideos } from './importer.ts';
-import type { ClientHandle, Clients, InventoryFile, LocalResult, MediaFile, Queue, QueueEntry, Selection, Title, Torrent } from '../../types.ts';
+import type { ClientHandle, Clients, InventoryFile, LocalResult, MediaFile, Queue, QueueEntry, RatioService, Selection, Title, Torrent } from '../../types.ts';
 
 // A target that a local import can resolve: it is on its way to a file, and no download owns it.
 const eligible = (entry: QueueEntry) =>
@@ -63,7 +63,7 @@ function downloadCoverage(files: string[], title: Title, entry: QueueEntry, torr
 
 // A torrent that the client has already and that no target owns. The download stays with the target, also when a
 // restart or a lost association left it alone. The client is read once for every target of the title.
-async function attachDownloads({ queue, clients }: { queue: Queue; clients: Clients }, title: Title, entries: QueueEntry[]): Promise<{ attached: string[]; blocked: string[] }> {
+async function attachDownloads({ queue, clients, ratio }: { queue: Queue; clients: Clients; ratio?: RatioService }, title: Title, entries: QueueEntry[]): Promise<{ attached: string[]; blocked: string[] }> {
   const open = entries.filter(eligible);
   if (!open.length) return { attached: [], blocked: [] };
   for (const entry of open) if (entry.retryDownload) delete entry.retryDownload.absent;
@@ -144,7 +144,7 @@ async function attachDownloads({ queue, clients }: { queue: Queue; clients: Clie
   }
   for (const item of chosen.values()) {
     const { handle, torrent, targets } = item;
-    await attachTorrent({ queue }, { handle, torrent, targets, cause: 'download found in the client', external: !matchesSentTorrent(torrent.hash, torrent.addedAt) });
+    await attachTorrent({ queue, ratio }, { handle, torrent, targets, cause: 'download found in the client', external: !matchesSentTorrent(torrent.hash, torrent.addedAt) });
   }
   const attached = [...chosen.values()].flatMap((item) => item.targets.filter((target) => target.state.kind !== 'blocked' && target.transferHash === item.torrent.hash).map((target) => target.id));
   const blocked: string[] = [];
@@ -164,7 +164,7 @@ async function attachDownloads({ queue, clients }: { queue: Queue; clients: Clie
 // whose file is in the folder never downloads again. Then a download that the client has already becomes the download
 // of its target, so a lost association does not cause a second copy. A file that names no episode leaves the targets
 // that it could cover for the user, because a download would only find the same files.
-export async function importLocal({ queue, clients }: { queue: Queue; clients: Clients }, { titleKey, entryIds, localOnly = false }: { titleKey: string; entryIds?: string[]; localOnly?: boolean }): Promise<LocalResult> {
+export async function importLocal({ queue, clients, ratio }: { queue: Queue; clients: Clients; ratio?: RatioService }, { titleKey, entryIds, localOnly = false }: { titleKey: string; entryIds?: string[]; localOnly?: boolean }): Promise<LocalResult> {
   const title = db.data.titles[titleKey];
   if (!title) return { imported: [], blocked: [] };
   const only = entryIds ? new Set(entryIds) : null;
@@ -394,7 +394,7 @@ export async function importLocal({ queue, clients }: { queue: Queue; clients: C
 
   // The client can have the download of a target that the folder does not cover.
   const left = open.filter((entry) => current(entry) && !done.has(entry.id) && !picks.some((selection) => selection.entries.includes(entry)));
-  const downloads = localOnly ? { attached: [], blocked: [] } : await attachDownloads({ queue, clients }, title, left);
+  const downloads = localOnly ? { attached: [], blocked: [] } : await attachDownloads({ queue, clients, ratio }, title, left);
 
   // A file that names no episode of a series leaves its targets for the user. The download of the same files would find
   // the same problem, so the target waits in the import instead of downloading a second copy.

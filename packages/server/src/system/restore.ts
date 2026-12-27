@@ -6,7 +6,7 @@ import { db, withDefaults } from '../core/db.ts';
 import { unfinishedImports } from '../library/imports/importer.ts';
 import { log } from '../core/log.ts';
 import { scanJob } from '../library/scan.ts';
-import type { Restorer, Worker } from '../types.ts';
+import type { RatioService, Restorer, Worker } from '../types.ts';
 
 export class RestoreError extends Error {
   code: 'restore_in_progress' | 'worker_busy' | 'requests_busy' | 'not_found';
@@ -18,7 +18,7 @@ export class RestoreError extends Error {
 
 // Replaces the data of the running server with the data of a backup, without a restart.
 // shortcut: the restore runs in the process that serves the requests. A restart in a safe way needs the supervisor to start the process again.
-export function createRestorer({ dir, worker, drainMs = 10_000 }: { dir: string; worker: Worker; drainMs?: number }) {
+export function createRestorer({ dir, worker, ratio, drainMs = 10_000 }: { dir: string; worker: Worker; ratio?: RatioService; drainMs?: number }) {
   let restoring = false;
   // The requests that change data and have no answer yet. One of them can wait for TMDB and write after the swap.
   const active = new Set<Response>();
@@ -58,18 +58,23 @@ export function createRestorer({ dir, worker, drainMs = 10_000 }: { dir: string;
       const next = withDefaults(data);
 
       await pause();
-      // The jobs are stopped, so this copy holds every change that was made.
-      const safety = await createBackup(dir, 'safety');
+      let safety!: Awaited<ReturnType<typeof createBackup>>;
+      const swap = async () => {
+        // The jobs are stopped, so this copy holds every change that was made.
+        safety = await createBackup(dir, 'safety');
 
-      const previous = db.data;
-      db.data = next;
-      try {
-        // One write that replaces the file by a rename. The file is the old data or the new data, never a mix.
-        await db.write();
-      } catch (error) {
-        db.data = previous;
-        throw error;
-      }
+        const previous = db.data;
+        db.data = next;
+        try {
+          // One write that replaces the file by a rename. The file is the old data or the new data, never a mix.
+          await db.write();
+        } catch (error) {
+          db.data = previous;
+          throw error;
+        }
+      };
+      // The ratio releases all torrents first. The first read of the restored data holds again what its rules say.
+      await (ratio ? ratio.suspend(null, swap) : swap());
 
       // Downloads that ended and files that moved after the backup are not in the data. These jobs read the disk and the client.
       for (const hash of unfinishedImports()) worker.enqueue({ type: 'import.run', payload: { hash }, dedupeKey: `import:${hash}` });

@@ -2,7 +2,7 @@ import { db } from '../../core/db.ts';
 import { log } from '../../core/log.ts';
 import { withOutboundRequests } from '../../core/outbound.ts';
 import { isBanned } from '../../helpers/banned.ts';
-import { clientUrl } from './qbittorrent.ts';
+import { clientUrl, downloadLimit } from './qbittorrent.ts';
 import { removeTorrent } from '../tools/remove.ts';
 import { isActive, queueSeason } from './queue.ts';
 import type { ClientHandle, ClientRead, Clients, Finder, MediaFile, Queue, QueueEntry, RatioTorrent, Title } from '../../types.ts';
@@ -76,7 +76,7 @@ export function createWatch({ queue, finder, clients, ratio, now = Date.now, onD
         tags: String(fields.tags ?? ''),
         uploaded: Number(fields.uploaded ?? 0),
         downloaded: Number(fields.downloaded ?? 0),
-        dlLimit: Number(fields.dl_limit ?? -1),
+        dlLimit: downloadLimit(fields.dl_limit),
         state: String(fields.state ?? ''),
         progress: Number(fields.progress ?? 0),
         addedOn: Number(fields.added_on ?? 0),
