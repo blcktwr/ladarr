@@ -14,6 +14,8 @@ import type { ClientHandle, EnqueueInput, GrabberDeps, Job, QueueEntry, QueueTor
 
 // How long a started upload of a banned title waits before it reads the client again.
 const BANNED_WAIT_MS = 60_000;
+// How long a send that the ratio holds waits before it reads the client again.
+const RATIO_WAIT_MS = 60_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -124,7 +126,7 @@ export function enqueueSelection(item: QueueTurn, enqueue: (input: EnqueueInput)
   }
 }
 
-export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_000 }: GrabberDeps) {
+export function createGrabber({ queue, clients, save, enqueue, ratio, reconcileMs = 1_000 }: GrabberDeps) {
   // A client response applies only to the upload that made the request.
   function snapshot(entries: QueueEntry[]) {
     const input = (entry: QueueEntry) => JSON.stringify({
@@ -310,6 +312,15 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
       reset();
       return stop('torrent_in_use', 'another title uses this torrent');
     }
+    const rule = ratio?.gate(torrent.release, hash, 'magnet' in source ? source.magnet : null);
+    if (rule) {
+      reset();
+      await save();
+      steps.writeAll(targets(), steps.wait.ratio(rule));
+      // No dedupe key: the job that runs now can be the wait for this torrent, and the send would be lost.
+      enqueue({ type: 'queue.send', payload: { itemId: item.id, hash, entryIds: targets().map(({ id }) => id) }, runAt: Date.now() + RATIO_WAIT_MS, priority: item.priority !== null });
+      return;
+    }
     let addError: unknown;
     try {
       await connection.api.add(source, torrent.release.seed);
@@ -372,6 +383,13 @@ export function createGrabber({ queue, clients, save, enqueue, reconcileMs = 1_0
         runAt: Date.now() + 2_000,
         priority: entries.some((entry) => entry.priority !== null),
       });
+      return;
+    }
+    const rule = ratio?.gate(ref, hash, saved ? null : ref.magnet);
+    if (rule) {
+      steps.writeAll(entries, steps.wait.ratio(rule));
+      // No dedupe key: the job that runs now can be the wait for this upload, and the upload would be lost.
+      enqueue({ type: 'queue.send', payload: { entryIds: entries.map(({ id }) => id), uploadHash: hash }, runAt: Date.now() + RATIO_WAIT_MS, priority: entries.some((entry) => entry.priority !== null) });
       return;
     }
     for (const entry of entries) {

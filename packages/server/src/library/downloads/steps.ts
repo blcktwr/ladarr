@@ -174,6 +174,7 @@ const waiting = (message: string, level: Level = 'info') => line(level, 'waiting
 export const wait = {
   noClient: () => waiting('The send waits: no download client is available.'),
   noSlot: (client: string) => waiting(`The send waits for a free download slot in ${client}.`),
+  ratio: (rule: string) => waiting(`The send waits: the ratio rule "${rule}" holds its tracker.`),
   magnet: (step: 'search' | 'send', client: string | undefined) =>
     waiting(client ? `The ${step} waits for ${client} to read the data of the magnet link.` : `The ${step} waits: no download client is available to read the magnet link.`),
   budget: () => waiting('The search waits: it reached the request limit of this run. It continues in the next run.'),

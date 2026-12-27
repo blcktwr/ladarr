@@ -811,6 +811,8 @@ export type FinderDeps = {
 };
 export type Finder = ReturnType<typeof createFinder>;
 export type GrabberDeps = {
+  // A download of a held tracker waits for its release.
+  ratio?: RatioService;
   queue: Queue;
   finder: Finder;
   indexers: IndexerService;

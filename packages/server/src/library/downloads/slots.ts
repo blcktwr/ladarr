@@ -4,6 +4,12 @@ import type { Clients, QueueEntry } from '../../types.ts';
 
 const busy = (entry: QueueEntry) => isActive(entry) && ['sending', 'downloading'].includes(phaseOfEntry(entry));
 
+// A torrent that the ratio stopped uses no slot. A throttled torrent still uses one.
+const stopped = (clientId: string, hash: string) => db.data.ratio.held[`${clientId}:${hash}`]?.action === 'stop';
+
+// True when the torrent is one of the downloads of the queue.
+export const usesSlot = (clientId: string, hash: string) => Object.values(db.data.queue).some((entry) => entry.clientId === clientId && entry.transferHash === hash && busy(entry));
+
 // The downloads that a client runs now: one for each torrent in Sending or Downloading, and one for each send job that
 // still waits for its slot. The targets of the same torrent count once.
 export function runningDownloads(clients: Clients, clientId: string, own: ReadonlySet<string>) {
@@ -36,7 +42,7 @@ export function runningDownloads(clients: Clients, clientId: string, own: Readon
     if ((leader.clientId ?? clients.next()?.id) !== clientId) continue;
     hashes.add(hash ?? uploadHash ?? leader.transferHash ?? leader.release?.infoHash ?? job.id);
   }
-  return hashes.size;
+  return [...hashes].filter((hash) => !stopped(clientId, hash)).length;
 }
 
 // True while the client has room for the torrent of these targets. A limit of zero means no limit.

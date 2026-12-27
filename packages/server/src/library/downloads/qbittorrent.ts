@@ -70,7 +70,7 @@ const MAINDATA_FIELDS = ['has_tracker_error', 'progress', 'name', 'tags', 'uploa
 // The hash names a tracker without its address.
 const addressHash = (address: string) => createHash('sha256').update(address).digest('hex');
 
-function domainOf(address: string) {
+export function domainOf(address: string) {
   try {
     return new URL(address).hostname.toLowerCase();
   } catch {

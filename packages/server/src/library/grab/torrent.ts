@@ -105,6 +105,14 @@ function decode(buf: Buffer, at: number, depth = 0, strict = false): { value: un
   return { value: buf.toString('utf8', colon + 1, end), end };
 }
 
+// The addresses of the trackers of a torrent: `announce`, and all tiers of `announce-list`.
+export function torrentTrackers(torrent: Buffer): string[] {
+  if (torrent[0] !== 0x64) throw new Error('invalid torrent');
+  const top = decode(torrent, 0).value as { announce?: unknown; 'announce-list'?: unknown };
+  const tiers = Array.isArray(top['announce-list']) ? top['announce-list'].flat() : [];
+  return [top.announce, ...tiers].filter((address): address is string => typeof address === 'string');
+}
+
 // The comment of a torrent. It is a top-level key, and it is absent in most torrents.
 export function torrentComment(torrent: Buffer): string | undefined {
   if (torrent[0] !== 0x64) throw new Error('invalid torrent');

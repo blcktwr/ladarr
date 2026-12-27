@@ -1,7 +1,9 @@
 import type { RatioView } from '@ladarr/shared/types';
 import { db } from '../../core/db.ts';
 import { log } from '../../core/log.ts';
-import { ClientError, clientUrl } from '../downloads/qbittorrent.ts';
+import { ClientError, clientUrl, domainOf } from '../downloads/qbittorrent.ts';
+import { hasFreeSlot, usesSlot } from '../downloads/slots.ts';
+import { torrentTrackers } from '../grab/torrent.ts';
 import { isDownloading, matches, nextState, ratioOf, totals } from './engine.ts';
 import type { ClientHandle, ClientRead, Clients, RatioHold, RatioPeriod, RatioTorrent, RatioTotal } from '../../types.ts';
 
@@ -28,6 +30,17 @@ export const noRatio = {
   pause: (handle: ClientHandle, hash: string) => handle.api.setPaused(hash, true),
   resume: (handle: ClientHandle, hash: string) => handle.api.setPaused(hash, false),
 };
+
+// The domains of a source before the client has it: the magnet link, or the saved torrent.
+function sourceDomains(hash: string, magnet?: string | null) {
+  try {
+    const saved = db.data.torrents[hash];
+    const addresses = magnet ? new URL(magnet).searchParams.getAll('tr') : saved ? torrentTrackers(Buffer.from(saved, 'base64')) : [];
+    return addresses.map(domainOf).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((value, i) => value === b[i]);
 const tagged = (tags: string) => tags.split(',').some((tag) => tag.trim() === TAG);
@@ -182,6 +195,19 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
     const at = now();
     const free = Object.entries(db.data.ratio.trackers).some(([domain, { freeleech }]) => freeleech && freeleech.from <= at && at < freeleech.until && matches({ domains: [domain] }, domains));
     return free ? undefined : db.data.ratio.rules.find((rule) => rule.enabled && rule.state === 'held' && matches(rule, domains));
+  }
+
+  // The domains of each release that the queue asked about, so a wait does not decode the torrent at each check.
+  const sources = new WeakMap<object, string[]>();
+
+  // The name of the rule that makes the add of a source wait. It works from the saved state, with no read. In test
+  // mode, the add only goes to the log.
+  function gate(release: object, hash: string, magnet?: string | null) {
+    let domains = sources.get(release);
+    if (!domains) sources.set(release, (domains = sourceDomains(hash, magnet)));
+    const rule = heldBy(domains);
+    if (!rule || !db.data.ratio.testMode) return rule?.name;
+    log.info('ratio would make a download wait', { hash, rule: rule.name });
   }
 
   // The hold that starts now on a torrent. A torrent that does not download stays as it is.
@@ -343,6 +369,8 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
         // Test mode can start while an action waits.
         if (db.data.ratio.testMode) return false;
         if (heldBy(torrent.domains)) return apply(handle, hash, record, torrent);
+        // A stopped download of the queue takes a slot again at its start, so it waits while the client has none free.
+        if (record.action === 'stop' && !record.userPaused && usesSlot(clientId, hash) && !hasFreeSlot(clients, clientId, new Set())) return false;
         await release(handle, hash, record);
         return true;
       });
@@ -512,6 +540,7 @@ export function createRatio({ clients, save, now = Date.now, events }: RatioDeps
 
   return {
     evaluate,
+    gate,
     heldBy,
     held,
     view,

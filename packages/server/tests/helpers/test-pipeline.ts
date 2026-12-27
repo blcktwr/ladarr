@@ -49,7 +49,7 @@ export const makeTorrent = (name: string, files?: string[], comment?: string) =>
 export const hashOf = (name: string, files?: string[]) => infoHashOf(makeTorrent(name, files));
 
 // `seeders: null` gives an item that says no number of seeders. `infoHash` gives an item that says the hash of its torrent.
-export type FakeItem = { title: string; size: number; seeders?: number | null; category?: number; bad?: boolean; files?: string[]; comment?: string; torrent?: Buffer; infoHash?: boolean; description?: string };
+export type FakeItem = { title: string; size: number; seeders?: number | null; category?: number; bad?: boolean; files?: string[]; comment?: string; torrent?: Buffer; infoHash?: boolean; description?: string; magnet?: string };
 type TrackerEvent = { type: 'search'; season: string | null; episode: string | null } | { type: 'torrent'; title: string };
 
 const xmlEscape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -67,6 +67,8 @@ export async function startFakeTracker(onAcquisition?: (event: TrackerEvent) => 
       state.downloads.push(file);
       onAcquisition?.({ type: 'torrent', title: file });
       const item = state.items.find((item) => item.title === file) ?? advertised.get(file);
+      // The download address of the item redirects to a magnet link.
+      if (item?.magnet) return void res.writeHead(302, { location: item.magnet }).end();
       if (item?.bad) return void res.end('<html>not a torrent</html>');
       return void res.end(item?.torrent ?? makeTorrent(file, item?.files, item?.comment));
     }

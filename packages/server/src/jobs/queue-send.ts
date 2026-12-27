@@ -15,7 +15,7 @@ const MAX_ATTEMPTS = 8;
 const sendable = (entry: QueueEntry) => Boolean(entry.release) && ['waiting_slot', 'sending'].includes(entry.state.kind);
 
 export function queueSendHandler(deps: GrabberDeps): Handler {
-  const { queue, clients } = deps;
+  const { queue, clients, ratio } = deps;
   const { sendUpload, submit } = createGrabber(deps);
   const selectedOf = (job: { payload: unknown }) => {
     const { itemId, hash, entryIds = [], uploadHash: upload } = job.payload as { itemId?: string; hash?: string; entryIds?: string[]; uploadHash?: string };
@@ -46,6 +46,12 @@ export function queueSendHandler(deps: GrabberDeps): Handler {
     else return true;
     return false;
   };
+  // A held tracker keeps the job waiting, so the wait uses no attempt.
+  const held = (entries: QueueEntry[], release: object, hash: string, magnet?: string | null) => {
+    const rule = ratio?.gate(release, hash, magnet);
+    if (rule) steps.writeAll(entries, steps.wait.ratio(rule));
+    return Boolean(rule);
+  };
 
   return {
     concurrency: 2,
@@ -55,7 +61,10 @@ export function queueSendHandler(deps: GrabberDeps): Handler {
       if (selected) {
         const { torrent, entries } = selected;
         const client = torrent.status === 'uncertain' && torrent.clientId ? clients.get(torrent.clientId) : clients.next();
-        return ready(entries, client, torrent.status === 'uncertain', new Set(entries.map(({ id }) => id)));
+        if (!ready(entries, client, torrent.status === 'uncertain', new Set(entries.map(({ id }) => id)))) return false;
+        // An uncertain send runs, because the client can have the torrent already. It asks again before a new add.
+        if (torrent.status === 'uncertain') return true;
+        return !held(entries, torrent.release, torrent.hash, torrent.source && 'magnet' in torrent.source ? torrent.source.magnet : null);
       }
       const entries = entriesOf(job);
       const own = new Set(entries.map((entry) => entry.id));
@@ -64,7 +73,10 @@ export function queueSendHandler(deps: GrabberDeps): Handler {
       // An upload of a banned title waits. A send that started runs, because the client can have the torrent.
       if (leader.state.kind === 'waiting_slot' && bannedKey(leader.titleKey)) return false;
       const client = clients.get(leader.clientId) ?? clients.next();
-      return ready(entries, client, leader.state.kind === 'sending', own);
+      if (!ready(entries, client, leader.state.kind === 'sending', own)) return false;
+      if (leader.state.kind === 'sending') return true;
+      const hash = uploadHash(leader)!;
+      return !held(entries, leader.release!, hash, db.data.torrents[hash] ? null : leader.release!.magnet);
     },
     run: async (job, { signal }) => {
       const prepared = selectedOf(job);
