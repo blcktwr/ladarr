@@ -85,44 +85,46 @@ export function QuotaForm({ domain, uploaded, downloaded, purchases, freeleech, 
       <Text>
         {t('Ratio')}: {ratioText(uploaded + sum(kept) - sum(purchases) + bought, downloaded)}
       </Text>
-      <Table
-        aria-label={t('Purchases')}
-        action={
-          <Button type="button" onClick={() => setAdded([...added, { id: newId(), gib: '' }])}>
-            <Plus />
-            {t('Add')}
-          </Button>
-        }
-        columns={[{ label: t('Upload') }, { label: t('Date') }, { label: t('Actions'), hideLabel: true, align: 'end' }]}
-        rows={[
-          ...kept.map((purchase) => ({
-            key: purchase.id,
-            cells: [
-              sizeText(purchase.bytes),
-              purchase.at ? new Date(purchase.at).toLocaleDateString(getLanguage()) : '',
-              remove(() => setDeleted([...deleted, purchase.id])),
-            ],
-          })),
-          ...added.map((item) => ({
-            key: item.id,
-            cells: [
-              <Field
-                size="sm"
-                width="sm"
-                hideLabel
-                label={t('Upload (GiB)')}
-                type="number"
-                step="any"
-                value={item.gib}
-                onValueChange={(gib) => setAdded((items) => items.map((other) => (other.id === item.id ? { ...other, gib } : other)))}
-                error={submitted && !bytesOf(item.gib) ? t('Enter a number other than 0.') : undefined}
-              />,
-              '',
-              remove(() => setAdded(added.filter((other) => other.id !== item.id))),
-            ],
-          })),
-        ]}
-      />
+      <div className="justify-self-end">
+        <Button type="button" onClick={() => setAdded([...added, { id: newId(), gib: '' }])}>
+          <Plus />
+          {t('Add')}
+        </Button>
+      </div>
+      {kept.length + added.length > 0 && (
+        <Table
+          aria-label={t('Purchases')}
+          columns={[{ label: t('Upload') }, { label: t('Date') }, { label: t('Actions'), hideLabel: true, align: 'end' }]}
+          rows={[
+            ...kept.map((purchase) => ({
+              key: purchase.id,
+              cells: [
+                sizeText(purchase.bytes),
+                purchase.at ? new Date(purchase.at).toLocaleDateString(getLanguage()) : '',
+                remove(() => setDeleted([...deleted, purchase.id])),
+              ],
+            })),
+            ...added.map((item) => ({
+              key: item.id,
+              cells: [
+                <Field
+                  size="sm"
+                  width="sm"
+                  hideLabel
+                  label={t('Upload (GiB)')}
+                  type="number"
+                  step="any"
+                  value={item.gib}
+                  onValueChange={(gib) => setAdded((items) => items.map((other) => (other.id === item.id ? { ...other, gib } : other)))}
+                  error={submitted && !bytesOf(item.gib) ? t('Enter a number other than 0.') : undefined}
+                />,
+                '',
+                remove(() => setAdded(added.filter((other) => other.id !== item.id))),
+              ],
+            })),
+          ]}
+        />
+      )}
       {negative && <Text variant="small">{t('The total of the purchases cannot be less than zero.')}</Text>}
       {/* The initial state of the switch is no change. */}
       <Switch label={t('Freeleech')} checked={on} onCheckedChange={(next) => setFree(next === active ? null : { on: next, hours: '' })} />

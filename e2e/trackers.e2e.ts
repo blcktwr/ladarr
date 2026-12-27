@@ -105,16 +105,26 @@ const ruleRow = (page: Page, name: string) => ruleRows(page).filter({ hasText: n
 const ruleColumn = (page: Page, column: number) => ruleRows(page).locator(`td:nth-child(${column})`);
 const testMode = (page: Page) => page.getByRole('switch', { name: 'Test mode' });
 const history = (page: Page) => page.getByRole('region', { name: 'History of a deleted client' });
+// An empty view: one block with an icon, a title, and one line, and no control.
+const emptyView = (page: Page, title: string, line: string) =>
+  page
+    .locator('*')
+    .filter({ has: page.getByText(title, { exact: true }) })
+    .filter({ has: page.getByText(line, { exact: true }) })
+    .filter({ has: page.locator('svg') })
+    .filter({ hasNot: page.locator('button, input, table') })
+    .last();
 
 async function open(page: Page) {
   await page.goto(`${URL_BASE}/trackers`);
   await expect(trackersTable(page)).toBeVisible();
 }
 
+// The tab Trackers can have no table, and so can the tab Rules.
 async function openRules(page: Page) {
-  await open(page);
+  await page.goto(`${URL_BASE}/trackers`);
   await page.getByRole('tab', { name: 'Rules' }).click();
-  await expect(rulesTable(page)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add rule', exact: true })).toBeEnabled();
 }
 
 // The cell of a tracker under a column.
@@ -139,21 +149,50 @@ async function closeMenu(page: Page) {
 
 // --- Tests -------------------------------------------------------------------------------------
 
-test('the menu opens Trackers, with test mode on and Add rule when the table is empty', async ({ page }) => {
+test('the menu opens Trackers, with test mode and Add rule on the tab Rules only', async ({ page }) => {
   await page.goto(`${URL_BASE}/discovery`);
   const link = page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Trackers', exact: true });
   await link.click();
   await expect(page).toHaveURL(`${URL_BASE}/trackers`);
   await expect(link).toHaveAttribute('aria-current', 'page');
-  await expect(testMode(page)).toBeChecked();
   await expect(page.getByRole('tab')).toHaveText(['Trackers', 'Rules']);
   await expect(page.getByRole('tab', { name: 'Trackers' })).toHaveAttribute('aria-selected', 'true');
-  await expect(trackersTable(page)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Add rule', exact: true })).toBeVisible();
+  await expect(page.getByText('No trackers yet', { exact: true })).toBeVisible();
+  await expect(page.getByRole('table')).toHaveCount(0);
+  const addRule = page.getByRole('button', { name: 'Add rule', exact: true });
+  await expect(testMode(page)).toHaveCount(0);
+  await expect(addRule).toHaveCount(0);
   await expect(history(page)).toHaveCount(0);
   await page.getByRole('tab', { name: 'Rules' }).click();
-  await expect(rulesTable(page)).toBeVisible();
+  await expect(page.getByText('No rules yet', { exact: true })).toBeVisible();
   await expect(testMode(page)).toBeChecked();
+  await expect(addRule).toBeVisible();
+});
+
+test('the tab Trackers with no trackers says why, with no search and no table', async ({ page }) => {
+  // A rule with no torrents is not a tracker.
+  const rules = (ratio: Ratio) => (ratio.rules = [rule('dodo.example')]);
+  const nothingElse = async () => {
+    await expect(page.getByRole('table')).toHaveCount(0);
+    // The navbar has its own search field, outside of the page.
+    await expect(page.getByRole('main').getByRole('searchbox')).toHaveCount(0);
+  };
+  await seed([], rules);
+  await page.goto(`${URL_BASE}/trackers`);
+  await expect(emptyView(page, 'No trackers yet', 'qBittorrent has no torrents')).toBeVisible();
+  await nothingElse();
+
+  await seed([], rules, { clientDown: true });
+  await page.reload();
+  await expect(emptyView(page, 'No trackers yet', 'They show up once qBittorrent connects')).toBeVisible();
+  await nothingElse();
+
+  await stack.call('PATCH', '/settings', { language: 'es' });
+  await page.reload();
+  await expect(emptyView(page, 'Aún no hay trackers', 'Aparecen cuando qBittorrent se conecta')).toBeVisible();
+  await seed([]);
+  await page.reload();
+  await expect(emptyView(page, 'Aún no hay trackers', 'qBittorrent no tiene torrents')).toBeVisible();
 });
 
 test('the tab Trackers shows the state, ratio, downloads, and buffer of each tracker', async ({ page }) => {
@@ -174,8 +213,9 @@ test('the tab Trackers shows the state, ratio, downloads, and buffer of each tra
     await expect(rowOf(page, domain)).toContainText(torrents);
     await expect(await cellOf(page, domain, 'Ratio')).toHaveText(ratio);
   }
-  // A rule with no torrents has a row too.
-  await expect(rowOf(page, 'dodo.example')).toBeVisible();
+  // A rule with no torrents has no row.
+  await expect(rowOf(page, 'dodo.example')).toHaveCount(0);
+  await expect(trackersTable(page).locator('tbody tr')).toHaveCount(expected.length);
 
   // Heron can have 3 GiB of downloads before a hold, and has 1 GiB.
   await expect(await cellOf(page, 'heron.example', 'Downloaded')).toContainText('1.0 GiB');
@@ -198,17 +238,33 @@ test('the tab Trackers shows the state, ratio, downloads, and buffer of each tra
   await search.fill('heron');
   await expect(rowOf(page, 'kestrel.example')).toHaveCount(0);
   await expect(rowOf(page, 'heron.example')).toBeVisible();
+  await search.fill('nothing');
+  await expect(emptyView(page, 'No matching trackers', 'Try another name')).toBeVisible();
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await expect(search).toHaveValue('nothing');
   await search.fill('');
   await expect(rowOf(page, 'kestrel.example')).toBeVisible();
 
   // The page follows the reads of the client, with no reload.
   stack.qbit.torrents.get(hashOf('Seed.Two'))!.uploaded = 5 * GIB;
   await expect(await cellOf(page, 'heron.example', 'Ratio')).toHaveText('5.00', { timeout: 30_000 });
+
+  // The rule with no torrents shows on the tab Rules.
+  await page.getByRole('tab', { name: 'Rules' }).click();
+  await expect(ruleRow(page, 'Dodo')).toBeVisible();
 });
 
-test('a rule shows No data while no client answered', async ({ page }) => {
-  await seed([], (ratio) => (ratio.rules = [rule('dodo.example')]), { clientDown: true });
+test('a tracker with a saved quota and no torrents shows No data while no client answered', async ({ page }) => {
+  await seed(
+    [],
+    (ratio) => {
+      ratio.rules = [rule('dodo.example')];
+      ratio.trackers['dodo.example'] = { purchases: [], freeleech: { from: Date.now() - HOUR, until: Date.now() + 24 * HOUR } };
+    },
+    { clientDown: true },
+  );
   await open(page);
+  await expect(rowOf(page, 'dodo.example')).toContainText('0 torrents');
   await expect(await cellOf(page, 'dodo.example', 'Ratio')).toHaveText('No data');
 
   await stack.call('PATCH', '/settings', { language: 'es' });
@@ -236,17 +292,14 @@ test('the row menu pauses, resumes, and deletes a rule', async ({ page }) => {
   await choose(page, 'heron.example', 'Delete rule');
   await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(heron.getByText('No rule', { exact: true })).toBeVisible();
-
-  // With no rule and no torrents, there is no row.
-  await choose(page, 'dodo.example', 'Delete rule');
-  await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
+  // Only that rule goes, and the rule with no torrents has no row.
+  await expect.poll(() => saved().rules.map((item) => item.id)).toEqual(['dodo']);
   await expect(rowOf(page, 'dodo.example')).toHaveCount(0);
-  await expect.poll(() => saved().rules).toEqual([]);
 });
 
 test('the rule modal adds a rule from an announce address, and refuses an overlap', async ({ page }) => {
   await seed([{ name: 'Seed.Six', domain: 'wren.example', up: 3, down: 2 }], (ratio) => (ratio.rules = [rule('heron.example')]));
-  await open(page);
+  await openRules(page);
   await page.getByRole('button', { name: 'Add rule', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Add rule' });
 
@@ -285,6 +338,8 @@ test('the rule modal adds a rule from an announce address, and refuses an overla
   // The overlap saved nothing.
   expect(saved().rules).toHaveLength(2);
   expect(dbText()).not.toContain(PASSKEY);
+  await expect(ruleRow(page, 'Wren')).toBeVisible();
+  await page.getByRole('tab', { name: 'Trackers' }).click();
   await expect(rowOf(page, 'wren.example').getByText('Held', { exact: true })).toBeVisible();
 });
 
@@ -337,7 +392,11 @@ test('the quota modal adds and deletes purchases at Save only, and shows the rat
   // Nothing changes before Save.
   await reopen();
   await expect(dialog).toContainText('0.25');
+  // With no purchases there is no table, and Add shows it with the new row.
+  await expect(add).toBeVisible();
+  await expect(dialog.getByRole('table')).toHaveCount(0);
   await add.click();
+  await expect(purchases).toHaveCount(1);
   await upload.fill('3');
   await expect(dialog).toContainText('1.00');
   await dialog.getByRole('button', { name: 'Close' }).click();
@@ -345,6 +404,7 @@ test('the quota modal adds and deletes purchases at Save only, and shows the rat
   await reopen();
   await expect(dialog).toContainText('0.25');
   await expect(upload).toHaveCount(0);
+  await expect(dialog.getByRole('table')).toHaveCount(0);
   expect(bytes()).toEqual([]);
 
   await add.click();
@@ -379,6 +439,12 @@ test('the quota modal adds and deletes purchases at Save only, and shows the rat
   await saveAndClose();
   await expect.poll(bytes).toEqual([3 * GIB]);
   await ratioIs('1.00');
+
+  // The table goes with its last purchase.
+  await reopen();
+  await purchases.getByRole('button', { name: 'Delete purchase' }).click();
+  await expect(dialog.getByRole('table')).toHaveCount(0);
+  await expect(add).toBeVisible();
 });
 
 test('the quota modal starts and ends a freeleech', async ({ page }) => {
@@ -416,7 +482,7 @@ test('test mode changes nothing in the client, and without it a held tracker hol
     (ratio) => (ratio.rules = [rule('kestrel.example', { state: 'held' })]),
   );
   const night = () => stack.qbit.torrents.get(hashOf('Night.Movie'))!;
-  await open(page);
+  await openRules(page);
   await expect(testMode(page)).toBeChecked();
   // Test mode reports the download as held, and saves and changes nothing.
   await expect.poll(async () => (await stack.call('GET', '/ratio')).body.held.map((hold: { name: string }) => hold.name)).toEqual(['Night.Movie']);
@@ -433,6 +499,7 @@ test('test mode changes nothing in the client, and without it a held tracker hol
   expect(stack.qbit.torrents.get(hashOf('Seed.One'))).toMatchObject({ dl_limit: -1, tags: '' });
 
   await page.reload();
+  await page.getByRole('tab', { name: 'Rules' }).click();
   await expect(testMode(page)).not.toBeChecked();
 });
 
@@ -455,20 +522,25 @@ test('the tab Rules shows each rule, sorted by name', async ({ page }) => {
   await expect(ruleColumn(page, 3)).toHaveText(['1.00', '1.00', '1.00', '0.80']);
   await expect(ruleColumn(page, 4)).toHaveText(['1.10', '1.10', '1.20', '1.50']);
   await expect(ruleColumn(page, 5)).toHaveText(['Throttle', 'Throttle', 'Throttle', 'Stop']);
-  await expect(page.getByRole('button', { name: 'Add rule', exact: true })).toBeVisible();
-  await expect(page.getByText('No rules yet', { exact: true })).toHaveCount(0);
-});
-
-test('the tab Rules with no rules adds one with the button at the top right of the table', async ({ page }) => {
-  await openRules(page);
-  const none = page.getByText('No rules yet', { exact: true });
-  await expect(none).toBeVisible();
-
-  const addRule = page.getByRole('button', { name: 'Add rule', exact: true });
-  const button = (await addRule.boundingBox())!;
+  const button = (await page.getByRole('button', { name: 'Add rule', exact: true }).boundingBox())!;
   const table = (await rulesTable(page).boundingBox())!;
   expect(button.y + button.height).toBeLessThanOrEqual(table.y);
   expect(button.x).toBeGreaterThan(table.x + table.width / 2);
+  await expect(page.getByText('No rules yet', { exact: true })).toHaveCount(0);
+});
+
+test('the tab Rules with no rules has no table, and Add rule at the top right adds the first one', async ({ page }) => {
+  await openRules(page);
+  await expect(emptyView(page, 'No rules yet', "Add a rule to watch a tracker's ratio")).toBeVisible();
+  await expect(page.getByRole('table')).toHaveCount(0);
+  const none = page.getByText('No rules yet', { exact: true });
+
+  const addRule = page.getByRole('button', { name: 'Add rule', exact: true });
+  const button = (await addRule.boundingBox())!;
+  const title = (await none.boundingBox())!;
+  const panel = (await page.getByRole('tabpanel').boundingBox())!;
+  expect(button.y + button.height).toBeLessThanOrEqual(title.y);
+  expect(button.x).toBeGreaterThan(panel.x + panel.width / 2);
 
   await addRule.click();
   const dialog = page.getByRole('dialog', { name: 'Add rule' });
@@ -518,12 +590,13 @@ test('the row menu of the tab Rules edits and deletes a rule', async ({ page }) 
   await page.getByRole('alertdialog', { name: 'Delete Dodo?' }).getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(ruleRow(page, 'Dodo')).toHaveCount(0);
   await expect.poll(() => saved().rules).toEqual([]);
-  await expect(page.getByText('No rules yet', { exact: true })).toBeVisible();
+  await expect(emptyView(page, 'No rules yet', "Add a rule to watch a tracker's ratio")).toBeVisible();
+  await expect(page.getByRole('table')).toHaveCount(0);
 
   await stack.call('PATCH', '/settings', { language: 'es' });
   await page.reload();
   await page.getByRole('tab', { name: 'Reglas' }).click();
-  await expect(page.getByText('Aún no hay reglas', { exact: true })).toBeVisible();
+  await expect(emptyView(page, 'Aún no hay reglas', 'Agrega una regla para vigilar el ratio de un tracker')).toBeVisible();
 });
 
 test('the history of a deleted client moves to the new client', async ({ page }) => {
@@ -553,14 +626,16 @@ test('the page shows its texts in Spanish', async ({ page }) => {
   expect((await stack.call('PATCH', '/settings', { language: 'es' })).status).toBe(200);
   await open(page);
   await expect(page.getByRole('link', { name: 'Trackers', exact: true })).toBeVisible();
-  await expect(page.getByRole('switch', { name: 'Modo de prueba' })).toBeVisible();
   await expect(page.getByRole('tab')).toHaveText(['Trackers', 'Reglas']);
   await expect(page.getByRole('searchbox', { name: 'Buscar trackers' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Agregar regla', exact: true })).toBeVisible();
   for (const column of ['Ratio', 'Descargado']) await expect(trackersTable(page).getByRole('columnheader', { name: column, exact: true })).toBeVisible();
   const states = { kestrel: 'Retenido', heron: 'OK', osprey: 'Cerca del límite', merlin: 'En pausa', falcon: 'Freeleech', wren: 'Sin regla' };
   for (const [tracker, state] of Object.entries(states)) await expect(rowOf(page, `${tracker}.example`).getByText(state, { exact: true })).toBeVisible();
   await expect(rowOf(page, 'lark.example').getByText('Sin límite', { exact: true })).toBeVisible();
+  const search = page.getByRole('searchbox', { name: 'Buscar trackers' });
+  await search.fill('nothing');
+  await expect(emptyView(page, 'No hay trackers que coincidan', 'Prueba otro nombre')).toBeVisible();
+  await search.fill('');
 
   const past = page.getByRole('region', { name: 'Historial de un cliente eliminado' });
   await expect(past.getByRole('combobox', { name: 'Cliente nuevo', exact: true })).toBeVisible();
@@ -595,8 +670,8 @@ test('the page shows its texts in Spanish', async ({ page }) => {
   await menu('heron').click();
   await items.filter({ hasText: 'Cambiar cuota' }).click();
   const quota = page.getByRole('dialog', { name: 'Cambiar cuota' });
-  await expect(quota.getByRole('table', { name: 'Compras' })).toBeVisible();
   await quota.getByRole('button', { name: 'Agregar', exact: true }).click();
+  await expect(quota.getByRole('table', { name: 'Compras' })).toBeVisible();
   await expect(quota.getByLabel('Subida (GiB)')).toBeVisible();
   await expect(quota.getByRole('button', { name: 'Eliminar compra' })).toBeVisible();
   await quota.getByRole('switch', { name: 'Freeleech' }).click();
@@ -606,6 +681,7 @@ test('the page shows its texts in Spanish', async ({ page }) => {
   await expect(quota).toBeHidden();
 
   await page.getByRole('tab', { name: 'Reglas' }).click();
+  await expect(page.getByRole('switch', { name: 'Modo de prueba' })).toBeVisible();
   const rules = page.getByRole('table', { name: 'Reglas', exact: true });
   await expect(rules.getByRole('columnheader')).toHaveText(['Regla', 'Coincidencias', 'Retener por debajo de', 'Liberar por encima de', 'Al retener', 'Acciones']);
   const cells = (name: string) => rules.locator('tbody tr').filter({ hasText: name }).getByRole('cell');

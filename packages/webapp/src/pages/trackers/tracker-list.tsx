@@ -1,9 +1,10 @@
 import type { RatioRuleView, RatioTrackerView, RatioView } from '@ladarr/shared/types';
 import { BUFFER } from '@ladarr/shared/ratio';
-import { Ban, Check, Gift, Pause, Plus, TriangleAlert } from 'lucide-react';
+import { Ban, Check, Gift, Pause, RadioTower, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
-import { ActionMenu, Badge, Button, Modal, Progress, SearchField, Table, Text } from 'nebula';
+import { ActionMenu, Badge, Modal, Progress, SearchField, Table, Text } from 'nebula';
 import { t } from '../../i18n/index.ts';
+import { Empty } from './empty.tsx';
 import { ratioText, sizeText, torrentsText } from './format.ts';
 import { QuotaForm } from './quota-form.tsx';
 import { DeleteRule, RuleModal } from './rule-form.tsx';
@@ -11,19 +12,16 @@ import { DeleteRule, RuleModal } from './rule-form.tsx';
 // The part of the download limit from which a tracker is near it.
 const NEAR = 90;
 
-// One row for each tracker, and one for each rule that has no torrents.
-type Item = { name: string; domain: string; tracker?: RatioTrackerView; rule?: RatioRuleView };
+// One row for each tracker.
+type Item = { tracker: RatioTrackerView; rule?: RatioRuleView };
 
 const itemsOf = ({ trackers, rules }: RatioView): Item[] =>
-  [
-    ...trackers.map((tracker) => ({ name: tracker.domain, domain: tracker.domain, tracker, rule: rules.find((rule) => rule.id === tracker.ruleId) })),
-    ...rules.filter((rule) => !trackers.some((tracker) => tracker.ruleId === rule.id)).map((rule) => ({ name: rule.domains.join(', '), domain: rule.domains[0]!, rule })),
-  ].sort((a, b) => a.name.localeCompare(b.name));
+  trackers.map((tracker) => ({ tracker, rule: rules.find((rule) => rule.id === tracker.ruleId) })).sort((a, b) => a.tracker.domain.localeCompare(b.tracker.domain));
 
 // The numbers of a row. A rule decides for all its domains, so its trackers show the numbers of the rule.
 function numbers({ tracker, rule }: Item) {
-  const { uploaded, downloaded } = (rule ?? tracker)!;
-  const freeleech = Boolean(tracker?.freeleech && tracker.freeleech.until > Date.now());
+  const { uploaded, downloaded } = rule ?? tracker;
+  const freeleech = Boolean(tracker.freeleech && tracker.freeleech.until > Date.now());
   if (!rule) return { uploaded, downloaded, state: freeleech ? ('freeleech' as const) : ('none' as const) };
   const { holdBelow, releaseAbove } = rule.byBuffer ? BUFFER : rule;
   const held = rule.enabled && rule.state === 'held' && !freeleech;
@@ -61,7 +59,7 @@ export function TrackerList({ data, run, onSaved }: TrackerListProps) {
   const items = data ? itemsOf(data) : [];
   const term = search.trim().toLowerCase();
   const answered = data?.clients.some((client) => client.readAt !== null);
-  const editing = items.find((item) => item.domain === quota);
+  const editing = items.find((item) => item.tracker.domain === quota);
 
   const done = () => {
     setForm(null);
@@ -70,20 +68,21 @@ export function TrackerList({ data, run, onSaved }: TrackerListProps) {
   };
 
   const rows = items
-    .filter((item) => item.name.includes(term))
+    .filter((item) => item.tracker.domain.includes(term))
     .map((item) => {
-      const { name, domain, rule, tracker } = item;
+      const { rule, tracker } = item;
+      const { domain } = tracker;
       const { uploaded, downloaded, limit, percent, buffer, state } = numbers(item);
       // A client that never answered and a tracker with no saved bytes give no ratio.
       const unknown = !answered && !uploaded && !downloaded;
       const badge = badges[state];
       const quotaItem = { label: t('Change quota'), onClick: () => setQuota(domain) };
       return {
-        key: name,
+        key: domain,
         cells: [
           <div className="grid gap-0.5">
-            <span>{name}</span>
-            <Text variant="small">{torrentsText(tracker?.torrents ?? 0)}</Text>
+            <span>{domain}</span>
+            <Text variant="small">{torrentsText(tracker.torrents)}</Text>
           </div>,
           <Badge tone={badge.tone}>
             {badge.icon}
@@ -99,12 +98,12 @@ export function TrackerList({ data, run, onSaved }: TrackerListProps) {
               <span>
                 {sizeText(downloaded)} / {sizeText(limit)}
               </span>
-              <Progress value={percent} label={`${name} ${t('Downloaded')}`} />
+              <Progress value={percent} label={`${domain} ${t('Downloaded')}`} />
             </div>
           ),
           unknown || buffer === undefined ? '' : sizeText(buffer),
           <ActionMenu
-            label={t('Actions for {name}', { name })}
+            label={t('Actions for {name}', { name: domain })}
             items={
               rule
                 ? [
@@ -122,29 +121,29 @@ export function TrackerList({ data, run, onSaved }: TrackerListProps) {
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 w-full">
-      <SearchField aria-label={t('Search trackers')} placeholder={t('Search trackers')} value={search} onChange={setSearch} />
-      <Table
-        aria-label={t('Trackers')}
-        loading={!data}
-        minWidth="48rem"
-        action={
-          <Button disabled={!data} onClick={() => setForm({})}>
-            <Plus />
-            {t('Add rule')}
-          </Button>
-        }
-        columns={[{ label: t('Tracker') }, { label: t('State') }, { label: t('Ratio') }, { label: t('Downloaded') }, { label: t('Buffer') }, { label: t('Actions'), hideLabel: true, align: 'end' }]}
-        rows={rows}
-      />
+      {items.length > 0 && <SearchField aria-label={t('Search trackers')} placeholder={t('Search trackers')} value={search} onChange={setSearch} />}
+      {data && !items.length ? (
+        <Empty icon={RadioTower} title={t('No trackers yet')} line={answered ? t('qBittorrent has no torrents') : t('They show up once qBittorrent connects')} />
+      ) : data && !rows.length ? (
+        <Empty icon={RadioTower} title={t('No matching trackers')} line={t('Try another name')} />
+      ) : (
+        <Table
+          aria-label={t('Trackers')}
+          loading={!data}
+          minWidth="48rem"
+          columns={[{ label: t('Tracker') }, { label: t('State') }, { label: t('Ratio') }, { label: t('Downloaded') }, { label: t('Buffer') }, { label: t('Actions'), hideLabel: true, align: 'end' }]}
+          rows={rows}
+        />
+      )}
       {form && data && <RuleModal rule={form.rule} domain={form.domain} rules={data.rules} onClose={() => setForm(null)} onDone={done} />}
       {editing && (
         <Modal open onOpenChange={(next) => !next && setQuota(null)} title={t('Change quota')}>
           <QuotaForm
-            domain={editing.domain}
-            uploaded={(editing.rule ?? editing.tracker)!.uploaded}
-            downloaded={(editing.rule ?? editing.tracker)!.downloaded}
-            purchases={editing.tracker?.purchases ?? []}
-            freeleech={editing.tracker?.freeleech ?? null}
+            domain={editing.tracker.domain}
+            uploaded={(editing.rule ?? editing.tracker).uploaded}
+            downloaded={(editing.rule ?? editing.tracker).downloaded}
+            purchases={editing.tracker.purchases}
+            freeleech={editing.tracker.freeleech}
             onDone={done}
           />
         </Modal>

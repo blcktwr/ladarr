@@ -197,6 +197,7 @@ const PAGES: [string, Opener][] = [
     'trackers rule form',
     async (page) => {
       await trackersPage(page);
+      await page.getByRole('tab', { name: 'Rules' }).click();
       await page.getByRole('button', { name: 'Add rule', exact: true }).click();
       await expect(page.getByRole('dialog', { name: 'Add rule' })).toBeVisible();
     },
@@ -392,7 +393,7 @@ test('setup page, then the seed for the other pages', async ({ page }) => {
 
   // The setup, the series, and the first report of its pack.
   await configure(stack);
-  // A rule of the ratio, so that both tabs of Trackers have a row.
+  // A rule of the ratio, so that the tab Rules has a row.
   await stack.editData((data) => {
     data.ratio.rules = [{ id: 'tracker', name: 'Tracker', domains: ['tracker.example'], holdBelow: 1, releaseAbove: 1.2, byBuffer: false, action: 'throttle', enabled: true, state: 'ok' }];
   });
@@ -400,7 +401,7 @@ test('setup page, then the seed for the other pages', async ({ page }) => {
   await expect.poll(() => stack.qbit.torrents.size, { timeout: 60_000 }).toBe(1);
   stack.qbit.progress(hashOf(SERIES_PACK), 0.4);
   await expect.poll(async () => (await stack.call('GET', '/queue/summary')).body.activeTransfers, { timeout: 70_000, intervals: [500] }).toBe(1);
-  // A torrent of the user on the tracker of the rule, with no upload, so the row of the tracker has numbers and a state.
+  // A torrent of the user on the tracker of the rule, with no upload, so the tab Trackers has a row with numbers and a state.
   const hash = 'f'.repeat(40);
   stack.qbit.torrents.set(hash, { hash, name: 'Held.Movie', size: 1024 ** 3, progress: 0.4, state: 'downloading', category: '', tags: '', save_path: stack.folders.downloads, content_path: `${stack.folders.downloads}/Held.Movie`, dlspeed: 0, eta: 0, num_seeds: 0, num_leechs: 0, added_on: 1000, uploaded: 0, downloaded: 1024 ** 3 });
   stack.qbit.trackers.set(hash, [{ url: 'https://tracker.example/announce', status: 2, tier: 0, num_peers: 0, num_seeds: 0, num_leeches: 0, num_downloaded: 0, msg: '' }]);
@@ -436,7 +437,7 @@ test.describe('signed in', () => {
     });
   }
 
-  for (const [name, openPage] of PAGES.filter(([name]) => ['catalog', 'series', 'search results', 'activity queue', 'settings', 'trackers'].includes(name))) {
+  for (const [name, openPage] of PAGES.filter(([name]) => ['catalog', 'series', 'search results', 'activity queue', 'settings', 'trackers', 'trackers rules'].includes(name))) {
     test(`Tab reaches every control with a visible focus ring: ${name}`, async ({ page }) => {
       await openPage(page);
       const stops = await tabStops(page);
