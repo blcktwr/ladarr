@@ -161,9 +161,12 @@ test('shows an alert with the danger tone as a danger alert, and the others as w
   await expect(update.getByText('Run "update" in the terminal of the container.', { exact: true })).toBeVisible();
   // The icon is what tells the tone of an alert.
   await expect(update.locator('svg.lucide-circle-alert')).toBeVisible();
+  // A danger alert has no action.
+  await expect(update.getByText('Open settings', { exact: true })).toHaveCount(0);
   await update.locator('button[aria-label="Close"]').click();
 
   await expect(shown('No indexer is set.').locator('svg.lucide-triangle-alert')).toBeVisible();
+  await expect(shown('No indexer is set.').getByText('Open settings', { exact: true })).toBeVisible();
 });
 
 test('has the Spanish text of the alert of an update that is not complete', async ({ page, context }) => {
