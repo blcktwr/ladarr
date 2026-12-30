@@ -432,7 +432,7 @@ export const es: Record<string, string> = {
   'A title is upgraded': 'Un título se mejora',
   'A torrent is deleted and needs a replacement': 'Un torrent se borra y necesita un reemplazo',
   'A problem stops the search, the download, or the import of a title.': 'Un problema detiene la búsqueda, la descarga o la importación de un título.',
-  'ladarr adds a downloaded file of any title to the library.': 'ladarr agrega a la biblioteca un archivo descargado de cualquier título.',
+  'ladarr adds a downloaded movie, or a complete series, to the library.': 'ladarr agrega a la biblioteca una película descargada, o una serie completa.',
   'ladarr downloads a movie, or a new episode of a series, that has the bell on.': 'ladarr descarga una película, o un episodio nuevo de una serie, que tiene la campana activada.',
   'ladarr replaces a file in the library with a better file.': 'ladarr reemplaza un archivo de la biblioteca por uno mejor.',
   'The tracker deletes a torrent, and ladarr searches for a replacement.': 'El tracker borra un torrent y ladarr busca un reemplazo.',

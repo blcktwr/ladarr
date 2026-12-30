@@ -18,10 +18,10 @@ import { jobHandlers } from '../../src/jobs/index.ts';
 import { pushDeliverHandler } from '../../src/jobs/push-deliver.ts';
 import { AUTO_UPGRADE, createQueue, USER_UPGRADE } from '../../src/library/downloads/queue.ts';
 import { startTestApp } from '../helpers/test-app.ts';
-import { episode, NOW, title } from '../helpers/test-fixtures.ts';
+import { episode, movie, NOW, title } from '../helpers/test-fixtures.ts';
 import { startPipeline, until } from '../helpers/test-pipeline.ts';
 import { move } from '../helpers/test-queue.ts';
-import type { Db, DeliveryPayload, WebhookEvent } from '../../src/types.ts';
+import type { Db, DeliveryPayload, QueueEntry, WebhookEvent } from '../../src/types.ts';
 
 type Seen = { method: string; path: string; headers: IncomingHttpHeaders; body: Buffer };
 type Payload = { endpoint: string; event: WebhookEvent };
@@ -371,6 +371,114 @@ describe('events', () => {
     const event = { ...EVENT, type: 'torrent_deleted' };
     expect(jobsOf(db).map((job) => job.payload)).toEqual([{ endpoint: phone.endpoint, event }]);
     expect(jobsOf(db, 'webhook.deliver').map((job) => job.payload)).toEqual([{ webhookId: 'torrent_deleted', event }]);
+  });
+
+  describe('of a series with several episodes', () => {
+    // Two series and a movie, with the bell on, and one subscription for each selection.
+    async function start(selections: Record<string, WebhookEventType[]>) {
+      const db = await open('unused.json');
+      Object.assign(db.data, emptyData());
+      db.data.webhooks = webhooksOfAll();
+      db.data.push.subscriptions = Object.entries(selections).map(([name, events]) => ({ ...browser(`https://push.test/${name}`).subscription, events }));
+      const shown = { notify: true, episodes: [episode(1, 1), episode(1, 2), episode(1, 3), episode(2, 1)] };
+      db.data.titles = { 'tv:1': title(shown), 'tv:3': title({ ...shown, key: 'tv:3', tmdbId: 3 }), 'movie:2': movie({ notify: true }) };
+      const { queue } = downloads({ enqueue, now: () => NOW });
+      const add = (season: number | null, number: number | null, reason = 'missing', titleKey = 'tv:1') => {
+        const entry = queue.ensure(titleKey, season, number);
+        expect(queue.request(entry, reason)).toBe(true);
+        return entry;
+      };
+      const finish = (entry: QueueEntry) => {
+        move(queue, entry, { stage: 'available' }, 'imported');
+        expect(entry.state.kind).toBe('available');
+      };
+      const eventsOf = (name: string) => jobsOf(db).map((job) => job.payload as Payload).filter((payload) => payload.endpoint.endsWith(`/${name}`)).map((payload) => payload.event);
+      // The type and the episode of each push, such as "stuck 1x2".
+      const sent = (name: string) => eventsOf(name).map(label);
+      const hooks = (type: string) => jobsOf(db, 'webhook.deliver').map((job) => (job.payload as DeliveryPayload).event).filter((event) => event.type === type).map(label);
+      return { queue, add, finish, eventsOf, sent, hooks };
+    }
+    const label = ({ type, episode }: WebhookEvent) => `${type} ${episode ? `${episode.season}x${episode.number}` : null}`;
+
+    it.each<[string, Parameters<typeof move>[2]]>([
+      ['queued', {}],
+      ['searching', { stage: 'searching' }],
+      ['downloading', { stage: 'downloading' }],
+      ['waiting', { branch: 'waiting', reason: { code: 'no_results' } }],
+      ['blocked', { reason: { code: 'file_not_found' } }],
+      ['paused', { branch: 'paused' }],
+    ])('sends one available push for the series, after an episode that is %s', async (kind, change) => {
+      const { queue, add, finish, eventsOf } = await start({ completed: ['available'], both: ['available', 'title_downloaded'] });
+      const [first, last] = [add(1, 1), add(2, 1)];
+      Object.assign(last, { transferHash: 'hash', clientId: 'client' });
+      move(queue, last, change, 'arranged');
+      expect(last.state.kind).toBe(kind);
+
+      finish(first);
+      expect([eventsOf('completed'), eventsOf('both')]).toEqual([[], []]);
+      finish(last);
+      const event = { ...EVENT, type: 'available', episode: null };
+      expect([eventsOf('completed'), eventsOf('both')]).toEqual([[event], [event]]);
+    });
+
+    it('does not hold the available push for a cancelled episode, a different series, or a movie', async () => {
+      const { queue, add, finish, eventsOf } = await start({ completed: ['available'] });
+      const done = add(1, 1);
+      move(queue, add(1, 2), { branch: 'cancelled' }, 'cancelled');
+      add(1, 1, 'missing', 'tv:3');
+      add(null, null, 'missing', 'movie:2');
+      finish(done);
+      expect(eventsOf('completed')).toEqual([{ ...EVENT, type: 'available', episode: null }]);
+    });
+
+    it('sends one more available push for an episode that downloads later', async () => {
+      const { add, finish, sent } = await start({ completed: ['available'] });
+      for (const entry of [add(1, 1), add(1, 2)]) finish(entry);
+      expect(sent('completed')).toEqual(['available null']);
+      finish(add(1, 3));
+      expect(sent('completed')).toEqual(['available null', 'available null']);
+    });
+
+    it.each([AUTO_UPGRADE, USER_UPGRADE])('does not hold the available push of a download for the %s of another episode', async (reason) => {
+      const { add, finish, sent } = await start({ completed: ['available'], mixed: ['available', 'upgraded'] });
+      const [download, upgrade] = [add(1, 1), add(1, 2, reason)];
+      finish(download);
+      expect([sent('completed'), sent('mixed')]).toEqual([['available null'], ['available null']]);
+      finish(upgrade);
+      expect([sent('completed'), sent('mixed')]).toEqual([['available null', 'available null'], ['available null', 'upgraded 1x2']]);
+    });
+
+    it.each([
+      ['another upgrade', AUTO_UPGRADE],
+      ['a download', 'missing'],
+    ])('holds the available push of an upgrade for %s', async (_name, reason) => {
+      const { add, finish, sent } = await start({ completed: ['available'] });
+      const [upgrade, last] = [add(1, 1, AUTO_UPGRADE), add(1, 2, reason)];
+      finish(upgrade);
+      expect(sent('completed')).toEqual([]);
+      finish(last);
+      expect(sent('completed')).toEqual(['available null']);
+    });
+
+    it('sends the webhooks and the other pushes for each episode', async () => {
+      const { queue, add, finish, sent, hooks } = await start({ bell: ['title_downloaded'], stuck: ['stuck'], upgraded: ['upgraded'], mixed: ['available', 'upgraded'] });
+      const upgrades = [add(1, 1, AUTO_UPGRADE), add(1, 2, USER_UPGRADE)];
+      for (const entry of upgrades) move(queue, entry, { reason: { code: 'file_not_found' } }, 'import blocked');
+      for (const entry of upgrades) finish(entry);
+      const each = (type: string) => [`${type} 1x1`, `${type} 1x2`];
+      expect(sent('bell')).toEqual(each('title_downloaded'));
+      expect(sent('stuck')).toEqual(each('stuck'));
+      expect(sent('upgraded')).toEqual(each('upgraded'));
+      expect(sent('mixed')).toEqual(each('upgraded'));
+      for (const type of ['available', 'title_downloaded', 'stuck', 'upgraded']) expect(hooks(type)).toEqual(each(type));
+    });
+
+    it('sends the available push of a movie at its import', async () => {
+      const { add, finish, sent } = await start({ completed: ['available'] });
+      add(1, 1);
+      finish(add(null, null, 'missing', 'movie:2'));
+      expect(sent('completed')).toEqual(['available null']);
+    });
   });
 });
 

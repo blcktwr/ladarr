@@ -17,7 +17,7 @@ const LABELS: Record<WebhookEventType, string> = {
 };
 const DESCRIPTIONS: Record<WebhookEventType, string> = {
   stuck: 'A problem stops the search, the download, or the import of a title.',
-  available: 'ladarr adds a downloaded file of any title to the library.',
+  available: 'ladarr adds a downloaded movie, or a complete series, to the library.',
   title_downloaded: 'ladarr downloads a movie, or a new episode of a series, that has the bell on.',
   upgraded: 'ladarr replaces a file in the library with a better file.',
   torrent_deleted: 'The tracker deletes a torrent, and ladarr searches for a replacement.',

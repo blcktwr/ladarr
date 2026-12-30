@@ -9,7 +9,7 @@ import { log } from './log.ts';
 import { eventsOf, PUSH } from './push.ts';
 import type { QueueState } from '@ladarr/shared/queue';
 import { reasonInfo } from './reasons.ts';
-import { autoUpgrading } from '../library/downloads/queue.ts';
+import { autoUpgrading, isActive } from '../library/downloads/queue.ts';
 import type { DeliveryPayload, EventType, PushPayload, QueueEntry, StateHook, WebhookDeps, WebhookEvent } from '../types.ts';
 
 // Raise this number when a receiver must change to read the body of an event.
@@ -55,11 +55,12 @@ export async function send(url: string, event: WebhookEvent, { signal, timeoutMs
 // Makes one event and puts it in a durable delivery job for each webhook of its type, and for each subscription of Web
 // Push that selected the type. Nothing here waits for the network.
 // A subscription that selected a type of `unless` gets no push of this type: the other one covers it.
-export function emit({ enqueue, now = Date.now }: WebhookDeps, type: WebhookEventType, fields: Parameters<typeof newEvent>[2], unless: WebhookEventType[] = []) {
+// `push` has the fields of the push. With null, no push goes out.
+export function emit({ enqueue, now = Date.now }: WebhookDeps, type: WebhookEventType, fields: Parameters<typeof newEvent>[2], unless: WebhookEventType[] = [], push: typeof fields | null = fields) {
   const targets = db.data.webhooks.filter((webhook) => webhook.type === type);
   const subscriptions = db.data.push.subscriptions.filter((subscription) => {
     const events = eventsOf(subscription);
-    return events.includes(type) && !unless.some((other) => events.includes(other));
+    return push && events.includes(type) && !unless.some((other) => events.includes(other));
   });
   if (!targets.length && !subscriptions.length) return;
   // shortcut: this counts all jobs for each event. Fine for thousands of jobs, so keep a counter if it is not.
@@ -67,7 +68,7 @@ export function emit({ enqueue, now = Date.now }: WebhookDeps, type: WebhookEven
   const event = newEvent(type, now(), fields);
   const deliveries = [
     ...targets.map((target) => ({ type: DELIVER, payload: { webhookId: target.id, event } satisfies DeliveryPayload })),
-    ...subscriptions.map(({ endpoint }) => ({ type: PUSH, payload: { endpoint, event } satisfies PushPayload })),
+    ...subscriptions.map(({ endpoint }) => ({ type: PUSH, payload: { endpoint, event: { ...event, ...push } } satisfies PushPayload })),
   ];
   for (const delivery of deliveries) {
     if (pending >= MAX_PENDING) return void log.warn('webhook backlog is full, so an event is dropped', { eventType: type });
@@ -107,7 +108,9 @@ export function createWebhooks(deps: WebhookDeps) {
         // One import makes one push: the most specific type that the browser selected.
         const upgraded: WebhookEventType[] = autoUpgrading(entry) ? ['upgraded'] : [];
         if (upgraded.length) emit(deps, 'upgraded', fields);
-        emit(deps, 'available', fields, upgraded);
+        // The push is about the complete series, so it waits for the other episodes. An upgrade does not delay a download.
+        const pending = Object.values(db.data.queue).some((other) => other.titleKey === entry.titleKey && isActive(other) && (upgraded.length || !autoUpgrading(other)));
+        emit(deps, 'available', fields, upgraded, pending ? null : { ...fields, episode: null });
         // An episode with no air date counts as a new one, as in the Future policy.
         const old = title?.notifyFrom !== undefined && episode?.airDate && endOfDay(episode.airDate.slice(0, 10)) < title.notifyFrom;
         if (title?.notify && !old) emit(deps, 'title_downloaded', fields, ['available', ...upgraded]);
